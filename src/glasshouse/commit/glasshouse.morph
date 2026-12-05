@@ -540,6 +540,36 @@ define has_room_at_breakpoints(org, book, as_of, excluded, signed_quantity, more
         (delivery_start strictly_before h and h strictly_before delivery_end)
         implies hour_has_room_for_instructions(org, book, as_of, excluded, signed_quantity, more_bought, more_sold, h, cap, now))
 
+-- The same three rules, on every day the act changes. A trade counts in
+-- its book from its trade date (an amendment from the date it takes
+-- effect), and the book is read as it stands on a date. So a trade
+-- dated earlier than trades already booked (an import of last week's
+-- deals, say) changes the book not only on its own date but on every
+-- later date too, where it sits beside trades it could not see on its
+-- own. Each rule is checked on the act's own date and again on every
+-- later date on which a trade in the book was captured or amended: the
+-- book changes only on those dates, so that proves it for every day
+-- from the act's onwards. Days before it do not change. In the usual
+-- case, an act dated today in a book with nothing dated later, the
+-- later dates are none and this is the rule on one day.
+define keeps_to_cap_from(org, book, first_day, excluded, signed_quantity, delivery_start, delivery_end, cap):
+    keeps_to_cap(org, book, first_day, excluded, signed_quantity, delivery_start, delivery_end, cap)
+    and (forall d in TradeTerms(org: org, trade: t, effective_from: d, ..):
+        (TradeCaptured(org: org, book: book, trade: t, ..) and d after first_day)
+        implies keeps_to_cap(org, book, d, excluded, signed_quantity, delivery_start, delivery_end, cap))
+
+define shrinks_where_breached_from(org, book, first_day, excluded, signed_quantity, delivery_start, delivery_end, cap):
+    shrinks_where_breached(org, book, first_day, excluded, signed_quantity, delivery_start, delivery_end, cap)
+    and (forall d in TradeTerms(org: org, trade: t, effective_from: d, ..):
+        (TradeCaptured(org: org, book: book, trade: t, ..) and d after first_day)
+        implies shrinks_where_breached(org, book, d, excluded, signed_quantity, delivery_start, delivery_end, cap))
+
+define has_room_from(org, book, first_day, excluded, signed_quantity, more_bought, more_sold, delivery_start, delivery_end, cap, now):
+    has_room_at_breakpoints(org, book, first_day, excluded, signed_quantity, more_bought, more_sold, delivery_start, delivery_end, cap, now)
+    and (forall d in TradeTerms(org: org, trade: t, effective_from: d, ..):
+        (TradeCaptured(org: org, book: book, trade: t, ..) and d after first_day)
+        implies has_room_at_breakpoints(org, book, d, excluded, signed_quantity, more_bought, more_sold, delivery_start, delivery_end, cap, now))
+
 -- Where each instruction stands, as the Positions screen, the API and
 -- the agent list it: what was intended, what it still holds under the
 -- limit, how it ended (or `#open`), and whether a second person has
@@ -739,6 +769,8 @@ transformation set_position_limit(org, book, cap):
 -- the booked trades alone (hour_within_limit). Then counting the room
 -- open instructions hold (room_not_held_by_instructions). The name of
 -- the gate that refuses says which it was. With no cap set, both pass.
+-- Each check holds on the trade date and on every later date the book
+-- already has a trade on (keeps_to_cap_from and its siblings).
 transformation capture_trade(org, book, trade, counterparty, market, direction, version, quantity, price, delivery_start, delivery_end, trade_date):
     require may_capture_trade: MayCaptureTrade(actor, org, book)
     require actor_is_not_an_agent: not AgentActor(org: org, agent: actor)
@@ -752,11 +784,11 @@ transformation capture_trade(org, book, trade, counterparty, market, direction, 
     let signed = if(direction = #buy, quantity, 0 MW - quantity)
     let now = decided_at
     require hour_within_limit: (forall cap in PositionLimit(org, book, cap):
-        keeps_to_cap(org, book, trade_date, trade, signed, delivery_start, delivery_end, cap))
+        keeps_to_cap_from(org, book, trade_date, trade, signed, delivery_start, delivery_end, cap))
     require breach_must_shrink: (forall cap in PositionLimit(org, book, cap):
-        shrinks_where_breached(org, book, trade_date, trade, signed, delivery_start, delivery_end, cap))
+        shrinks_where_breached_from(org, book, trade_date, trade, signed, delivery_start, delivery_end, cap))
     require room_not_held_by_instructions: (forall cap in PositionLimit(org, book, cap):
-        has_room_at_breakpoints(org, book, trade_date, trade, signed, 0 MW, 0 MW, delivery_start, delivery_end, cap, now))
+        has_room_from(org, book, trade_date, trade, signed, 0 MW, 0 MW, delivery_start, delivery_end, cap, now))
     admit TradeCaptured(org, book, trade, counterparty, market, direction)
     admit TradeTerms(org, trade, version, quantity, price, delivery_start, delivery_end, trade_date)
 
@@ -860,11 +892,11 @@ transformation trade_under_mandate(org, mandate, trade, counterparty, version, d
     require volume_within_mandate: traded + energy <= total
     let signed = if(direction = #buy, quantity, 0 MW - quantity)
     require hour_within_limit: (forall cap in PositionLimit(org, book, cap):
-        keeps_to_cap(org, book, trade_date, trade, signed, delivery_start, delivery_end, cap))
+        keeps_to_cap_from(org, book, trade_date, trade, signed, delivery_start, delivery_end, cap))
     require breach_must_shrink: (forall cap in PositionLimit(org, book, cap):
-        shrinks_where_breached(org, book, trade_date, trade, signed, delivery_start, delivery_end, cap))
+        shrinks_where_breached_from(org, book, trade_date, trade, signed, delivery_start, delivery_end, cap))
     require room_not_held_by_instructions: (forall cap in PositionLimit(org, book, cap):
-        has_room_at_breakpoints(org, book, trade_date, trade, signed, 0 MW, 0 MW, delivery_start, delivery_end, cap, now))
+        has_room_from(org, book, trade_date, trade, signed, 0 MW, 0 MW, delivery_start, delivery_end, cap, now))
     admit TradeCaptured(org, book, trade, counterparty, market, direction)
     admit TradeTerms(org, trade, version, quantity, price, delivery_start, delivery_end, trade_date)
     admit TradeUnderMandate(org, mandate, trade, energy)
@@ -888,11 +920,11 @@ transformation amend_trade(org, trade, prior_version, new_version, quantity, pri
     let signed = if(direction = #buy, quantity, 0 MW - quantity)
     let now = decided_at
     require hour_within_limit: (forall cap in PositionLimit(org, book, cap):
-        keeps_to_cap(org, book, effective_from, trade, signed, delivery_start, delivery_end, cap))
+        keeps_to_cap_from(org, book, effective_from, trade, signed, delivery_start, delivery_end, cap))
     require breach_must_shrink: (forall cap in PositionLimit(org, book, cap):
-        shrinks_where_breached(org, book, effective_from, trade, signed, delivery_start, delivery_end, cap))
+        shrinks_where_breached_from(org, book, effective_from, trade, signed, delivery_start, delivery_end, cap))
     require room_not_held_by_instructions: (forall cap in PositionLimit(org, book, cap):
-        has_room_at_breakpoints(org, book, effective_from, trade, signed, 0 MW, 0 MW, delivery_start, delivery_end, cap, now))
+        has_room_from(org, book, effective_from, trade, signed, 0 MW, 0 MW, delivery_start, delivery_end, cap, now))
     admit TradeTerms(org, trade, new_version, quantity, price, delivery_start, delivery_end, effective_from)
     admit TradeTermsSupersedes(new_version, prior_version)
 
@@ -917,9 +949,9 @@ transformation place_instruction(org, book, instruction, market, direction, quan
     let sold = if(direction = #sell, quantity, 0 MW)
     let as_if_filled = bought - sold
     require breach_must_shrink: (forall cap in PositionLimit(org, book, cap):
-        shrinks_where_breached(org, book, placed_on, instruction, as_if_filled, delivery_start, delivery_end, cap))
+        shrinks_where_breached_from(org, book, placed_on, instruction, as_if_filled, delivery_start, delivery_end, cap))
     require instruction_fits_under_limit: (forall cap in PositionLimit(org, book, cap):
-        has_room_at_breakpoints(org, book, placed_on, instruction, 0 MW, bought, sold, delivery_start, delivery_end, cap, now))
+        has_room_from(org, book, placed_on, instruction, 0 MW, bought, sold, delivery_start, delivery_end, cap, now))
     admit Instruction(org, book, instruction, actor, market, direction, quantity, limit_price, delivery_start, delivery_end, placed_on, valid_until)
     admit InstructionOpen(org, book, instruction, direction, quantity, delivery_start, delivery_end, valid_until)
 
@@ -1012,7 +1044,7 @@ transformation record_fill(org, instruction, execution, trade, counterparty, ver
     if (direction = #buy and price > limit_price) or (direction = #sell and price < limit_price):
         admit Breach(org, book, trade, #price)
     let signed = if(direction = #buy, quantity, 0 MW - quantity)
-    if exists cap: PositionLimit(org: org, book: book, cap: cap) and not (keeps_to_cap(org, book, trade_date, trade, signed, delivery_start, delivery_end, cap) and shrinks_where_breached(org, book, trade_date, trade, signed, delivery_start, delivery_end, cap)):
+    if exists cap: PositionLimit(org: org, book: book, cap: cap) and not (keeps_to_cap_from(org, book, trade_date, trade, signed, delivery_start, delivery_end, cap) and shrinks_where_breached_from(org, book, trade_date, trade, signed, delivery_start, delivery_end, cap)):
         admit Breach(org, book, trade, #limit)
     if ApprovalRequired(org: org, book: book) and not InstructionApproved(org: org, instruction: instruction, ..):
         admit Breach(org, book, trade, #unapproved)

@@ -966,3 +966,25 @@ Twenty-six merges upstream. Migrations 033 to 035. Semantics moves from 6 to 9: 
 **Refusals.** Rehearsal re-decides only committed acts, so it cannot show a lawful act that was refused. #955 needs a `not` over an `or` where one branch reads a variable nothing has bound yet. Our one `or` under a `not` is `record_fill`'s limit branch (`not (keeps_to_cap(..) and shrinks_where_breached(..))`, whose `breach_shrinks` is an `or`), and every variable there is bound before it is read: `cap` by the `exists`, `h` by its `forall`, the rest are parameters. The other `or`s (`may_lapse`, `may_suspend`, `side_within_mandate`, the fill's price branch) are under no `not`.
 
 **Not adopted.** `provision_indexes(history=)` (#935): we read no history views (section 43). The ordered-sum rules (#933, #942): nothing of ours takes rows in an order. PostgreSQL 19: the demo is on 18, which upstream recommends where many indexes are provisioned.
+
+## 46. The position limit holds for backdated trades: 05/12/2026, model change, no re-pin
+
+**What the limit means in time** (DESIGN.md section 14 states it as doctrine). A trade counts in its book from its trade date onwards, until a later version replaces it. When an act is decided, the cap standing then is applied to the book as it stands on the act's date and on every later day, with everything recorded so far counted on the day it is dated. The cap is not dated: a changed cap governs the next act and re-judges nothing already booked. An amendment changes the book from its `effective_from`. There is no trade cancellation act; cancelling or rejecting an instruction only frees room. An instruction holds room from placement (judged at the decision time, section 41) against the book from its `placed_on` onwards. A fill is booked whatever it breaks, with a breach recorded for it. Earlier trade dates stay allowed (imports). Raised by the Morpholog agent (morpholog-9c), 05/12/2026.
+
+**The model.** MODEL_HASH `sha256:b643f2e4…` → `sha256:bfd9af8e…` (44 predicates, 18 definitions, 36 transformations; no predicate changed). Before, the three limit rules read the book on the act's own date only. Three definitions, `keeps_to_cap_from`, `shrinks_where_breached_from` and `has_room_from`, check each rule on that date and on every later date a `TradeTerms` row of the book takes effect on. A book changes only on those dates, so this covers every day from the act's onwards. `capture_trade`, `trade_under_mandate`, `amend_trade`, `place_instruction` and `record_fill`'s `#limit` breach call them. Substituting an amendment's new terms on every later date is sound because only the latest version can be amended, and its `effective_from` must be later than that version's. `check -v`: compiled, `1 whole` (the same `establish_ledger` read); strict clean.
+
+**Tests.** `tests/commit/test_limits_integration.py` and `tests/test_mandates_integration.py` each gain a test over earlier trade dates (capture, amendment, instruction, fill; a mandated trade), failing on the previous rules and passing on these. The differential test gives trades dates a few days apart, and its oracle applies the rules on every day from the act's. One case in five is shaped so that the answer turns on a later-dated trade, and another so that it turns on an instruction's room. The test needs `CASES // 5` cases that the act's own date alone answers differently. On the previous rules: 13 disagreements; on these, none.
+
+**Rehearsed.** `rehearse` of this programme over the 84 rows the seed writes under the previous one: 84 `same`. A kept ledger may hold a trade these rules would refuse; nothing re-judges it, as for a lowered cap.
+
+**Load, measured** on v0.0.22, section 41's benchmark (a book capped with 100 month-long trades, 106 rows, then a dry-run one-year capture), three runs each:
+
+| | previous rules | these rules |
+|---|---|---|
+| book the 106 rows, in date order | 4.0-4.2 s | 5.1-5.4 s |
+| dry run, nothing in the book dated later | 0.19-0.21 s | 0.20-0.21 s |
+| dry run, all 100 trades dated later (each on its own day) | 0.15-0.17 s | 4.6-5.0 s |
+
+Each act now reads the book's trade dates, about 12 ms a commit at this size. Every later date reruns the rules at the window's change points, so an act dated before many differently dated trades costs about one dry run per date. That is the import case, not the desk's. Narrowing the dates to those that touch the window would have to follow amendments that move a trade out of it, so it is left for when a real import makes it worth that.
+
+**The refusal line** keeps its figures and its hour. The day it broke on is the witness's `as_of` on the API, not yet on the line.

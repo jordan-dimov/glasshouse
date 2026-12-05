@@ -18,11 +18,12 @@ from decimal import Decimal
 import pytest
 
 from glasshouse import cli
+from glasshouse.api import fills
 from glasshouse.commit import MODEL_FILE, Committed, GlasshouseClient, Rejected, models, values
 from glasshouse.commit.morpholog_client.envelopes import GateRejection
 from glasshouse.compute.terms import terms_version_id
 from glasshouse.imports.report import why
-from tests.support import BINARY, DB, login_role, needs_live_stack
+from tests.support import BINARY, DB, committed, login_role, needs_live_stack, refused
 
 # usefixtures("cli_binary") pins GLASSHOUSE_MORPHOLOG_BIN for the CLI leg.
 pytestmark = [needs_live_stack, pytest.mark.usefixtures("cli_binary")]
@@ -259,3 +260,96 @@ def test_the_cli_sets_then_changes_a_cap_and_refuses_the_unentitled(
         limit for limit in ledger.read(models.PositionLimitClaim) if limit.book == "cli-de"
     ]
     assert standing.cap == Decimal("60")
+
+
+def test_an_earlier_trade_date_is_held_to_the_cap_on_every_later_day(
+    ledger: GlasshouseClient,
+) -> None:
+    # A trade counts in its book from its trade date, and imports bring
+    # in trades dated before ones already booked. Such a trade changes
+    # the book on its own date and on every later one, where it sits
+    # beside trades it could not see on its own date. Each act is held to
+    # the cap on every one of those days. A book of its own, 08-12 on
+    # the delivery day, 10 MW cap; D is the date 8 MW was bought on.
+    book, d = "backdated-de", dt.date(2026, 6, 10)
+    for grant in (
+        models.GrantCaptureAuthorityRequest(principal="alice", org=ORG, book=book),
+        models.GrantInstructAuthorityRequest(principal="alice", org=ORG, book=book),
+        models.GrantFillAuthorityRequest(principal="recon", org=ORG),
+    ):
+        committed(ledger, grant, "bootstrap")
+    committed(ledger, models.SetPositionLimitRequest(org=ORG, book=book, cap=Decimal("10")), "risk")
+
+    def capture(trade: str, quantity: str, on: dt.date) -> models.CaptureTradeRequest:
+        return replace(_capture(trade, "buy", quantity, 8, 12, book=book), trade_date=on)
+
+    committed(ledger, capture("B-001", "8", d), "alice")
+    # 8 MW more on the same date: 16 MW, refused.
+    same_day = refused(ledger, capture("B-002", "8", d), "alice")
+    assert same_day.rule == "hour_within_limit"
+    # The same trade dated the day before is 8 MW on that day and 16 MW
+    # from D on. Refused, and the refusal names the day it broke on.
+    day_before = refused(ledger, capture("B-002", "8", d - dt.timedelta(days=1)), "alice")
+    assert day_before.rule == "hour_within_limit"
+    assert "16 MW <= 10 MW does not hold" in why(day_before.explanation)
+    rejection = _refusal(day_before)
+    assert {b.var: b.value for b in rejection.witness}["as_of"] == d
+
+    # An amendment taking effect before D: 1 MW from three days before,
+    # amended to 5 MW from two days before, is 13 MW from D on.
+    committed(ledger, capture("B-003", "1", d - dt.timedelta(days=3)), "alice")
+    amended = refused(
+        ledger,
+        models.AmendTradeRequest(
+            org=ORG,
+            trade="B-003",
+            prior_version=terms_version_id("B-003", 1),
+            new_version=terms_version_id("B-003", 2),
+            quantity=Decimal("5"),
+            price=Decimal("80"),
+            delivery_start=DAY + dt.timedelta(hours=8),
+            delivery_end=DAY + dt.timedelta(hours=12),
+            effective_from=d - dt.timedelta(days=2),
+        ),
+        "alice",
+    )
+    assert amended.rule == "hour_within_limit"
+    assert "13 MW <= 10 MW does not hold" in why(amended.explanation)
+
+    # An instruction placed on a date before D: the book holds 1 MW then
+    # and 9 MW from D, so 3 MW more has no room.
+    def instruction(name: str, quantity: str, on: dt.date) -> models.PlaceInstructionRequest:
+        return models.PlaceInstructionRequest(
+            org=ORG,
+            book=book,
+            instruction=name,
+            market=MARKET,
+            direction="buy",
+            quantity=Decimal(quantity),
+            limit_price=Decimal("90"),
+            delivery_start=DAY + dt.timedelta(hours=8),
+            delivery_end=DAY + dt.timedelta(hours=12),
+            placed_on=on,
+            valid_until=dt.datetime.now(dt.UTC) + dt.timedelta(days=1),
+        )
+
+    placed = refused(ledger, instruction("B-I1", "3", d - dt.timedelta(days=1)), "alice")
+    assert placed.rule == "instruction_fits_under_limit"
+
+    # A fill dated before D is booked whatever it breaks, and the breach
+    # it makes on D is recorded: 1 MW held, 4 MW filled the day before,
+    # 5 MW then and 13 MW from D on.
+    committed(ledger, instruction("B-I2", "1", d), "alice")
+    fill = fills.fill_request(
+        org=ORG,
+        instruction="B-I2",
+        execution="B-X1",
+        trade="B-TF",
+        counterparty="eex",
+        quantity="4",
+        price="85",
+        trade_date=(d - dt.timedelta(days=1)).isoformat(),
+    )
+    committed(ledger, fill, "recon")
+    kinds = {b.kind for b in ledger.read(models.BreachClaim) if b.trade == "B-TF"}
+    assert kinds == {"overfill", "limit"}

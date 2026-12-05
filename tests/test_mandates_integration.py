@@ -283,6 +283,37 @@ def test_the_book_cap_still_binds_a_mandated_trade(ledger: GlasshouseClient) -> 
     assert getattr(outcomes[-1], "rule", None) == "hour_within_limit"
 
 
+def test_an_earlier_trade_date_does_not_take_a_mandated_trade_past_the_cap(
+    ledger: GlasshouseClient,
+) -> None:
+    # A person books 24 MW of spec-de's 25 MW cap in one winter hour,
+    # dated 23 November. The agent's 2 MW there, dated the day before (as
+    # `trade` dates it), sees an empty hour on its own date and 26 MW
+    # from the 23rd: refused.
+    name = given(ledger, mandate("M-EARLIER"))
+    hour = WINTER + dt.timedelta(days=10)
+    committed(
+        ledger,
+        models.CaptureTradeRequest(
+            org=ORG,
+            book=BOOK,
+            trade="P-EARLIER",
+            counterparty="epex",
+            market=MARKET,
+            direction="buy",
+            version="P-EARLIER/v1",
+            quantity=Decimal("24"),
+            price=Decimal("95"),
+            delivery_start=hour,
+            delivery_end=hour + dt.timedelta(hours=1),
+            trade_date=dt.date(2026, 11, 23),
+        ),
+        "alice",
+    )
+    outcome = refused(ledger, trade(name, hour=hour, quantity="2"), ALGO)
+    assert outcome.rule == "hour_within_limit"
+
+
 def _tool(at: Desk, name: str, arguments: Mapping[str, object] | None = None) -> Any:
     async def go() -> CallToolResult:
         async with Client(build_server(lambda: at), raise_exceptions=True) as client:
