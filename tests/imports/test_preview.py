@@ -228,3 +228,21 @@ def test_why_leads_with_the_named_rule_and_the_values_it_compared() -> None:
         "hour_within_limit: 13 MW <= 10 MW does not hold (h = 2026-07-01T10:00:00+00:00)"
     )
     assert wire_text([dt.datetime(2026, 7, 1, 10, tzinfo=dt.UTC)]) == "[2026-07-01T10:00:00+00:00]"
+
+
+def test_a_figure_no_decimal_holds_reads_as_its_exact_ratio() -> None:
+    """From v0.0.22 a refusal can compare a number no decimal holds (a
+    third of a megawatt). It reads as the ratio the ledger compared,
+    never as a rounded decimal or the codec's own repr."""
+    compared = envelopes.Compared.from_json(
+        {
+            "op": "<=",
+            "left": {
+                "type": "fraction",
+                "value": {"numerator": "1", "denominator": "3", "unit": "MW"},
+            },
+            "right": {"type": "fraction", "value": {"numerator": "-2", "denominator": "7"}},
+        }
+    )
+    assert wire_text(compared.left) == "1/3 MW"
+    assert wire_text(compared.right) == "-2/7"

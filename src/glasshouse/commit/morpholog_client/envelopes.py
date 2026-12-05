@@ -20,6 +20,7 @@ import re
 from dataclasses import dataclass, field, fields, is_dataclass
 from datetime import date, datetime
 from decimal import Decimal
+from fractions import Fraction
 from collections.abc import Set as AbstractSet
 from typing import Callable, Generic, TypeVar
 
@@ -123,6 +124,13 @@ class _Fields:
 
     def tagged(self, key: str) -> object:
         return _tagged(f"{self.name}.{key}", self.data.get(key))
+
+    def reported(self, key: str) -> object:
+        """A value a refusal or a trace reports, an exact fraction too."""
+        try:
+            return values.decode_reported(self.data.get(key))
+        except values.CodecError as exc:
+            raise EnvelopeError(f"{self.name}.{key}: {exc}") from exc
 
     def timestamp(self, key: str) -> datetime:
         return _timestamp(f"{self.name}.{key}", self.data.get(key))
@@ -377,7 +385,7 @@ class WitnessBinding:
     @classmethod
     def from_json(cls, payload: object) -> WitnessBinding:
         data = _strict("witness binding", payload, {"var", "value"})
-        return cls(var=data.text("var"), value=data.tagged("value"))
+        return cls(var=data.text("var"), value=data.reported("value"))
 
 
 @dataclass(frozen=True)
@@ -391,7 +399,9 @@ class Compared:
     @classmethod
     def from_json(cls, payload: object) -> Compared:
         data = _strict("compared", payload, {"op", "left", "right"})
-        return cls(op=data.text("op"), left=data.tagged("left"), right=data.tagged("right"))
+        return cls(
+            op=data.text("op"), left=data.reported("left"), right=data.reported("right")
+        )
 
 
 @dataclass(frozen=True)
@@ -1200,7 +1210,6 @@ KERNEL_ERROR_KINDS = frozenset(
         "round_quantum_not_positive",
         "period_span_not_positive",
         "period_index_not_whole",
-        "round_out_of_range",
         "arith_out_of_range",
         "empty_extremum",
         "unknown_definition",
@@ -1943,13 +1952,39 @@ class CoverageReport:
         )
 
 
+_DECLARATION_KINDS = frozenset(
+    {"predicate", "intent", "definition", "invariant", "transformation", "derived"}
+)
+
+
+@dataclass(frozen=True)
+class DiagnosticSubject:
+    """The declaration a finding concerns."""
+
+    kind: str
+    name: str
+
+    @classmethod
+    def from_json(cls, payload: object) -> DiagnosticSubject:
+        data = _strict("diagnostic subject", payload, {"kind", "name"})
+        return cls(
+            kind=data.member("kind", _DECLARATION_KINDS),
+            name=data.text("name"),
+        )
+
+
 @dataclass(frozen=True)
 class Diagnostic:
-    """One finding. One with a source anchor names the file it points
-    into, with offsets, line and column within that file."""
+    """One finding. ``code`` names its category and keeps its meaning across
+    releases; new codes appear, so match the ones you know. ``code`` and
+    ``subject`` together name a category within a declaration, not one
+    occurrence of it. A finding with a source anchor names the file it
+    points into, with offsets, line and column within that file."""
 
     severity: str
+    code: str
     message: str
+    subject: DiagnosticSubject | None = None
     file: str | None = None
     start: int | None = None
     end: int | None = None
@@ -1961,12 +1996,14 @@ class Diagnostic:
         data = _strict(
             "diagnostic",
             payload,
-            {"severity", "message"},
-            {"file", "start", "end", "line", "column"},
+            {"severity", "code", "message"},
+            {"subject", "file", "start", "end", "line", "column"},
         )
         return cls(
             severity=data.member("severity", {"error", "hint"}),
+            code=data.text("code"),
             message=data.text("message"),
+            subject=data.optional_nested("subject", DiagnosticSubject.from_json),
             file=data.optional_text("file"),
             start=data.optional_integer("start"),
             end=data.optional_integer("end"),
@@ -2761,6 +2798,14 @@ class IndexNeed:
         )
 
 
+def _index_position(value: object) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise EnvelopeError(
+            f"provisioned index.positions: expected a position, got {value!r}"
+        )
+    return value
+
+
 @dataclass(frozen=True)
 class ProvisionedIndex:
     """One index the call reconciled against the catalogue. ``detail`` is
@@ -2772,7 +2817,8 @@ class ProvisionedIndex:
     action: str
     name: str
     predicate: str
-    position: int
+    positions: list[int]
+    """The argument positions the index covers, in order."""
     required_by: list[str]
     needed_by: list[IndexNeed]
     detail: str = ""
@@ -2782,14 +2828,14 @@ class ProvisionedIndex:
         data = _strict(
             "provisioned index",
             payload,
-            {"action", "name", "predicate", "position", "required_by", "needed_by"},
+            {"action", "name", "predicate", "positions", "required_by", "needed_by"},
             {"detail"},
         )
         return cls(
             action=data.member("action", _INDEX_ACTIONS),
             name=data.text("name"),
             predicate=data.text("predicate"),
-            position=data.integer("position"),
+            positions=data.array("positions", _index_position, non_empty=True),
             required_by=data.texts("required_by"),
             needed_by=data.array("needed_by", IndexNeed.from_json),
             detail=data.optional_text("detail") or "",
@@ -3141,15 +3187,41 @@ def parse_verify_outcome(payload: object) -> ReplayVerdict:
 
 
 @dataclass(frozen=True)
+class AnchorEvidence:
+    """The externally held checkpoint a passing verdict matched, as the
+    caller supplied it. ``None`` on a verdict means the report gives no
+    anchor evidence; a report from v0.0.21 or earlier never carries it,
+    even where an anchor was checked."""
+
+    tree_size: int
+    checkpoint_hash: str
+
+    @classmethod
+    def from_json(cls, payload: object) -> AnchorEvidence:
+        data = _strict("anchor evidence", payload, {"tree_size", "checkpoint_hash"})
+        return cls(
+            tree_size=data.integer("tree_size"),
+            checkpoint_hash=data.text("checkpoint_hash"),
+        )
+
+
+@dataclass(frozen=True)
 class TreeIntact:
     checkpoints: int
     tree_size: int
+    anchor: AnchorEvidence | None = None
 
     @classmethod
     def from_json(cls, payload: object) -> TreeIntact:
-        data = _strict("intact tree", payload, {"status", "checkpoints", "tree_size"})
+        data = _strict(
+            "intact tree", payload, {"status", "checkpoints", "tree_size"}, {"anchor"}
+        )
         data.constant("status", "intact")
-        return cls(checkpoints=data.integer("checkpoints"), tree_size=data.integer("tree_size"))
+        return cls(
+            checkpoints=data.integer("checkpoints"),
+            tree_size=data.integer("tree_size"),
+            anchor=data.optional_nested("anchor", AnchorEvidence.from_json),
+        )
 
 
 @dataclass(frozen=True)
@@ -3944,17 +4016,22 @@ class WindowIntact:
     from_tree_size: int
     to_tree_size: int
     rows: int
+    anchor: AnchorEvidence | None = None
 
     @classmethod
     def from_json(cls, payload: object) -> WindowIntact:
         data = _strict(
-            "intact window", payload, {"status", "from_tree_size", "to_tree_size", "rows"}
+            "intact window",
+            payload,
+            {"status", "from_tree_size", "to_tree_size", "rows"},
+            {"anchor"},
         )
         data.constant("status", "intact")
         return cls(
             from_tree_size=data.integer("from_tree_size"),
             to_tree_size=data.integer("to_tree_size"),
             rows=data.integer("rows"),
+            anchor=data.optional_nested("anchor", AnchorEvidence.from_json),
         )
 
 
@@ -4155,12 +4232,19 @@ class SelectiveIntact:
 
     tree_size: int
     rows_disclosed: int
+    anchor: AnchorEvidence | None = None
 
     @classmethod
     def from_json(cls, payload: object) -> SelectiveIntact:
-        data = _strict("intact selective", payload, {"status", "tree_size", "rows_disclosed"})
+        data = _strict(
+            "intact selective", payload, {"status", "tree_size", "rows_disclosed"}, {"anchor"}
+        )
         data.constant("status", "intact")
-        return cls(tree_size=data.integer("tree_size"), rows_disclosed=data.integer("rows_disclosed", minimum=1))
+        return cls(
+            tree_size=data.integer("tree_size"),
+            rows_disclosed=data.integer("rows_disclosed", minimum=1),
+            anchor=data.optional_nested("anchor", AnchorEvidence.from_json),
+        )
 
 
 @dataclass(frozen=True)
@@ -4622,6 +4706,8 @@ def _plain(value: object) -> object:
         return {f.name: getattr(value, f.name) for f in fields(value)}
     if isinstance(value, Decimal):
         return values.encode_decimal(value)
+    if isinstance(value, Fraction):
+        return f"{value.numerator}/{value.denominator}"
     if isinstance(value, datetime):
         return values.encode_timestamp(value)
     if isinstance(value, date):
