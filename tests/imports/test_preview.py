@@ -8,7 +8,7 @@ from pathlib import Path
 
 from glasshouse.commit import GlasshouseClient, envelopes
 from glasshouse.imports import preview_trades, why
-from glasshouse.imports.report import wire_text
+from glasshouse.imports.report import wire_text, witnessed
 from tests.imports.test_trades import HEADER, MIXED
 from tests.support import fake_binary
 
@@ -89,6 +89,38 @@ def test_an_all_quarantined_preview_never_reaches_the_binary(tmp_path: Path) -> 
     assert not (tmp_path / "argv.txt").exists()
 
 
+def test_a_refused_or_names_every_branch_it_compared() -> None:
+    # From v0.0.21 a refusal at an `or` of comparisons carries each
+    # branch's figures and no single `compared`; the line names them all.
+    branches = envelopes.Explanation.from_json(
+        {
+            "transition": REFUSAL["transition"],
+            "verdict": {
+                "rejected": {
+                    "kind": "gate",
+                    "gate": "breach_shrinks(...)",
+                    "rule": "breach_must_shrink",
+                    "statement_kind": "require",
+                    "directly_missing_claims": [],
+                    "compared_branches": [
+                        {
+                            "op": "<=",
+                            "left": {"type": "decimal", "value": "120"},
+                            "right": {"type": "decimal", "value": "100"},
+                        },
+                        {
+                            "op": "<",
+                            "left": {"type": "decimal", "value": "120"},
+                            "right": {"type": "decimal", "value": "120"},
+                        },
+                    ],
+                }
+            },
+        }
+    )
+    assert why(branches) == "breach_must_shrink: none of 120 <= 100, 120 < 120 holds"
+
+
 def test_why_leads_with_the_named_rule_and_the_values_it_compared() -> None:
     # From v0.0.15 a refusal carries the two values its failing comparison
     # compared, and every Glasshouse gate has a name: the line a desk
@@ -150,8 +182,9 @@ def test_why_leads_with_the_named_rule_and_the_values_it_compared() -> None:
     # reads carries it: the rule compares megawatts, so the refusal says so.
     assert why(zero) == "would break invariant quantity_is_positive: 0 MW > 0 MW does not hold"
     # A per-hour limit's refusal: the ledger's witness carries every
-    # binding in scope (the proposal's arguments, the cap, the whole hour
-    # grid); the desk's line shows the quantifier's binder, the hour.
+    # binding in scope (the proposal's arguments, the cap, the day the
+    # book was read on, the whole hour grid); the desk's line shows the
+    # day and the hour it broke in.
     over_limit = envelopes.Explanation.from_json(
         {
             "transition": REFUSAL["transition"],
@@ -177,6 +210,7 @@ def test_why_leads_with_the_named_rule_and_the_values_it_compared() -> None:
                             "var": "h",
                             "value": {"type": "timestamp", "value": "2026-07-01T10:00:00Z"},
                         },
+                        {"var": "as_of", "value": {"type": "date", "value": "2026-06-03"}},
                         {
                             "var": "hours",
                             "value": {
@@ -193,6 +227,38 @@ def test_why_leads_with_the_named_rule_and_the_values_it_compared() -> None:
         }
     )
     assert why(over_limit) == (
-        "hour_within_limit: 13 MW <= 10 MW does not hold (h = 2026-07-01T10:00:00+00:00)"
+        "hour_within_limit: 13 MW <= 10 MW does not hold"
+        " (as_of = 2026-06-03, h = 2026-07-01T10:00:00+00:00)"
     )
     assert wire_text([dt.datetime(2026, 7, 1, 10, tzinfo=dt.UTC)]) == "[2026-07-01T10:00:00+00:00]"
+
+
+def test_the_day_is_shown_beside_a_limit_hour_and_nowhere_else() -> None:
+    """A limit rule holds on the act's date and every later date the book
+    changes, so the day it broke on is part of where it broke. Other
+    rules can have an `as_of` argument of their own (a curve's), which
+    the line leaves to the comparison."""
+    day = envelopes.WitnessBinding("as_of", dt.date(2026, 6, 3))
+    hour = envelopes.WitnessBinding("h", dt.datetime(2026, 7, 1, 10, tzinfo=dt.UTC))
+    assert witnessed("keeps_to_cap_from(..)", [hour, day]) == (
+        " (as_of = 2026-06-03, h = 2026-07-01T10:00:00+00:00)"
+    )
+    assert witnessed("require curve_is_new: ...", [day]) == ""
+
+
+def test_a_figure_no_decimal_holds_reads_as_its_exact_ratio() -> None:
+    """From v0.0.22 a refusal can compare a number no decimal holds (a
+    third of a megawatt). It reads as the ratio the ledger compared,
+    never as a rounded decimal or the codec's own repr."""
+    compared = envelopes.Compared.from_json(
+        {
+            "op": "<=",
+            "left": {
+                "type": "fraction",
+                "value": {"numerator": "1", "denominator": "3", "unit": "MW"},
+            },
+            "right": {"type": "fraction", "value": {"numerator": "-2", "denominator": "7"}},
+        }
+    )
+    assert wire_text(compared.left) == "1/3 MW"
+    assert wire_text(compared.right) == "-2/7"
