@@ -314,6 +314,67 @@ def test_an_earlier_trade_date_does_not_take_a_mandated_trade_past_the_cap(
     assert outcome.rule == "hour_within_limit"
 
 
+def test_a_person_may_amend_an_agents_trade_and_the_mandate_keeps_its_figure(
+    ledger: GlasshouseClient,
+) -> None:
+    # A mandate governs what the agent did, not what a person does after.
+    # A person with the right to amend in the book may amend the agent's
+    # trades, under the book's cap like any amendment, past the mandate's
+    # bounds if they choose. The mandate's record of each trade keeps the
+    # energy the agent booked: an amendment neither uses up nor gives back
+    # any of the agent's allowance. 6 MWh in all; the agent books 2 + 2.
+    name = given(ledger, mandate("M-AMENDED"))
+    hour = WINTER + dt.timedelta(days=20)
+    up = trade(name, hour=hour, quantity="2")
+    down = trade(name, hour=hour + dt.timedelta(hours=3), quantity="2")
+    committed(ledger, up, ALGO)
+    committed(ledger, down, ALGO)
+
+    def amend(
+        booked: models.TradeUnderMandateRequest, quantity: str, hours: int
+    ) -> models.AmendTradeRequest:
+        return models.AmendTradeRequest(
+            org=ORG,
+            trade=booked.trade,
+            prior_version=booked.version,
+            new_version=f"{booked.trade}/v2",
+            quantity=Decimal(quantity),
+            price=Decimal("200"),
+            delivery_start=booked.delivery_start,
+            delivery_end=booked.delivery_start + dt.timedelta(hours=hours),
+            effective_from=booked.trade_date + dt.timedelta(days=1),
+        )
+
+    # The agent may not amend, even its own trade: it holds no right to
+    # (and `actor_is_not_an_agent` stands behind that).
+    assert refused(ledger, amend(up, "1", 1), ALGO).rule == "may_amend_trade"
+    # A person is held to the book's cap: 30 MW is past spec-de's 25.
+    assert refused(ledger, amend(up, "30", 1), "alice").rule == "hour_within_limit"
+    # And may go past the mandate: 5 MW an order (2 allowed) for two hours,
+    # 10 MWh (6 in all), a price of 200 (150 at most). Or cut a trade back
+    # to 0.5 MWh.
+    committed(ledger, amend(up, "5", 2), "alice")
+    committed(ledger, amend(down, "0.5", 1), "alice")
+    energy = {
+        r.trade: (r.mandate, r.energy)
+        for r in ledger.read(models.TradeUnderMandateClaim)
+        if r.mandate == name
+    }
+    assert energy == {up.trade: (name, Decimal("2")), down.trade: (name, Decimal("2"))}
+    (row,) = [m for m in mandates.list_mandates(ledger, org=ORG) if m.mandate == name]
+    assert (row.used, row.trades) == (Decimal("4"), 2)
+    # The allowance is as the agent left it: 2 MWh, not more (the cut gave
+    # nothing back) and not less (the rise took nothing).
+    committed(ledger, trade(name, hour=hour + dt.timedelta(hours=6), quantity="2"), ALGO)
+    over = refused(ledger, trade(name, hour=hour + dt.timedelta(hours=7), quantity="0.1"), ALGO)
+    assert over.rule == "volume_within_mandate"
+    assert over.compared is not None
+    assert (wire_text(over.compared.left), wire_text(over.compared.right)) == (
+        "6.1 MWh",
+        "6 MWh",
+    )
+
+
 def _tool(at: Desk, name: str, arguments: Mapping[str, object] | None = None) -> Any:
     async def go() -> CallToolResult:
         async with Client(build_server(lambda: at), raise_exceptions=True) as client:

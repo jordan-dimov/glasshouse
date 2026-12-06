@@ -462,3 +462,40 @@ def test_an_amendment_is_held_to_the_cap_where_its_earlier_terms_delivered(
     # An hour the act leaves as it stands is not asked to shrink: the
     # sale's price amended alone changes no hour, and is booked.
     committed(ledger, amend("F-S", "24", 8, 12, price="81"), "alice")
+
+
+def test_an_instruction_named_as_a_trade_still_counts_that_trade(
+    ledger: GlasshouseClient,
+) -> None:
+    # Instructions and trades are named apart: nothing stops an
+    # instruction carrying a booked trade's name. Placing it adds
+    # exposure and replaces no terms, so the trade of that name still
+    # counts in full. 8 MW bought over 08-12 under a 10 MW cap leaves
+    # 2 MW of room; an instruction to buy 3 MW more has none.
+    book = "named-de"
+    for grant in (
+        models.GrantCaptureAuthorityRequest(principal="alice", org=ORG, book=book),
+        models.GrantInstructAuthorityRequest(principal="alice", org=ORG, book=book),
+    ):
+        committed(ledger, grant, "bootstrap")
+    committed(ledger, models.SetPositionLimitRequest(org=ORG, book=book, cap=Decimal("10")), "risk")
+    committed(ledger, _capture("N-1", "buy", "8", 8, 12, book=book), "alice")
+    placed = refused(
+        ledger,
+        models.PlaceInstructionRequest(
+            org=ORG,
+            book=book,
+            instruction="N-1",
+            market=MARKET,
+            direction="buy",
+            quantity=Decimal("3"),
+            limit_price=Decimal("90"),
+            delivery_start=DAY + dt.timedelta(hours=8),
+            delivery_end=DAY + dt.timedelta(hours=12),
+            placed_on=TRADE_DATE,
+            valid_until=dt.datetime.now(dt.UTC) + dt.timedelta(days=1),
+        ),
+        "alice",
+    )
+    assert placed.rule == "instruction_fits_under_limit"
+    assert "3 MW <= 2 MW does not hold" in why(placed.explanation)

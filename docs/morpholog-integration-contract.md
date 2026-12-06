@@ -993,7 +993,13 @@ Each act now reads the book's trade dates, about 12 ms a commit at this size. Ev
 
 **What changed.** An amendment replaces a trade's terms. Its earlier quantity leaves the hours the earlier terms delivered in, and its new quantity joins the hours the new terms deliver in. The three limit rules are checked in every hour the act changes: the new window, and the window of the trade's terms in force on the date being checked. The new quantity counts only in hours where the new terms deliver (`added_in_hour`). For a capture, an instruction or a fill there are no earlier terms, and the hours checked are the window, as before. Raised in review (ChatGPT, relayed by the user), 06/12/2026.
 
-**The model.** MODEL_HASH `sha256:bfd9af8e…` (section 46, never deployed) → `sha256:fdad8221…`; from main's deployed `ba7374d4` the stack moves to `fdad8221` in one reset. 44 predicates, 20 definitions (two new: `added_in_hour`, `act_changes_hour`), 36 transformations; no predicate changed. The per-hour definitions take the act's window, and the breakpoint definitions (`keeps_to_cap`, `shrinks_where_breached`, `has_room_at_breakpoints`) keep the breakpoint method. Each checks at the new window's first hour, at its end where the earlier terms still deliver, and at every trade or open instruction start and end in an hour the act changes. The earlier terms' own start and end are `TradeTerms` rows of the book, so they are among those. `act_changes_hour` reads the excluded trade's terms through `org_terms_in_force_on`, keyed by organisation and trade, so it adds no whole read. `check -v`: compiled, `1 whole` (the same `establish_ledger` read); strict clean.
+**The model.** MODEL_HASH `sha256:bfd9af8e…` (section 46, never deployed) → `sha256:61aa82ee…`; from main's deployed `ba7374d4` the stack moves to `61aa82ee` in one reset. (`fdad8221` was this section's first draft, before the explicit `replaces` below; never deployed.) 44 predicates, 20 definitions (two new: `added_in_hour`, `act_changes_hour`), 36 transformations; no predicate changed. The per-hour definitions take the act's window, and the breakpoint definitions (`keeps_to_cap`, `shrinks_where_breached`, `has_room_at_breakpoints`) keep the breakpoint method. Each checks at the new window's first hour, at its end where the earlier terms still deliver, and at every trade or open instruction start and end in an hour the act changes. The earlier terms' own start and end are `TradeTerms` rows of the book, so they are among those. `act_changes_hour` reads the excluded trade's terms through `org_terms_in_force_on`, keyed by organisation and trade, so it adds no whole read. `check -v`: compiled, `1 whole` (the same `establish_ledger` read); strict clean.
+
+**What kind of act, said explicitly.** Every limit definition takes `replaced` and `replaces: Bool`. An amendment passes `replaces = true` and its trade: that trade's terms in force leave the sum (`booked_in_hour`), count in `before` (`standing_in_hour`) and mark the hours it changes (`act_changes_hour`). A capture, a mandated trade, a fill and an instruction pass `replaces = false`, and then `replaced` is read nowhere. Before, the act's own identifier was passed as the trade to leave out, which was harmless for a new trade (each act refuses a trade identifier already booked) but not for an instruction: instruction and trade identifiers are unique apart, so an instruction named as a booked trade left that trade out of its own room check (raised in ChatGPT's review of #159). The flag states the semantics instead of leaning on names. A bare Bool name is not a condition in the language: the rules write `replaces = true`. Regression test: `test_an_instruction_named_as_a_trade_still_counts_that_trade` (refused with `3 MW <= 2 MW`; booked under `fdad8221`).
+
+**A person may amend an agent's trade** (decided by the user, 06/12/2026; the Morpholog peer's independent search raised it). The mandate governs the agent's act, not later human intervention. `amend_trade` stays a person's act under ordinary amendment authority and the limit rules, with no mandate bound applied. `TradeUnderMandate.energy` keeps what the agent booked, so a human amendment neither uses up nor gives back the agent's allowance. No predicate or mandate machinery added. Test: `test_a_person_may_amend_an_agents_trade_and_the_mandate_keeps_its_figure`. Written up in `docs/agent-authority.md`.
+
+**The peer's independent search** (morpholog-4b, over the rules at 8841841): `amend_trade` is the only act with the hours-left-behind gap, reproduced on PostgreSQL. Fills, cancel/reject/lapse, `set_position_limit`, the business date and curves were checked, and no other instance was found. Their suggestions, none filed: a sentence in Morpholog's example 23 that the window alone is the right domain only for an act that adds, and an `evaluate`-scored probe invariant as a second oracle.
 
 **Refusals under `not`** (section 45, #955). `act_changes_hour` is an `or`, and it sits in the antecedent of `implies` (a `not` in effect), and inside `record_fill`'s `not (..)` too. Its first branch reads only parameters and `h`. Its second binds `s`, `q` and `e` in its own `exists` before reading them. So #955's case, a branch that reads a variable nothing has bound yet, does not arise. `breach_shrinks`' third branch reads `after` and `before`, both `let`s of parameters.
 
@@ -1005,18 +1011,18 @@ Each act now reads the book's trade dates, about 12 ms a commit at this size. Ev
 
 **The refusal line names the day.** Section 46 left the day on the API only. `imports.report.witnessed` now shows the witness's `as_of` beside the hour whenever it shows the hour (`LIMIT_DAY`): `hour_within_limit: 14 MW <= 10 MW does not hold (as_of = 2026-06-11, h = 2026-07-01T08:00:00+00:00)`. Without an hour there is no day: a curve's own `as_of` argument stays off the line. `examples/limit_refusal.py` prints a `day:` line.
 
-**Rehearsed.** A ledger seeded under section 46's rules (84 rows): `rehearse` of this programme, 84 `same`; `check --strict --database-url` fits.
+**Rehearsed.** A ledger seeded under section 46's rules, and another seeded under `fdad8221` (84 rows each): `rehearse` of this programme gives 84 `same` over each, and `check --strict --database-url` fits.
 
-**Load, measured** on v0.0.22, section 41's benchmark, three runs each, section 46's rules then these (same machine, same session):
+**Load, measured** on v0.0.22, section 41's benchmark, three runs each. The first two columns were run together, and the last two together later in the same session. The `fdad8221` column of the second run read 4.2-4.6 s for booking, so compare within a pair:
 
-| | section 46's rules | these rules |
-|---|---|---|
-| book the 106 rows | 3.65-3.89 s | 4.51-4.61 s |
-| dry run, one-year capture | 0.14-0.15 s | 0.16-0.17 s |
-| dry run, a month's trade amended to a year | 0.14-0.15 s | 0.17-0.18 s |
-| all 100 trades dated later: dry-run capture | 3.87-3.93 s | 4.70-4.75 s |
-| all 100 trades dated later: dry-run amendment | 3.78-3.97 s | 5.04-5.15 s |
+| | section 46's rules | `fdad8221` (first run) | `fdad8221` (second run) | these rules (`61aa82ee`) |
+|---|---|---|---|---|
+| book the 106 rows | 3.65-3.89 s | 4.51-4.61 s | 4.21-4.61 s | 4.79-4.84 s |
+| dry run, one-year capture | 0.14-0.15 s | 0.16-0.17 s | 0.16-0.20 s | 0.18-0.19 s |
+| dry run, a month's trade amended to a year | 0.14-0.15 s | 0.17-0.18 s | 0.17-0.21 s | 0.19-0.20 s |
+| all 100 trades dated later: dry-run capture | 3.87-3.93 s | 4.70-4.75 s | 4.70-4.75 s | 4.47-4.61 s |
+| all 100 trades dated later: dry-run amendment | 3.78-3.97 s | 5.04-5.15 s | 4.96-5.09 s | 6.77-7.06 s |
 
-About 8 ms more a commit at this size. The cost is accepted for now, at the user's word (06/12/2026). Nothing has been optimised.
+About 10 ms more a commit than section 46's rules at this size. An amendment dated before 100 differently dated trades is the slowest case, at about 7 s. The cost is accepted for now, at the user's word (06/12/2026). Nothing has been optimised.
 
 **Not changed.** Cap changes stay prospective: a lowered cap governs the next act and re-judges nothing. Which hours stand over the current cap is #157, a reading of the book, not a check on acts. DESIGN.md section 14 no longer says the limit holds on every day: it is a check on each act, not a promise about the book.
