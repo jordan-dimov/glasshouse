@@ -988,3 +988,35 @@ Twenty-six merges upstream. Migrations 033 to 035. Semantics moves from 6 to 9: 
 Each act now reads the book's trade dates, about 12 ms a commit at this size. Every later date reruns the rules at the window's change points, so an act dated before many differently dated trades costs about one dry run per date. That is the import case, not the desk's. Narrowing the dates to those that touch the window would have to follow amendments that move a trade out of it, so it is left for when a real import makes it worth that.
 
 **The refusal line** keeps its figures and its hour. The day it broke on is the witness's `as_of` on the API, not yet on the line.
+
+## 47. An amendment is checked where its earlier terms delivered: 06/12/2026, model change, no re-pin
+
+**What changed.** An amendment replaces a trade's terms. Its earlier quantity leaves the hours the earlier terms delivered in, and its new quantity joins the hours the new terms deliver in. The three limit rules are checked in every hour the act changes: the new window, and the window of the trade's terms in force on the date being checked. The new quantity counts only in hours where the new terms deliver (`added_in_hour`). For a capture, an instruction or a fill there are no earlier terms, and the hours checked are the window, as before. Raised in review (ChatGPT, relayed by the user), 06/12/2026.
+
+**The model.** MODEL_HASH `sha256:bfd9af8e…` (section 46, never deployed) → `sha256:fdad8221…`; from main's deployed `ba7374d4` the stack moves to `fdad8221` in one reset. 44 predicates, 20 definitions (two new: `added_in_hour`, `act_changes_hour`), 36 transformations; no predicate changed. The per-hour definitions take the act's window, and the breakpoint definitions (`keeps_to_cap`, `shrinks_where_breached`, `has_room_at_breakpoints`) keep the breakpoint method. Each checks at the new window's first hour, at its end where the earlier terms still deliver, and at every trade or open instruction start and end in an hour the act changes. The earlier terms' own start and end are `TradeTerms` rows of the book, so they are among those. `act_changes_hour` reads the excluded trade's terms through `org_terms_in_force_on`, keyed by organisation and trade, so it adds no whole read. `check -v`: compiled, `1 whole` (the same `establish_ledger` read); strict clean.
+
+**Refusals under `not`** (section 45, #955). `act_changes_hour` is an `or`, and it sits in the antecedent of `implies` (a `not` in effect), and inside `record_fill`'s `not (..)` too. Its first branch reads only parameters and `h`. Its second binds `s`, `q` and `e` in its own `exists` before reading them. So #955's case, a branch that reads a variable nothing has bound yet, does not arise. `breach_shrinks`' third branch reads `after` and `before`, both `let`s of parameters.
+
+**The way back, stated exactly.** `breach_shrinks` gains `or after = before`: in an hour over its cap, an act that changes the hour must bring it nearer the cap, and an hour the act leaves as it stands is not judged. Before, an amendment of a trade's price alone, or a move that left some hours as they stood, was refused in any hour already over the cap that its new window covered. That rule asked an hour to shrink although the act did not touch it. Flips are still refused (`+12` to `-12` is a change, and not nearer).
+
+**The oracle.** `tests/commit/test_limit_differential_integration.py` had the same blind spot: it built its points over the replacement window. It now builds the book before and after the act independently, each trade as versions of its terms in force by date. It applies the rules to every hour of the delivery day, on every day from the act's date to a fixed horizon past every date in the test. An hour the act leaves alone passes every rule by the rules' own arithmetic, so the oracle never needs to know which hours an act touches. Its domain comes from the business property, not from the ledger's breakpoints. That is what removed the shared assumption. The other assumptions, reviewed: the day range was the act's date to the last trade date (equivalent, now a fixed horizon); the open instructions are read from the ledger's `InstructionOpen` (state, not evaluation strategy; all valid for a day, placed on day 0); the rule order is the act's gate order. A sixth case shape amends an offsetting trade to a new window (shifted, shortened, widened or anywhere), sometimes in a book capped below where it stands after its trades are booked, with the offset the larger, so the hours it leaves flip side. 72 cases (seed 142): on these rules no disagreement. On section 46's rules, 6. 12 cases turn on an end point, 13 on a later-dated trade, 6 on hours an amendment leaves; the test asserts each count. Every outcome is reached, `breach_must_shrink` included (it was not before).
+
+**Tests.** `test_an_amendment_is_held_to_the_cap_where_its_earlier_terms_delivered` (`tests/commit/test_limits_integration.py`): an offset moved away and one shortened (`hour_within_limit`, the line names the day and 08:00), one widened (booked: the new quantity counts only where it delivers), the room an instruction holds (`room_not_held_by_instructions`), a flip in a book over its cap (`breach_must_shrink` at 10:00, the new window's end, which no trade starts or ends at), and a price-only amendment in that book (booked). The test fails on section 46's rules.
+
+**The refusal line names the day.** Section 46 left the day on the API only. `imports.report.witnessed` now shows the witness's `as_of` beside the hour whenever it shows the hour (`LIMIT_DAY`): `hour_within_limit: 14 MW <= 10 MW does not hold (as_of = 2026-06-11, h = 2026-07-01T08:00:00+00:00)`. Without an hour there is no day: a curve's own `as_of` argument stays off the line. `examples/limit_refusal.py` prints a `day:` line.
+
+**Rehearsed.** A ledger seeded under section 46's rules (84 rows): `rehearse` of this programme, 84 `same`; `check --strict --database-url` fits.
+
+**Load, measured** on v0.0.22, section 41's benchmark, three runs each, section 46's rules then these (same machine, same session):
+
+| | section 46's rules | these rules |
+|---|---|---|
+| book the 106 rows | 3.65-3.89 s | 4.51-4.61 s |
+| dry run, one-year capture | 0.14-0.15 s | 0.16-0.17 s |
+| dry run, a month's trade amended to a year | 0.14-0.15 s | 0.17-0.18 s |
+| all 100 trades dated later: dry-run capture | 3.87-3.93 s | 4.70-4.75 s |
+| all 100 trades dated later: dry-run amendment | 3.78-3.97 s | 5.04-5.15 s |
+
+About 8 ms more a commit at this size. The cost is accepted for now, at the user's word (06/12/2026). Nothing has been optimised.
+
+**Not changed.** Cap changes stay prospective: a lowered cap governs the next act and re-judges nothing. Which hours stand over the current cap is #157, a reading of the book, not a check on acts. DESIGN.md section 14 no longer says the limit holds on every day: it is a check on each act, not a promise about the book.

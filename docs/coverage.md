@@ -53,7 +53,8 @@ Every new function arrives one of three ways: as rules in [the one rule file](..
 
 | Function | State | Notes |
 |---|---|---|
-| A position limit per book and hour, enforced before a trade is recorded | Has | The refusal names the rule, the hour and the figures. |
+| A position limit per book and hour, enforced before a trade is recorded | Has | Checked in every hour the trade, amendment or order changes, on its date and every later one. The refusal names the rule, the day, the hour and the figures. |
+| Which hours stand over the current limit | Planned | [#157](https://github.com/jordan-dimov/glasshouse/issues/157): a lowered limit applies to the next trade and re-judges nothing, and a fill is booked whatever it breaks, so a book can stand over its limit. |
 | Open orders counted against the limit | Has | Buys and sells are never set against each other. |
 | More kinds of limit, switched on by a desk | Planned | [#129](https://github.com/jordan-dimov/glasshouse/issues/129): trade size, market, notional value, labels. |
 | A limit on exposure to one counterparty | Planned | Part of [#117](https://github.com/jordan-dimov/glasshouse/issues/117). |

@@ -92,9 +92,11 @@ async def run(url: str | None) -> int:
             if refusal.get("compared"):
                 c = refusal["compared"]
                 print(f"figures:  {c['left']} {c['op']} {c['right']} does not hold")
-            hours = [b["value"] for b in refusal.get("witness", []) if b["var"] == "h"]
-            if hours:
-                print(f"hour:     {hours[0]}")
+            witness = {b["var"]: b["value"] for b in refusal.get("witness", [])}
+            if "as_of" in witness:
+                print(f"day:      {witness['as_of']}")
+            if "h" in witness:
+                print(f"hour:     {witness['h']}")
             print(f"in words: {outcome['summary']}")
             print("\nThe whole refusal, as the agent receives it:")
             print(json.dumps(refusal, indent=2))

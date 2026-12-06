@@ -125,7 +125,8 @@ def test_the_cap_holds_in_every_hour_then_changes_then_caps_the_amendment(
     )
     assert {b.var: b.value for b in refused.witness}["h"] == DAY + dt.timedelta(hours=10)
     assert why(over.explanation) == (  # type: ignore[union-attr]
-        "hour_within_limit: 13 MW <= 10 MW does not hold (h = 2026-07-01T10:00:00+00:00)"
+        "hour_within_limit: 13 MW <= 10 MW does not hold"
+        " (as_of = 2026-06-01, h = 2026-07-01T10:00:00+00:00)"
     )
     # Selling nets the position down: 5 MW sold over 10-14 leaves hours
     # 10-11 at 3 MW and 12-13 at -5 MW, within the cap either way round.
@@ -143,8 +144,11 @@ def test_the_cap_holds_in_every_hour_then_changes_then_caps_the_amendment(
         _capture("L-005", "sell", "6", 12, 14), actor="alice", explain_on_reject=True
     )
     assert _refusal(short).rule == "hour_within_limit"
-    assert "11 MW <= 10 MW does not hold (h = 2026-07-01T12:00:00+00:00)" in why(
-        short.explanation  # type: ignore[union-attr]
+    assert (
+        "11 MW <= 10 MW does not hold (as_of = 2026-06-01, h = 2026-07-01T12:00:00+00:00)"
+        in why(
+            short.explanation  # type: ignore[union-attr]
+        )
     )
 
     # The cap changed: the old one stays in the log, the new one governs.
@@ -195,8 +199,11 @@ def test_the_cap_holds_in_every_hour_then_changes_then_caps_the_amendment(
     over = ledger.submit(amend("L-002/v-over", "18"), actor="alice", explain_on_reject=True)
     refused = _refusal(over)
     assert refused.rule == "hour_within_limit"
-    assert "21 MW <= 20 MW does not hold (h = 2026-07-01T10:00:00+00:00)" in why(
-        over.explanation  # type: ignore[union-attr]
+    assert (
+        "21 MW <= 20 MW does not hold (as_of = 2026-06-02, h = 2026-07-01T10:00:00+00:00)"
+        in why(
+            over.explanation  # type: ignore[union-attr]
+        )
     )
     fits = ledger.submit(amend("L-002/v2", "17"), actor="alice")
     assert isinstance(fits, Committed), fits
@@ -353,3 +360,105 @@ def test_an_earlier_trade_date_is_held_to_the_cap_on_every_later_day(
     committed(ledger, fill, "recon")
     kinds = {b.kind for b in ledger.read(models.BreachClaim) if b.trade == "B-TF"}
     assert kinds == {"overfill", "limit"}
+
+
+def test_an_amendment_is_held_to_the_cap_where_its_earlier_terms_delivered(
+    ledger: GlasshouseClient,
+) -> None:
+    # An amendment replaces a trade's terms: its quantity leaves the hours
+    # the earlier terms delivered in and joins the hours the new terms
+    # deliver in. Where it leaves, the book can move further out, so every
+    # rule is held in the hours of both windows, the new quantity counted
+    # only where the new terms deliver. Books of their own, 10 MW cap.
+    start = dt.date(2026, 6, 10)
+    later = start + dt.timedelta(days=1)
+
+    def book_of(name: str, *trades: tuple[str, str, str, int, int], cap: str = "10") -> None:
+        committed(
+            ledger,
+            models.GrantCaptureAuthorityRequest(principal="alice", org=ORG, book=name),
+            "bootstrap",
+        )
+        committed(
+            ledger,
+            models.GrantInstructAuthorityRequest(principal="alice", org=ORG, book=name),
+            "bootstrap",
+        )
+        for trade, direction, quantity, s, e in trades:
+            committed(
+                ledger,
+                replace(_capture(trade, direction, quantity, s, e, book=name), trade_date=start),
+                "alice",
+            )
+        committed(
+            ledger, models.SetPositionLimitRequest(org=ORG, book=name, cap=Decimal(cap)), "risk"
+        )
+
+    def amend(
+        trade: str, quantity: str, s: int, e: int, price: str = "80"
+    ) -> models.AmendTradeRequest:
+        return models.AmendTradeRequest(
+            org=ORG,
+            trade=trade,
+            prior_version=terms_version_id(trade, 1),
+            new_version=terms_version_id(trade, 2),
+            quantity=Decimal(quantity),
+            price=Decimal(price),
+            delivery_start=DAY + dt.timedelta(hours=s),
+            delivery_end=DAY + dt.timedelta(hours=e),
+            effective_from=later,
+        )
+
+    # 6 MW sold over 08-12 offsets 14 MW bought over the same hours: 8 MW.
+    # Moving the sale to 14-18 leaves 14 MW over 08-12, although the new
+    # window itself (6 MW short) fits.
+    book_of("moved-de", ("M-S", "sell", "6", 8, 12), ("M-L", "buy", "14", 8, 12))
+    moved = refused(ledger, amend("M-S", "6", 14, 18), "alice")
+    assert moved.rule == "hour_within_limit"
+    assert why(moved.explanation) == (
+        "hour_within_limit: 14 MW <= 10 MW does not hold"
+        " (as_of = 2026-06-11, h = 2026-07-01T08:00:00+00:00)"
+    )
+    # Shortening it to 10-12 does the same over 08-10.
+    assert refused(ledger, amend("M-S", "6", 10, 12), "alice").rule == "hour_within_limit"
+    # Its new quantity counts only where it delivers: widened to 06-12, the
+    # sale is 6 MW short over 06-08 and the book still 8 MW over 08-12.
+    committed(ledger, amend("M-S", "6", 6, 12), "alice")
+
+    # The room an open instruction holds: 10 MW bought and 6 MW sold over
+    # 08-12 leave 4 MW, and a 5 MW buy instruction is placed within the
+    # 6 MW of room. Moving the sale away takes the book to the cap, and
+    # the instruction no longer has room.
+    book_of("held-de", ("R-S", "sell", "6", 8, 12), ("R-L", "buy", "10", 8, 12))
+    committed(
+        ledger,
+        models.PlaceInstructionRequest(
+            org=ORG,
+            book="held-de",
+            instruction="R-I",
+            market=MARKET,
+            direction="buy",
+            quantity=Decimal("5"),
+            limit_price=Decimal("90"),
+            delivery_start=DAY + dt.timedelta(hours=8),
+            delivery_end=DAY + dt.timedelta(hours=12),
+            placed_on=start,
+            valid_until=dt.datetime.now(dt.UTC) + dt.timedelta(days=1),
+        ),
+        "alice",
+    )
+    held = refused(ledger, amend("R-S", "6", 14, 18), "alice")
+    assert held.rule == "room_not_held_by_instructions"
+    assert "(as_of = 2026-06-11, h = 2026-07-01T08:00:00+00:00)" in why(held.explanation)
+
+    # A book over its cap (the cap set after the trades): 12 MW bought and
+    # 24 MW sold over 08-12 stand at 12 MW short. Shortening the sale to
+    # 08-10 would leave 08-10 as it stands and flip 10-12 to 12 MW long:
+    # no further out, but no smaller either, so the way back refuses it.
+    book_of("flipped-de", ("F-L", "buy", "12", 8, 12), ("F-S", "sell", "24", 8, 12))
+    flipped = refused(ledger, amend("F-S", "24", 8, 10), "alice")
+    assert flipped.rule == "breach_must_shrink"
+    assert "h = 2026-07-01T10:00:00+00:00" in why(flipped.explanation)
+    # An hour the act leaves as it stands is not asked to shrink: the
+    # sale's price amended alone changes no hour, and is booked.
+    committed(ledger, amend("F-S", "24", 8, 12, price="81"), "alice")
