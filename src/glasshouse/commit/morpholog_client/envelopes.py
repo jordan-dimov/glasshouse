@@ -20,6 +20,7 @@ import re
 from dataclasses import dataclass, field, fields, is_dataclass
 from datetime import date, datetime
 from decimal import Decimal
+from fractions import Fraction
 from collections.abc import Set as AbstractSet
 from typing import Callable, Generic, TypeVar
 
@@ -124,6 +125,13 @@ class _Fields:
     def tagged(self, key: str) -> object:
         return _tagged(f"{self.name}.{key}", self.data.get(key))
 
+    def reported(self, key: str) -> object:
+        """A value a refusal or a trace reports, an exact fraction too."""
+        try:
+            return values.decode_reported(self.data.get(key))
+        except values.CodecError as exc:
+            raise EnvelopeError(f"{self.name}.{key}: {exc}") from exc
+
     def timestamp(self, key: str) -> datetime:
         return _timestamp(f"{self.name}.{key}", self.data.get(key))
 
@@ -152,6 +160,12 @@ class _Fields:
         if key not in self.data:
             return None
         return parse(self.data[key])
+
+
+def _one_blame(data: _Fields) -> None:
+    """A refusal blames one comparison or reports every branch of an ``or``, never both."""
+    if "compared" in data and "compared_branches" in data:
+        raise EnvelopeError(f"{data.name}: carries both compared and compared_branches")
 
 
 def _strict(
@@ -371,7 +385,7 @@ class WitnessBinding:
     @classmethod
     def from_json(cls, payload: object) -> WitnessBinding:
         data = _strict("witness binding", payload, {"var", "value"})
-        return cls(var=data.text("var"), value=data.tagged("value"))
+        return cls(var=data.text("var"), value=data.reported("value"))
 
 
 @dataclass(frozen=True)
@@ -385,7 +399,9 @@ class Compared:
     @classmethod
     def from_json(cls, payload: object) -> Compared:
         data = _strict("compared", payload, {"op", "left", "right"})
-        return cls(op=data.text("op"), left=data.tagged("left"), right=data.tagged("right"))
+        return cls(
+            op=data.text("op"), left=data.reported("left"), right=data.reported("right")
+        )
 
 
 @dataclass(frozen=True)
@@ -402,6 +418,9 @@ class Rejected:
     # The comparison the refusal blamed, with its two evaluated values.
     # None when it blamed none, or could not evaluate it.
     compared: Compared | None = None
+    # For a refused `or` of comparisons, each branch's two values in
+    # branch order; `compared` is then None.
+    compared_branches: list[Compared] = field(default_factory=list)
     # On a refusal by a named gate: the act's parameters the gate reads,
     # in parameter order, possibly none. A static dependency, not a
     # judgement of which input is wrong. None for an invariant or an
@@ -414,15 +433,26 @@ class Rejected:
             "rejected outcome",
             payload,
             {"status", "reason"},
-            {"explanation", "rule", "witness", "compared", "related_parameters"},
+            {
+                "explanation",
+                "rule",
+                "witness",
+                "compared",
+                "compared_branches",
+                "related_parameters",
+            },
         )
         data.constant("status", "rejected")
+        _one_blame(data)
         return cls(
             reason=data.text("reason"),
             rule=data.optional_text("rule"),
             explanation=data.optional_nested("explanation", Explanation.from_json),
             witness=data.optional_array("witness", WitnessBinding.from_json, non_empty=True),
             compared=data.optional_nested("compared", Compared.from_json),
+            compared_branches=data.optional_array(
+                "compared_branches", Compared.from_json, non_empty=True
+            ),
             related_parameters=(
                 data.texts("related_parameters")
                 if "related_parameters" in data
@@ -521,6 +551,7 @@ class AtomicRejected:
     rule: str | None = None
     witness: list[WitnessBinding] = field(default_factory=list)
     compared: Compared | None = None
+    compared_branches: list[Compared] = field(default_factory=list)
     related_parameters: list[str] | None = None
 
     @classmethod
@@ -529,16 +560,27 @@ class AtomicRejected:
             "atomic rejected",
             payload,
             {"status", "act", "reason"},
-            optional={"rule", "witness", "compared", "related_parameters", "row"},
+            optional={
+                "rule",
+                "witness",
+                "compared",
+                "compared_branches",
+                "related_parameters",
+                "row",
+            },
         )
         data.constant("status", "rejected")
         data.optional_integer("row", minimum=1)
+        _one_blame(data)
         return cls(
             act=data.integer("act", minimum=1),
             reason=data.text("reason"),
             rule=data.optional_text("rule"),
             witness=data.optional_array("witness", WitnessBinding.from_json, non_empty=True),
             compared=data.optional_nested("compared", Compared.from_json),
+            compared_branches=data.optional_array(
+                "compared_branches", Compared.from_json, non_empty=True
+            ),
             related_parameters=(
                 data.texts("related_parameters")
                 if "related_parameters" in data
@@ -965,6 +1007,10 @@ class GateRejection:
     # same proposal would carry them. Empty when nothing was in scope.
     witness: list[WitnessBinding] = field(default_factory=list)
     compared: Compared | None = None
+    compared_branches: list[Compared] = field(default_factory=list)
+    # The act's parameters a named gate reads: possibly empty, None for an
+    # unnamed gate. Read by the gate, not judged wrong.
+    related_parameters: list[str] | None = None
 
     @classmethod
     def from_json(cls, payload: object) -> GateRejection:
@@ -972,9 +1018,10 @@ class GateRejection:
             "gate rejection",
             payload,
             {"kind", "gate", "statement_kind", "directly_missing_claims"},
-            {"rule", "witness", "compared"},
+            {"rule", "witness", "compared", "compared_branches", "related_parameters"},
         )
         data.constant("kind", "gate")
+        _one_blame(data)
         return cls(
             gate=data.text("gate"),
             statement_kind=data.member("statement_kind", {"require", "bind_one"}),
@@ -982,6 +1029,14 @@ class GateRejection:
             rule=data.optional_text("rule"),
             witness=data.optional_array("witness", WitnessBinding.from_json, non_empty=True),
             compared=data.optional_nested("compared", Compared.from_json),
+            compared_branches=data.optional_array(
+                "compared_branches", Compared.from_json, non_empty=True
+            ),
+            related_parameters=(
+                data.texts("related_parameters")
+                if "related_parameters" in data
+                else None
+            ),
         )
 
 
@@ -993,18 +1048,26 @@ class InvariantRejection:
     # would carry them. Empty when the failing part binds nothing.
     witness: list[WitnessBinding] = field(default_factory=list)
     compared: Compared | None = None
+    compared_branches: list[Compared] = field(default_factory=list)
 
     @classmethod
     def from_json(cls, payload: object) -> InvariantRejection:
         data = _strict(
-            "invariant rejection", payload, {"kind", "name", "rule"}, {"witness", "compared"}
+            "invariant rejection",
+            payload,
+            {"kind", "name", "rule"},
+            {"witness", "compared", "compared_branches"},
         )
         data.constant("kind", "invariant")
+        _one_blame(data)
         return cls(
             name=data.text("name"),
             rule=data.text("rule"),
             witness=data.optional_array("witness", WitnessBinding.from_json, non_empty=True),
             compared=data.optional_nested("compared", Compared.from_json),
+            compared_branches=data.optional_array(
+                "compared_branches", Compared.from_json, non_empty=True
+            ),
         )
 
 
@@ -1147,7 +1210,6 @@ KERNEL_ERROR_KINDS = frozenset(
         "round_quantum_not_positive",
         "period_span_not_positive",
         "period_index_not_whole",
-        "round_out_of_range",
         "arith_out_of_range",
         "empty_extremum",
         "unknown_definition",
@@ -1310,6 +1372,7 @@ class RejectionRow:
     # The comparison the refusal blamed. None when it blamed none, could
     # not evaluate it, or the row predates the column.
     compared: Compared | None = None
+    compared_branches: list[Compared] = field(default_factory=list)
 
     @classmethod
     def from_json(cls, payload: object) -> RejectionRow:
@@ -1326,7 +1389,7 @@ class RejectionRow:
                 "reason",
                 "rejected_at",
             },
-            {"invariant_version", "witness", "compared"},
+            {"invariant_version", "witness", "compared", "compared_branches"},
         )
         kind = data.member("kind", {"invariant", "require", "bind"})
         # Only an invariant refusal has a version, and it always has one. A
@@ -1336,6 +1399,7 @@ class RejectionRow:
             raise EnvelopeError(
                 f"rejection row: kind {kind!r} and invariant_version disagree in {payload!r}"
             )
+        _one_blame(data)
         return cls(
             rejection_id=data.text("rejection_id"),
             transformation_name=data.text("transformation_name"),
@@ -1352,6 +1416,9 @@ class RejectionRow:
                 else None
             ),
             compared=data.optional_nested("compared", Compared.from_json),
+            compared_branches=data.optional_array(
+                "compared_branches", Compared.from_json, non_empty=True
+            ),
         )
 
 
@@ -1885,13 +1952,39 @@ class CoverageReport:
         )
 
 
+_DECLARATION_KINDS = frozenset(
+    {"predicate", "intent", "definition", "invariant", "transformation", "derived"}
+)
+
+
+@dataclass(frozen=True)
+class DiagnosticSubject:
+    """The declaration a finding concerns."""
+
+    kind: str
+    name: str
+
+    @classmethod
+    def from_json(cls, payload: object) -> DiagnosticSubject:
+        data = _strict("diagnostic subject", payload, {"kind", "name"})
+        return cls(
+            kind=data.member("kind", _DECLARATION_KINDS),
+            name=data.text("name"),
+        )
+
+
 @dataclass(frozen=True)
 class Diagnostic:
-    """One finding. One with a source anchor names the file it points
-    into, with offsets, line and column within that file."""
+    """One finding. ``code`` names its category and keeps its meaning across
+    releases; new codes appear, so match the ones you know. ``code`` and
+    ``subject`` together name a category within a declaration, not one
+    occurrence of it. A finding with a source anchor names the file it
+    points into, with offsets, line and column within that file."""
 
     severity: str
+    code: str
     message: str
+    subject: DiagnosticSubject | None = None
     file: str | None = None
     start: int | None = None
     end: int | None = None
@@ -1903,12 +1996,14 @@ class Diagnostic:
         data = _strict(
             "diagnostic",
             payload,
-            {"severity", "message"},
-            {"file", "start", "end", "line", "column"},
+            {"severity", "code", "message"},
+            {"subject", "file", "start", "end", "line", "column"},
         )
         return cls(
             severity=data.member("severity", {"error", "hint"}),
+            code=data.text("code"),
             message=data.text("message"),
+            subject=data.optional_nested("subject", DiagnosticSubject.from_json),
             file=data.optional_text("file"),
             start=data.optional_integer("start"),
             end=data.optional_integer("end"),
@@ -2304,6 +2399,7 @@ class RehearsalRow:
     kind: str | None = None
     witness: list[WitnessBinding] | None = None
     compared: Compared | None = None
+    compared_branches: list[Compared] = field(default_factory=list)
     error: str | None = None
     because: str | None = None
     reason: str | None = None
@@ -2320,6 +2416,7 @@ class RehearsalRow:
             base | required,
             optional | {"model_hash", "semantics_version"},
         )
+        _one_blame(data)
         return cls(
             transition_id=data.text("transition_id"),
             transformation=data.text("transformation"),
@@ -2343,6 +2440,9 @@ class RehearsalRow:
                 else None
             ),
             compared=data.optional_nested("compared", Compared.from_json),
+            compared_branches=data.optional_array(
+                "compared_branches", Compared.from_json, non_empty=True
+            ),
             error=data.optional_text("error"),
             because=(
                 data.member("because", _REHEARSAL_UNREPLAYABLE) if "because" in data else None
@@ -2353,7 +2453,10 @@ class RehearsalRow:
 
 _REHEARSAL_ROW_SHAPES: dict[str, tuple[frozenset[str], frozenset[str]]] = {
     "different_delta": (frozenset({"recorded", "candidate"}), frozenset()),
-    "would_reject": (frozenset({"rule", "kind"}), frozenset({"witness", "compared"})),
+    "would_reject": (
+        frozenset({"rule", "kind"}),
+        frozenset({"witness", "compared", "compared_branches"}),
+    ),
     "would_error": (frozenset({"error", "kind"}), frozenset()),
     "unreplayable": (frozenset({"because", "reason"}), frozenset()),
 }
@@ -2367,6 +2470,7 @@ _REHEARSAL_ROW_OPTIONAL = frozenset(
         "kind",
         "witness",
         "compared",
+        "compared_branches",
         "error",
         "because",
         "reason",
@@ -2694,6 +2798,14 @@ class IndexNeed:
         )
 
 
+def _index_position(value: object) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise EnvelopeError(
+            f"provisioned index.positions: expected a position, got {value!r}"
+        )
+    return value
+
+
 @dataclass(frozen=True)
 class ProvisionedIndex:
     """One index the call reconciled against the catalogue. ``detail`` is
@@ -2705,7 +2817,8 @@ class ProvisionedIndex:
     action: str
     name: str
     predicate: str
-    position: int
+    positions: list[int]
+    """The argument positions the index covers, in order."""
     required_by: list[str]
     needed_by: list[IndexNeed]
     detail: str = ""
@@ -2715,14 +2828,14 @@ class ProvisionedIndex:
         data = _strict(
             "provisioned index",
             payload,
-            {"action", "name", "predicate", "position", "required_by", "needed_by"},
+            {"action", "name", "predicate", "positions", "required_by", "needed_by"},
             {"detail"},
         )
         return cls(
             action=data.member("action", _INDEX_ACTIONS),
             name=data.text("name"),
             predicate=data.text("predicate"),
-            position=data.integer("position"),
+            positions=data.array("positions", _index_position, non_empty=True),
             required_by=data.texts("required_by"),
             needed_by=data.array("needed_by", IndexNeed.from_json),
             detail=data.optional_text("detail") or "",
@@ -2776,6 +2889,28 @@ class RequiredElsewhere:
 
 
 @dataclass(frozen=True)
+class ProvisionedHistoryIndex:
+    """With ``--history``: the audit log's index that history views and
+    their lookups read through. A deployment's choice; no run prunes it."""
+
+    action: str
+    name: str
+    detail: str | None = None
+
+    @classmethod
+    def from_json(cls, payload: object) -> ProvisionedHistoryIndex:
+        data = _strict("history index", payload, {"action", "name"}, optional={"detail"})
+        return cls(
+            action=data.member(
+                "action",
+                {"keep", "create", "repair_invalid", "satisfied_externally", "conflict"},
+            ),
+            name=data.text("name"),
+            detail=data.optional_text("detail"),
+        )
+
+
+@dataclass(frozen=True)
 class ProvisionReport:
     """What `provision indexes` planned and did, over every programme the
     call named."""
@@ -2791,13 +2926,16 @@ class ProvisionReport:
     # position is not known. While any, no statistics object is stale;
     # provisioning them again records it.
     positions_unknown_for: list[str]
+    history: ProvisionedHistoryIndex | None = None
 
     @property
     def has_conflict(self) -> bool:
         """Something under Morpholog's own name has another definition. The
         run applied nothing and an operator has to look."""
-        return any(i.action == "conflict" for i in self.indexes) or any(
-            s.action == "conflict" for s in self.statistics
+        return (
+            any(i.action == "conflict" for i in self.indexes)
+            or any(s.action == "conflict" for s in self.statistics)
+            or (self.history is not None and self.history.action == "conflict")
         )
 
     @property
@@ -2810,8 +2948,10 @@ class ProvisionReport:
         did, so its actions read `create` and this is false straight after
         a successful apply. Gate an applying run on `applied` and not
         `has_conflict`, and a check run on this."""
-        return all(i.action in ("keep", "satisfied_externally") for i in self.indexes) and all(
-            s.action == "keep" for s in self.statistics
+        return (
+            all(i.action in ("keep", "satisfied_externally") for i in self.indexes)
+            and all(s.action == "keep" for s in self.statistics)
+            and (self.history is None or self.history.action in ("keep", "satisfied_externally"))
         )
 
     @property
@@ -2831,6 +2971,7 @@ class ProvisionReport:
             payload,
             {"applied", "dry_run", "prune", "programs", "indexes", "statistics",
              "required_elsewhere", "positions_unknown_for"},
+            optional={"history"},
         )
         return cls(
             applied=data.flag("applied"),
@@ -2841,6 +2982,7 @@ class ProvisionReport:
             statistics=data.array("statistics", ProvisionedStatistics.from_json),
             required_elsewhere=data.array("required_elsewhere", RequiredElsewhere.from_json),
             positions_unknown_for=data.texts("positions_unknown_for"),
+            history=data.optional_nested("history", ProvisionedHistoryIndex.from_json),
         )
 
 
@@ -3045,15 +3187,41 @@ def parse_verify_outcome(payload: object) -> ReplayVerdict:
 
 
 @dataclass(frozen=True)
+class AnchorEvidence:
+    """The externally held checkpoint a passing verdict matched, as the
+    caller supplied it. ``None`` on a verdict means the report gives no
+    anchor evidence; a report from v0.0.21 or earlier never carries it,
+    even where an anchor was checked."""
+
+    tree_size: int
+    checkpoint_hash: str
+
+    @classmethod
+    def from_json(cls, payload: object) -> AnchorEvidence:
+        data = _strict("anchor evidence", payload, {"tree_size", "checkpoint_hash"})
+        return cls(
+            tree_size=data.integer("tree_size"),
+            checkpoint_hash=data.text("checkpoint_hash"),
+        )
+
+
+@dataclass(frozen=True)
 class TreeIntact:
     checkpoints: int
     tree_size: int
+    anchor: AnchorEvidence | None = None
 
     @classmethod
     def from_json(cls, payload: object) -> TreeIntact:
-        data = _strict("intact tree", payload, {"status", "checkpoints", "tree_size"})
+        data = _strict(
+            "intact tree", payload, {"status", "checkpoints", "tree_size"}, {"anchor"}
+        )
         data.constant("status", "intact")
-        return cls(checkpoints=data.integer("checkpoints"), tree_size=data.integer("tree_size"))
+        return cls(
+            checkpoints=data.integer("checkpoints"),
+            tree_size=data.integer("tree_size"),
+            anchor=data.optional_nested("anchor", AnchorEvidence.from_json),
+        )
 
 
 @dataclass(frozen=True)
@@ -3848,17 +4016,22 @@ class WindowIntact:
     from_tree_size: int
     to_tree_size: int
     rows: int
+    anchor: AnchorEvidence | None = None
 
     @classmethod
     def from_json(cls, payload: object) -> WindowIntact:
         data = _strict(
-            "intact window", payload, {"status", "from_tree_size", "to_tree_size", "rows"}
+            "intact window",
+            payload,
+            {"status", "from_tree_size", "to_tree_size", "rows"},
+            {"anchor"},
         )
         data.constant("status", "intact")
         return cls(
             from_tree_size=data.integer("from_tree_size"),
             to_tree_size=data.integer("to_tree_size"),
             rows=data.integer("rows"),
+            anchor=data.optional_nested("anchor", AnchorEvidence.from_json),
         )
 
 
@@ -4059,12 +4232,19 @@ class SelectiveIntact:
 
     tree_size: int
     rows_disclosed: int
+    anchor: AnchorEvidence | None = None
 
     @classmethod
     def from_json(cls, payload: object) -> SelectiveIntact:
-        data = _strict("intact selective", payload, {"status", "tree_size", "rows_disclosed"})
+        data = _strict(
+            "intact selective", payload, {"status", "tree_size", "rows_disclosed"}, {"anchor"}
+        )
         data.constant("status", "intact")
-        return cls(tree_size=data.integer("tree_size"), rows_disclosed=data.integer("rows_disclosed", minimum=1))
+        return cls(
+            tree_size=data.integer("tree_size"),
+            rows_disclosed=data.integer("rows_disclosed", minimum=1),
+            anchor=data.optional_nested("anchor", AnchorEvidence.from_json),
+        )
 
 
 @dataclass(frozen=True)
@@ -4526,6 +4706,8 @@ def _plain(value: object) -> object:
         return {f.name: getattr(value, f.name) for f in fields(value)}
     if isinstance(value, Decimal):
         return values.encode_decimal(value)
+    if isinstance(value, Fraction):
+        return f"{value.numerator}/{value.denominator}"
     if isinstance(value, datetime):
         return values.encode_timestamp(value)
     if isinstance(value, date):
@@ -4576,6 +4758,28 @@ class ViewColumn:
 
 
 @dataclass(frozen=True)
+class ViewLookup:
+    """A generated history lookup: the SQL function, in the view's schema,
+    and the key fields it takes as parameters, in order. It returns one
+    entity's rows of the history view."""
+
+    function: str
+    key: list[str] = field(default_factory=list)
+
+    @classmethod
+    def from_json(cls, payload: object) -> ViewLookup:
+        data = _strict("view_lookup", payload, {"function", "key"})
+        key = data.array("key", _key_item)
+        if not key:
+            raise EnvelopeError("view_lookup: key is empty")
+        return cls(function=data.text("function"), key=key)
+
+
+def _key_item(value: object) -> str:
+    return _text("key field", value)
+
+
+@dataclass(frozen=True)
 class ViewDescription:
     """One generated view. ``identity`` lists the column sets whose values
     identify a row: the keys the programme guarantees, or every field when
@@ -4584,7 +4788,8 @@ class ViewDescription:
     ``_morpholog_arguments`` column where the view has one. A live derived
     view may have none. A ``history`` view holds the operations the audit
     log records on the predicate, and its identity is the operation's
-    place in the log."""
+    place in the log; ``lookups`` names a function per declared key that
+    returns one entity's rows of it."""
 
     predicate: str
     view: str
@@ -4592,6 +4797,7 @@ class ViewDescription:
     columns: list[ViewColumn] = field(default_factory=list)
     identity: list[list[str]] = field(default_factory=list)
     source: str | None = None
+    lookups: list[ViewLookup] = field(default_factory=list)
 
     @classmethod
     def from_json(cls, payload: object) -> ViewDescription:
@@ -4599,9 +4805,10 @@ class ViewDescription:
             "view_description",
             payload,
             {"predicate", "view", "kind", "columns", "identity"},
-            {"source"},
+            {"source", "lookups"},
         )
         source = data.member("source", {"live", "cache"}) if "source" in data else None
+        lookups = data.array("lookups", ViewLookup.from_json) if "lookups" in data else []
         return cls(
             predicate=data.text("predicate"),
             view=data.text("view"),
@@ -4609,6 +4816,7 @@ class ViewDescription:
             columns=data.array("columns", ViewColumn.from_json),
             identity=data.array("identity", lambda item: parse_list(item, _text_item)),
             source=source,
+            lookups=lookups,
         )
 
     def single_key(self) -> str | None:
@@ -4641,12 +4849,12 @@ class ViewSurface:
             payload,
             {"format", "programme", "model_hash", "schema", "catalog", "seal_table", "views"},
         )
-        if data.raw("format") != 4:
+        if data.raw("format") != 5:
             raise EnvelopeError(
-                f"view_surface: format {data.raw('format')!r} is not the 4 this client reads"
+                f"view_surface: format {data.raw('format')!r} is not the 5 this client reads"
             )
         return cls(
-            format=4,
+            format=5,
             programme=data.text("programme"),
             model_hash=_hash(data, "model_hash"),
             schema=data.text("schema"),

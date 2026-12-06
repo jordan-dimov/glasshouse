@@ -1,15 +1,31 @@
 """The limit gates against an independent, hour-by-hour calculation.
 
-The ledger checks a book's cap only at the hours where the book changes
-(the window's first hour, and every start and end of a trade or open
-instruction inside it), on the argument that nothing changes in between.
-That replaced checking every hour, so it is an evaluation strategy that
-must give the same answers, not just a faster one. Here random books are
-built (caps, trades, open instructions, some taken past their cap by an
-oversized fill), random captures and amendments are put to the ledger
-through `explain`, and each verdict is compared with the rules written
-plainly in Python and applied to every hour of the window: the same
-rule refuses, or both admit.
+The ledger checks a book's cap only where the act changes the book (the
+first hour of each window it touches, and every start and end of a trade
+or open instruction in those windows), on the argument that nothing
+changes in between. That is an evaluation strategy that must give the
+same answers as the rule itself, not just a faster one. Here random books
+are built (caps, trades, open instructions, some taken past their cap by
+an oversized fill or by a cap set after the trades), random captures and
+amendments are put to the ledger through `explain`, and each verdict is
+compared with the rules written plainly in Python: the same rule
+refuses, or both admit.
+
+The oracle does not share the ledger's idea of where to look. It builds
+the book as it stands before the act and as it would stand after it,
+each trade as the versions of its terms in force by date, and applies
+the rules to every hour of the delivery day on every day from the act's
+date to past the last date anything in the test carries. An hour the act
+leaves as it stands passes every rule by their own arithmetic, so the
+oracle never needs to know which hours an act touches: an amendment that
+moves a trade away from hours it delivered in is judged there because
+those hours change, not because the oracle knows to look.
+
+Trades carry trade dates a few days apart, in no particular order, as
+imports bring them. Shaped cases make sure some answers turn on an end
+point, on a later-dated trade, on an instruction's room, and on the hours
+an amendment leaves; the test counts them, so a gate blind to any of
+those would be caught.
 
 Seeded, so a failure reproduces; every book is its own, so the order of
 cases does not matter.
@@ -20,6 +36,7 @@ import random
 import subprocess
 from dataclasses import dataclass
 from decimal import Decimal
+from functools import partial
 
 import pytest
 
@@ -34,15 +51,25 @@ ORG, MARKET = "differential-org", "de-power"
 DAY = dt.datetime(2027, 3, 1, tzinfo=dt.UTC)
 ON = dt.date(2026, 7, 1)
 HOURS = 12
-CASES = 60
+DAYS = 4
+# Every day the oracle judges runs to here: past the latest date any
+# trade, fill or amendment in the test carries (an amendment takes
+# effect up to two days after a trade dated DAYS - 1).
+HORIZON = DAYS + 3
+CASES = 72
+KINDS = 6
 
 
 @dataclass(frozen=True)
 class Booked:
+    """One version of a trade's terms: its signed quantity over its hours,
+    in force from its `day` (days after ON) until a later version."""
+
     trade: str
     signed: Decimal
     start: int
     end: int
+    day: int = 0
 
 
 @dataclass(frozen=True)
@@ -57,10 +84,16 @@ def _at(hour: int) -> dt.datetime:
     return DAY + dt.timedelta(hours=hour)
 
 
-def _net(trades: list[Booked], h: int, excluded: str | None = None) -> Decimal:
-    return sum(
-        (t.signed for t in trades if t.trade != excluded and t.start <= h < t.end), Decimal(0)
-    )
+def _net(book: list[Booked], h: int, day: int) -> Decimal:
+    """The book's net in hour `h` as it stands on `day`: for each trade,
+    the latest version dated that day or before."""
+    in_force: dict[str, Booked] = {}
+    for terms in book:
+        if terms.day <= day and (
+            terms.trade not in in_force or terms.day >= in_force[terms.trade].day
+        ):
+            in_force[terms.trade] = terms
+    return sum((t.signed for t in in_force.values() if t.start <= h < t.end), Decimal(0))
 
 
 def _held(open_: list[Held], side: str, h: int) -> Decimal:
@@ -69,34 +102,43 @@ def _held(open_: list[Held], side: str, h: int) -> Decimal:
 
 def expected(
     cap: Decimal,
-    trades: list[Booked],
+    before: list[Booked],
+    after: list[Booked],
     open_: list[Held],
     *,
-    excluded: str,
-    signed: Decimal,
-    start: int,
-    end: int,
-    only: set[int] | None = None,
+    day: int,
+    hours: set[int] | None = None,
+    one_day: bool = False,
 ) -> str:
     """The three limit rules in their plain per-hour form, in the order
-    the act checks them: the first that fails in any hour, or
-    `admissible`. `only` checks a subset of the hours instead, which the
-    test uses to measure its own reach, never as the oracle."""
-    hours = [h for h in range(start, end) if only is None or h in only]
+    the act checks them: the first that fails in any hour on any day
+    from the act's `day` on, or `admissible`. `before` and `after` are the
+    whole book without and with the act. `hours` checks a subset of the
+    hours instead, and `one_day` the act's own day alone, which the test
+    uses to measure its own reach, never as the oracle."""
+    points = [
+        (d, h)
+        for d in ([day] if one_day else range(day, HORIZON))
+        for h in range(HOURS)
+        if hours is None or h in hours
+    ]
 
-    def figures(h: int) -> tuple[Decimal, Decimal]:
-        before = _net(trades, h)
-        return _net(trades, h, excluded) + signed, before
+    def figures(point: tuple[int, int]) -> tuple[Decimal, Decimal]:
+        d, h = point
+        return _net(after, h, d), _net(before, h, d)
 
-    if not all(abs(a) <= max(cap, abs(b)) for a, b in map(figures, hours)):
+    # Within the cap, or no further out than the hour stands.
+    if not all(abs(a) <= max(cap, abs(b)) for a, b in map(figures, points)):
         return "hour_within_limit"
-    if not all(abs(b) <= cap or abs(a) < abs(b) for a, b in map(figures, hours)):
+    # An hour over its cap that the act changes must come back towards it.
+    if not all(a == b or abs(b) <= cap or abs(a) < abs(b) for a, b in map(figures, points)):
         return "breach_must_shrink"
-    for h in hours:
-        after, before = figures(h)
+    # Open instructions count as if they fill, each side on its own.
+    for d, h in points:
+        a, b = figures((d, h))
         bought, sold = _held(open_, "buy", h), _held(open_, "sell", h)
-        exposure = max(bought + before, sold - before)
-        if not (bought <= max(cap, exposure) - after and sold <= max(cap, exposure) + after):
+        exposure = max(bought + b, sold - b)
+        if not (bought <= max(cap, exposure) - a and sold <= max(cap, exposure) + a):
             return "room_not_held_by_instructions"
     return "admissible"
 
@@ -122,7 +164,9 @@ def _window(rng: random.Random) -> tuple[int, int]:
     return start, rng.randrange(start + 1, HOURS + 1)
 
 
-def _capture(book: str, trade: str, side: str, quantity: Decimal, start: int, end: int):  # type: ignore[no-untyped-def]
+def _capture(
+    book: str, trade: str, side: str, quantity: Decimal, start: int, end: int, day: int = 0
+) -> models.CaptureTradeRequest:
     return models.CaptureTradeRequest(
         org=ORG,
         book=book,
@@ -135,7 +179,7 @@ def _capture(book: str, trade: str, side: str, quantity: Decimal, start: int, en
         price=Decimal("80"),
         delivery_start=_at(start),
         delivery_end=_at(end),
-        trade_date=ON,
+        trade_date=ON + dt.timedelta(days=day),
     )
 
 
@@ -155,11 +199,13 @@ def _book(client: GlasshouseClient, rng: random.Random, book: str) -> tuple[Deci
         side = rng.choice(("buy", "sell"))
         quantity = Decimal(rng.randrange(1, 7))
         start, end = _window(rng)
+        day = rng.randrange(DAYS)
         trade = f"{book}-T{n}"
         if isinstance(
-            client.submit(_capture(book, trade, side, quantity, start, end), actor="t"), Committed
+            client.submit(_capture(book, trade, side, quantity, start, end, day), actor="t"),
+            Committed,
         ):
-            booked.append(Booked(trade, quantity if side == "buy" else -quantity, start, end))
+            booked.append(Booked(trade, quantity if side == "buy" else -quantity, start, end, day))
     if rng.random() < 0.5:
         # An order that fills for more than it held: the book may end up
         # over its cap, which is where the ways back are tested.
@@ -183,6 +229,7 @@ def _book(client: GlasshouseClient, rng: random.Random, book: str) -> tuple[Deci
         )
         if isinstance(placed, Committed):
             quantity = Decimal(rng.randrange(cap.to_integral_value().__int__(), 15))
+            day = rng.randrange(DAYS)
             fill = fills.fill_request(
                 org=ORG,
                 instruction=f"{book}-F",
@@ -191,11 +238,11 @@ def _book(client: GlasshouseClient, rng: random.Random, book: str) -> tuple[Deci
                 counterparty="eex",
                 quantity=str(quantity),
                 price="85",
-                trade_date=ON.isoformat(),
+                trade_date=(ON + dt.timedelta(days=day)).isoformat(),
             )
             committed(client, fill, "recon")
             booked.append(
-                Booked(f"{book}-TF", quantity if side == "buy" else -quantity, start, end)
+                Booked(f"{book}-TF", quantity if side == "buy" else -quantity, start, end, day)
             )
     for n in range(rng.randrange(0, 3)):
         start, end = _window(rng)
@@ -248,6 +295,120 @@ def _shaped_book(
     return cap, booked, (side, candidate, 0, HOURS)
 
 
+def _later_book(
+    client: GlasshouseClient, rng: random.Random, book: str
+) -> tuple[Decimal, list[Booked], tuple[str, Decimal, int, int, int]]:
+    """A book whose answer turns on a later-dated trade: one trade dated
+    a day or more after the candidate, and the candidate on the same
+    side over the same hours, sized so that it fits the book as it stands
+    on its own date and breaks the cap from the later trade's date on."""
+    committed(
+        client, models.GrantCaptureAuthorityRequest(principal="t", org=ORG, book=book), "bootstrap"
+    )
+    side = rng.choice(("buy", "sell"))
+    sign = Decimal(1) if side == "buy" else Decimal(-1)
+    cap = Decimal(rng.choice(("4", "6", "10")))
+    later_q = Decimal(rng.randrange(1, int(cap) + 1))
+    candidate = Decimal(rng.randrange(int(cap - later_q) + 1, int(cap) + 1))
+    start, end = _window(rng)
+    later_day = rng.randrange(1, DAYS)
+    committed(client, models.SetPositionLimitRequest(org=ORG, book=book, cap=cap), "risk")
+    committed(client, _capture(book, f"{book}-D", side, later_q, start, end, later_day), "t")
+    booked = [Booked(f"{book}-D", sign * later_q, start, end, later_day)]
+    return cap, booked, (side, candidate, start, end, rng.randrange(later_day))
+
+
+def _held_book(
+    client: GlasshouseClient, rng: random.Random, book: str
+) -> tuple[Decimal, list[Booked], tuple[str, Decimal, int, int, int]]:
+    """A book whose answer turns on the room an open instruction holds:
+    one instruction on the candidate's side, and the candidate sized to
+    fit the cap and not the room left beside the instruction."""
+    for grant in (
+        models.GrantCaptureAuthorityRequest(principal="t", org=ORG, book=book),
+        models.GrantInstructAuthorityRequest(principal="t", org=ORG, book=book),
+    ):
+        committed(client, grant, "bootstrap")
+    side = rng.choice(("buy", "sell"))
+    cap = Decimal(rng.choice(("4", "6", "10")))
+    held = Decimal(rng.randrange(1, int(cap) + 1))
+    candidate = Decimal(rng.randrange(int(cap - held) + 1, int(cap) + 1))
+    start, end = _window(rng)
+    committed(client, models.SetPositionLimitRequest(org=ORG, book=book, cap=cap), "risk")
+    committed(
+        client,
+        models.PlaceInstructionRequest(
+            org=ORG,
+            book=book,
+            instruction=f"{book}-H",
+            market=MARKET,
+            direction=side,
+            quantity=held,
+            limit_price=Decimal("90"),
+            delivery_start=_at(start),
+            delivery_end=_at(end),
+            placed_on=ON,
+            valid_until=dt.datetime.now(dt.UTC) + dt.timedelta(days=1),
+        ),
+        "t",
+    )
+    return cap, [], (side, candidate, start, end, rng.randrange(DAYS))
+
+
+def _moved_book(
+    client: GlasshouseClient, rng: random.Random, book: str
+) -> tuple[Decimal, list[Booked], tuple[Booked, Decimal, int, int, int]]:
+    """A book whose answer turns on the hours an amendment leaves: a trade
+    on one side larger than the cap, offset by an opposite trade over the
+    same hours, and an amendment of the offsetting trade to a new window
+    (shifted, shortened, widened or anywhere) and quantity. Wherever the
+    offset leaves, the large trade stands alone. Sometimes the trades are
+    booked before the cap, which is then set below where the book stands,
+    and the offset is the larger: the hours it leaves are over the cap
+    before and after, which is where the ways back are tested."""
+    committed(
+        client, models.GrantCaptureAuthorityRequest(principal="t", org=ORG, book=book), "bootstrap"
+    )
+    side, other = rng.choice((("buy", "sell"), ("sell", "buy")))
+    sign = Decimal(1) if side == "buy" else Decimal(-1)
+    cap = Decimal(rng.choice(("4", "6")))
+    offset_q = Decimal(rng.randrange(2, int(cap) + 1))
+    large_q = cap + Decimal(rng.randrange(1, int(offset_q) + 1))
+    start, end = _window(rng)
+    over = rng.random() < 0.3
+    cap_after = cap
+    if over:
+        # Booked before any cap, then capped below the net. Here the
+        # offsetting trade is the larger, about twice the other: where it
+        # leaves, the hour flips to the other side at about the same
+        # distance, which the way back must refuse unless it is nearer.
+        large_q = Decimal(rng.randrange(2, 5))
+        offset_q = large_q * 2 + rng.choice((Decimal(0), Decimal(0), Decimal(1)))
+        cap_after = Decimal(rng.randrange(1, int(large_q)))
+    else:
+        committed(client, models.SetPositionLimitRequest(org=ORG, book=book, cap=cap), "risk")
+    committed(client, _capture(book, f"{book}-O", other, offset_q, start, end), "t")
+    committed(client, _capture(book, f"{book}-B", side, large_q, start, end), "t")
+    if over:
+        cap = cap_after
+        committed(client, models.SetPositionLimitRequest(org=ORG, book=book, cap=cap), "risk")
+    offset = Booked(f"{book}-O", -sign * offset_q, start, end)
+    booked = [offset, Booked(f"{book}-B", sign * large_q, start, end)]
+    shape = rng.choice(("shifted", "shortened", "widened", "anywhere"))
+    if shape == "shifted" and end - start < HOURS:
+        shift = rng.choice([n for n in range(-start, HOURS - end + 1) if n != 0])
+        new_start, new_end = start + shift, end + shift
+    elif shape == "shortened" and end - start > 1:
+        new_start = rng.randrange(start, end)
+        new_end = rng.randrange(new_start + 1, end + 1)
+    elif shape == "widened":
+        new_start, new_end = rng.randrange(0, start + 1), rng.randrange(end, HOURS + 1)
+    else:
+        new_start, new_end = _window(rng)
+    quantity = Decimal(rng.randrange(1, int(offset_q) + 3))
+    return cap, booked, (offset, quantity, new_start, new_end, rng.randrange(1, DAYS))
+
+
 def _open(client: GlasshouseClient, book: str) -> list[Held]:
     return [
         Held(
@@ -275,21 +436,36 @@ def test_the_gates_decide_as_every_hour_checked_one_by_one(ledger: GlasshouseCli
     disagreements = []
     seen: set[str] = set()
     needs_ends = 0
+    needs_later_days = 0
+    needs_left_hours = 0
     for case in range(CASES):
         book = f"book-{case}"
-        if case % 5 == 0:
+        day = 0
+        target: Booked | None = None
+        side = ""  # an amendment keeps its trade's side
+        kind = case % KINDS
+        if kind == 0:
             cap, booked, (side, quantity, start, end) = _shaped_book(ledger, rng, book)
+        elif kind == 1:
+            cap, booked, (side, quantity, start, end, day) = _later_book(ledger, rng, book)
+        elif kind == 2:
+            cap, booked, (side, quantity, start, end, day) = _held_book(ledger, rng, book)
+        elif kind == 3:
+            cap, booked, (target, quantity, start, end, day) = _moved_book(ledger, rng, book)
         else:
             cap, booked = _book(ledger, rng, book)
             side = rng.choice(("buy", "sell"))
             quantity = Decimal(rng.randrange(1, 13))
             start, end = _window(rng)
+            day = rng.randrange(DAYS)
+            if booked and rng.random() < 0.4:
+                # An amendment of a booked trade, taking effect a day or
+                # two after it.
+                target = rng.choice(booked)
+                day = target.day + rng.randrange(1, 3)
         open_ = _open(ledger, book)
-        signed = quantity if side == "buy" else -quantity
-        if case % 5 and booked and rng.random() < 0.4:
-            # An amendment of a booked trade: its own earlier terms leave
-            # the sum, its new terms join it.
-            target = rng.choice(booked)
+        if target is not None:
+            signed = quantity if target.signed > 0 else -quantity
             request: object = models.AmendTradeRequest(
                 org=ORG,
                 trade=target.trade,
@@ -299,40 +475,50 @@ def test_the_gates_decide_as_every_hour_checked_one_by_one(ledger: GlasshouseCli
                 price=Decimal("80"),
                 delivery_start=_at(start),
                 delivery_end=_at(end),
-                effective_from=ON + dt.timedelta(days=1),
+                effective_from=ON + dt.timedelta(days=day),
             )
-            signed = quantity if target.signed > 0 else -quantity
-            excluded = target.trade
+            act = Booked(target.trade, signed, start, end, day)
         else:
-            request = _capture(book, f"{book}-NEW", side, quantity, start, end)
-            excluded = f"{book}-NEW"
-        want = expected(cap, booked, open_, excluded=excluded, signed=signed, start=start, end=end)
+            signed = quantity if side == "buy" else -quantity
+            request = _capture(book, f"{book}-NEW", side, quantity, start, end, day)
+            act = Booked(f"{book}-NEW", signed, start, end, day)
+        rules = partial(expected, cap, booked, [*booked, act], open_, day=day)
+        want = rules()
         got = _verdict(ledger, request)
         seen.add(want)
-        # Would checking only the window's first hour and the starts
-        # inside it have answered differently? Then this case depends on
-        # an end point, the one kind of point a start-only check misses.
+        # Would checking only the first hour of each window and the starts
+        # inside them have answered differently? Then this case depends
+        # on an end point, the one kind of point a start-only check misses.
         starts = {start} | {t.start for t in booked} | {i.start for i in open_}
-        if (
-            expected(
-                cap,
-                booked,
-                open_,
-                excluded=excluded,
-                signed=signed,
-                start=start,
-                end=end,
-                only=starts,
-            )
-            != want
-        ):
+        if rules(hours=starts) != want:
             needs_ends += 1
+        # Would checking the act's own date alone have answered
+        # differently? Then it turns on a trade dated later than the act.
+        if rules(one_day=True) != want:
+            needs_later_days += 1
+        # Would checking only the hours the new terms deliver in have
+        # answered differently? Then it turns on hours an amendment leaves.
+        if rules(hours=set(range(start, end))) != want:
+            needs_left_hours += 1
         if got != want:
             disagreements.append((case, want, got, cap, booked, open_, request))
     assert disagreements == []
     # The cases reached every outcome, so agreement means something.
-    assert seen >= {"admissible", "hour_within_limit", "room_not_held_by_instructions"}
+    assert seen == {
+        "admissible",
+        "hour_within_limit",
+        "breach_must_shrink",
+        "room_not_held_by_instructions",
+    }
     # And enough of them turn on an end point that a gate checking only
     # starts would be caught here (checked by deleting the end checks
     # from `keeps_to_cap`: this test then fails).
     assert needs_ends >= 3
+    # And enough turn on a later-dated trade that a gate reading the book
+    # on the act's own date alone would be caught here too (it was the
+    # rule before 05/12/2026: this test fails against it).
+    assert needs_later_days >= CASES // KINDS
+    # And enough turn on the hours an amendment leaves that a gate
+    # checking only the new window would be caught (it was the rule
+    # before 06/12/2026: this test fails against it).
+    assert needs_left_hours >= CASES // KINDS // 2

@@ -49,11 +49,16 @@ def wire_text(value: object) -> str:
     instants and dates in ISO 8601, subjects bare, a quantity as its
     amount and the unit it carried (`0 MW`: from v0.0.16 the codec keeps
     the unit rather than dropping it, and a desk reads the unit as part
-    of the number)."""
+    of the number). A number no decimal holds (v0.0.22, `values.Exact`)
+    reads as its exact ratio, `1/3 MW`: the ledger compared it exactly,
+    so rounding it here would show a figure that was never compared."""
     if isinstance(value, dt.datetime | dt.date):
         return value.isoformat()
     if isinstance(value, values.Quantity):
         return f"{value.amount} {value.unit}"
+    if isinstance(value, values.Exact):
+        ratio = f"{value.value.numerator}/{value.value.denominator}"
+        return ratio if value.unit is None else f"{ratio} {value.unit}"
     if isinstance(value, list):
         return "[" + ", ".join(wire_text(item) for item in value) + "]"
     return str(value)
@@ -66,29 +71,52 @@ def comparison(compared: envelopes.Compared) -> str:
     return f"{wire_text(compared.left)} {compared.op} {wire_text(compared.right)} does not hold"
 
 
+def figures(compared: envelopes.Compared | None, branches: list[envelopes.Compared]) -> str | None:
+    """What the refused rule compared: one comparison, or, for a refused
+    `or` of comparisons (v0.0.21 `compared_branches`), every branch in
+    the rule's order, none of which held. None when the ledger pinned
+    no figures."""
+    if compared is not None:
+        return comparison(compared)
+    if branches:
+        spelled = ", ".join(f"{wire_text(b.left)} {b.op} {wire_text(b.right)}" for b in branches)
+        return f"none of {spelled} holds"
+    return None
+
+
 # A quantifier's binder over a collection (`forall h in hours:`), not one
 # over a claim pattern (`forall cap in PositionLimit(..)`), whose value the
 # comparison already shows.
 _BINDER = re.compile(r"\b(?:forall|exists)\s+(\w+)\s+in\s+\w+\s*:")
 
-# The hour a limit rule broke in. The limit gates call definitions that
-# check only the hours where the book changes (`keeps_to_cap` and its
-# siblings in the rule file), and the ledger reports the witness of the
-# definition that refused, where the hour is always bound as `h`. The
-# gate's own text names no quantifier for it, so it is named here.
+# The hour a limit rule broke in, and the day the book was read on. The
+# limit gates call definitions that check only the hours where the book
+# changes (`keeps_to_cap` and its siblings in the rule file), and the
+# ledger reports the witness of the definition that refused, where the
+# hour is always bound as `h` and the day as `as_of`. A limit rule is
+# checked on the act's own date and on every later date the book changes
+# (`keeps_to_cap_from`), so the day can be a later one than the act's.
+# The gate's own text names no quantifier for either, so they are named
+# here. The day is shown only beside the hour: other rules take an
+# `as_of` argument of their own (a curve's), which the comparison
+# already explains.
 LIMIT_HOUR = "h"
+LIMIT_DAY = "as_of"
 
 
 def witnessed(rule_text: str, witness: list[envelopes.WitnessBinding]) -> str:
     """Where the refused rule failed, for the line a desk reads: of the
     bindings the ledger reports beside the comparison (every variable in
     scope, the proposal's own arguments and the whole hour grid among
-    them), only the binders of the rule's quantifiers over collections and
-    the hour a limit broke in (`LIMIT_HOUR`), rendered as
-    `(h = 2026-07-01T08:00:00+00:00)`.
+    them), only the binders of the rule's quantifiers over collections and,
+    for a limit, the day and the hour it broke on (`LIMIT_DAY`,
+    `LIMIT_HOUR`), rendered as
+    `(as_of = 2026-06-01, h = 2026-07-01T08:00:00+00:00)`.
     The full witness is on the API for a screen to use."""
     binders = set(_BINDER.findall(rule_text)) | {LIMIT_HOUR}
     shown = [b for b in witness if b.var in binders]
+    if any(b.var == LIMIT_HOUR for b in shown):
+        shown = [b for b in witness if b.var == LIMIT_DAY][:1] + shown
     if not shown:
         return ""
     return " (" + ", ".join(f"{b.var} = {wire_text(b.value)}" for b in shown) + ")"
@@ -109,6 +137,7 @@ def why(explanation: envelopes.Explanation | None) -> str:
             gate=gate,
             rule=rule,
             compared=compared,
+            compared_branches=branches,
             witness=witness,
         ):
             parts = [
@@ -120,15 +149,16 @@ def why(explanation: envelopes.Explanation | None) -> str:
                 )
                 for claim in missing
             ]
-            if compared is not None:
-                parts.append(comparison(compared) + witnessed(gate, witness))
+            if (shown := figures(compared, branches)) is not None:
+                parts.append(shown + witnessed(gate, witness))
             detail = "; ".join(parts) or f"{gate} refused"
             return f"{rule}: {detail}" if rule else detail
-        case envelopes.InvariantRejection(name=name, rule=rule, compared=compared, witness=witness):
+        case envelopes.InvariantRejection(
+            name=name, rule=rule, compared=compared, compared_branches=branches, witness=witness
+        ):
+            shown = figures(compared, branches)
             return f"would break invariant {name}" + (
-                f": {comparison(compared)}{witnessed(rule, witness)}"
-                if compared is not None
-                else ""
+                f": {shown}{witnessed(rule, witness)}" if shown is not None else ""
             )
         case envelopes.ErrorRejection(message=message):
             return message
