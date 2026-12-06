@@ -245,13 +245,14 @@ def test_a_book_over_its_cap_trades_only_towards_flat(ledger: GlasshouseClient) 
     # and `explain` has none. A refusal records nothing either.)
     flip = refused(ledger, instruct("breached", "B-FLIP", "sell", "240"), "trader")
     assert flip.rule == "breach_must_shrink"
-    # The rule is an `or` of two comparisons, and from v0.0.21 the refusal
-    # names both, in the rule's order: within the cap, or smaller than
-    # before. Neither held.
+    # The rule is an `or` of three comparisons, and from v0.0.21 the
+    # refusal names each, in the rule's order: within the cap, smaller
+    # than before, or the hour left as it stands. None held.
     assert flip.compared is None
     assert [(b.op, wire_text(b.left), wire_text(b.right)) for b in flip.compared_branches] == [
         ("<=", "120 MW", "100 MW"),
         ("<", "120 MW", "120 MW"),
+        ("=", "-120 MW", "120 MW"),
     ]
     # Across flat but smaller, +120 to -110: admissible.
     assert asked(capture("breached", "B-CROSS", "sell", "230")) == "admissible"

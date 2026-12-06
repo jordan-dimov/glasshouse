@@ -127,6 +127,7 @@ spec-de, hour 2026-07-01 12:00 UTC: holding 20 MW, cap 25 MW
 
 rule:     hour_within_limit
 figures:  26 MW <= 25 MW does not hold
+day:      2026-12-06
 hour:     2026-07-01T12:00:00+00:00
 ```
 
@@ -136,12 +137,13 @@ The first two trades take the hour to 22 and then 24 MW. The third would make it
 {
   "accepted": false,
   "actor": "algo",
-  "summary": "hour_within_limit: 26 MW <= 25 MW does not hold (h = 2026-07-01T12:00:00+00:00)",
+  "summary": "hour_within_limit: 26 MW <= 25 MW does not hold (as_of = 2026-12-06, h = 2026-07-01T12:00:00+00:00)",
   "refusal": {
     "kind": "gate",
     "rule": "hour_within_limit",
     "compared": { "op": "<=", "left": "26 MW", "right": "25 MW" },
     "witness": [
+      { "var": "as_of", "value": "2026-12-06" },
       { "var": "h", "value": "2026-07-01T12:00:00+00:00" },
       { "var": "cap", "value": "25 MW" }
     ]
@@ -153,7 +155,7 @@ The first two trades take the hour to 22 and then 24 MW. The third would make it
 
 - `rule` names the rule in [the rule file](../src/glasshouse/commit/glasshouse.morph) that refused.
 - `compared` holds the two figures and the comparison that failed.
-- `witness` holds the values the rule was reading, including the hour (`h`).
+- `witness` holds the values the rule was reading, including the hour (`h`) and the day the book was read on (`as_of`). A limit is checked on the trade's date and on every later date the book changes, so the day can be later than the trade's.
 
 An agent that calls `position_limits` and `list_positions` first can work out that only 5 MW of room is left. The mandate allowed each of these trades; the book's limit refused the third. Try asking `algo` to sell 3 MW: it is refused by a different rule, `order_within_mandate`, because its mandate allows 2 MW an order. Ask `agent` to book anything and it is refused by `actor_is_not_an_agent`, or `actor_holds_the_mandate` if it names `algo`'s mandate.
 
@@ -169,7 +171,7 @@ The `spec-de` book holds 20 MW at 12:00 and its limit is 25 MW, so 5 MW is left.
 ```json
 {
   "accepted": false,
-  "summary": "room_not_held_by_instructions: 4 MW <= 3 MW does not hold (h = 2026-07-01T12:00:00+00:00)",
+  "summary": "room_not_held_by_instructions: 4 MW <= 3 MW does not hold (as_of = 2026-12-06, h = 2026-07-01T12:00:00+00:00)",
   "refusal": {
     "rule": "room_not_held_by_instructions",
     "compared": { "op": "<=", "left": "4 MW", "right": "3 MW" }

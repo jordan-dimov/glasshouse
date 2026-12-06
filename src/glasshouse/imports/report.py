@@ -89,24 +89,34 @@ def figures(compared: envelopes.Compared | None, branches: list[envelopes.Compar
 # comparison already shows.
 _BINDER = re.compile(r"\b(?:forall|exists)\s+(\w+)\s+in\s+\w+\s*:")
 
-# The hour a limit rule broke in. The limit gates call definitions that
-# check only the hours where the book changes (`keeps_to_cap` and its
-# siblings in the rule file), and the ledger reports the witness of the
-# definition that refused, where the hour is always bound as `h`. The
-# gate's own text names no quantifier for it, so it is named here.
+# The hour a limit rule broke in, and the day the book was read on. The
+# limit gates call definitions that check only the hours where the book
+# changes (`keeps_to_cap` and its siblings in the rule file), and the
+# ledger reports the witness of the definition that refused, where the
+# hour is always bound as `h` and the day as `as_of`. A limit rule is
+# checked on the act's own date and on every later date the book changes
+# (`keeps_to_cap_from`), so the day can be a later one than the act's.
+# The gate's own text names no quantifier for either, so they are named
+# here. The day is shown only beside the hour: other rules take an
+# `as_of` argument of their own (a curve's), which the comparison
+# already explains.
 LIMIT_HOUR = "h"
+LIMIT_DAY = "as_of"
 
 
 def witnessed(rule_text: str, witness: list[envelopes.WitnessBinding]) -> str:
     """Where the refused rule failed, for the line a desk reads: of the
     bindings the ledger reports beside the comparison (every variable in
     scope, the proposal's own arguments and the whole hour grid among
-    them), only the binders of the rule's quantifiers over collections and
-    the hour a limit broke in (`LIMIT_HOUR`), rendered as
-    `(h = 2026-07-01T08:00:00+00:00)`.
+    them), only the binders of the rule's quantifiers over collections and,
+    for a limit, the day and the hour it broke on (`LIMIT_DAY`,
+    `LIMIT_HOUR`), rendered as
+    `(as_of = 2026-06-01, h = 2026-07-01T08:00:00+00:00)`.
     The full witness is on the API for a screen to use."""
     binders = set(_BINDER.findall(rule_text)) | {LIMIT_HOUR}
     shown = [b for b in witness if b.var in binders]
+    if any(b.var == LIMIT_HOUR for b in shown):
+        shown = [b for b in witness if b.var == LIMIT_DAY][:1] + shown
     if not shown:
         return ""
     return " (" + ", ".join(f"{b.var} = {wire_text(b.value)}" for b in shown) + ")"
