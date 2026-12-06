@@ -33,10 +33,14 @@ def _entry(
     entry: dict[str, object] = {
         "action": action,
         "name": name,
-        "position": 0,
         "required_by": ["glasshouse"],
     }
-    if not statistics:
+    # v0.0.22: an index names every position of its key (one index over
+    # a multi-field `unique by`, morpholog#937); statistics keep one.
+    if statistics:
+        entry["position"] = 0
+    else:
+        entry["positions"] = [0]
         entry["predicate"] = "TradeTerms"
         # v0.0.16: each index names the rules behind it (morpholog#578).
         entry["needed_by"] = []
@@ -180,6 +184,7 @@ def test_a_programme_that_does_not_fit_the_ledger_fails_the_deploy(tmp_path: Pat
                 "diagnostics": [
                     {
                         "severity": "error",
+                        "code": "stored_field_kind",
                         "message": (
                             "field `mtm` of predicate `TradeValued` is declared Decimal[GBP], "
                             "but 4 stored claims hold Decimal[EUR] there"

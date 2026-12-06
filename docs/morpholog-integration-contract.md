@@ -946,3 +946,23 @@ The dry-run is about 19 times faster. This is #888 (one evaluation computes each
 **Not done.** Mandates on the screens. A bound on the hours of the day an agent may trade, or on the net position it builds within the book's cap. Bounding a person's capture or instruction to delivery that has not happened yet, and the shape of identifiers (both findings of the test, agent-authority.md).
 
 **Counts.** Pure 365 passed, 180 skipped. Live 545 passed, coverage 95.2 percent.
+
+## 45. Exact arithmetic, one index per key: pin **v0.0.21** → **v0.0.22**, 05/12/2026, no model change
+
+Twenty-six merges upstream. Migrations 033 to 035. Semantics moves from 6 to 9: arithmetic is exact (a quotient is no longer rounded to 28 digits on the way), and a value no decimal holds can be compared but not kept.
+
+**The pin.** `scripts/install-morpholog.sh` names v0.0.22 with the three published checksums (fetched with `gh release download ... -O -`). On the unchanged programme `check --verbose` says `compiled` and `body read plan: 1 whole` (the same `establish_ledger` read), and `check --strict` is clean. **MODEL_HASH is unchanged** (`b643f2e4…`) and **the views are byte-identical**: none of our live views divides, so #962's retired views are not ours. The client regenerated on four files (`__init__`, `adapter`, `envelopes`, `values`).
+
+**What reached our code.**
+- `provision indexes --json` names `positions` (a list) for each index, in place of `position` (#937). Statistics objects keep `position`. Nothing in `src/` read either; the pure provision tests' fake envelopes now spell both.
+- A `check --json` finding carries a required `code` (#669). The fit check's misfit is `stored_field_kind`; the pure test's fake finding carries it. We still match nothing on the wording.
+- A refusal can compare a number no decimal holds, which the client reads as `values.Exact`. `imports.report.wire_text` renders it as its ratio, `1/3 MW`, never rounded (a pure test pins it). None of our rules divides by anything but a whole number of hours or `1 MW`, so we have not seen one.
+- Nothing we keep is a value no decimal holds: the mandate's energy is MW times whole hours. Rehearsal (below) re-decided every act under semantics 9 and found no difference.
+
+**Indexes.** `glasshouse provision` already runs `provision_indexes(prune=True)`, and the database serves one programme, so #937's "name every programme in one command" holds. On a ledger seeded under v0.0.21: 114 kept, 13 created (one index over each multi-field `unique by` key), 34 stale ones dropped; statistics 12 kept, 2 stale dropped. Then `provision indexes --check`: 127 indexes, all current.
+
+**Rehearsed on a kept ledger**, following the upgrade checklist in Morpholog's `docs/operating.md`. `agent-mandates` (a29b699) on v0.0.21 seeded a fresh database (84 transitions), and a checkpoint was taken with the old binary. This branch on v0.0.22 then ran `provision`: migrations 033, 034, 035, the index plan above and the views in 2.8 s. After: `audit verify --anchor-file` passes and names the anchor (84 rows, the checkpoint hash); `check --strict --database-url` clean (the open-deployment note only); `rehearse`: 84 `same`, 0 `different_delta`, `would_reject`, `would_error` or `unreplayable`; `inspect derived` computes for all five derived claims (2, 10, 2, 0 and 1 rows); `refresh derived` succeeds (15 claims from 5 predicates; we read derived claims through the client, which computes live, so nothing of ours reads that cache); all six `glasshouse verify` legs ok. **Rollback is not a redeploy**: the previous image's v0.0.21 `provision` refuses the migrated database by name before writing (`schema_ahead: this binary (migration 32) is older than the database (migration 35)`); roll back with the previous commit's `seed --reset` or a restore of the pre-deploy dump.
+
+**Refusals.** Rehearsal re-decides only committed acts, so it cannot show a lawful act that was refused. #955 needs a `not` over an `or` where one branch reads a variable nothing has bound yet. Our one `or` under a `not` is `record_fill`'s limit branch (`not (keeps_to_cap(..) and shrinks_where_breached(..))`, whose `breach_shrinks` is an `or`), and every variable there is bound before it is read: `cap` by the `exists`, `h` by its `forall`, the rest are parameters. The other `or`s (`may_lapse`, `may_suspend`, `side_within_mandate`, the fill's price branch) are under no `not`.
+
+**Not adopted.** `provision_indexes(history=)` (#935): we read no history views (section 43). The ordered-sum rules (#933, #942): nothing of ours takes rows in an order. PostgreSQL 19: the demo is on 18, which upstream recommends where many indexes are provisioned.

@@ -49,11 +49,16 @@ def wire_text(value: object) -> str:
     instants and dates in ISO 8601, subjects bare, a quantity as its
     amount and the unit it carried (`0 MW`: from v0.0.16 the codec keeps
     the unit rather than dropping it, and a desk reads the unit as part
-    of the number)."""
+    of the number). A number no decimal holds (v0.0.22, `values.Exact`)
+    reads as its exact ratio, `1/3 MW`: the ledger compared it exactly,
+    so rounding it here would show a figure that was never compared."""
     if isinstance(value, dt.datetime | dt.date):
         return value.isoformat()
     if isinstance(value, values.Quantity):
         return f"{value.amount} {value.unit}"
+    if isinstance(value, values.Exact):
+        ratio = f"{value.value.numerator}/{value.value.denominator}"
+        return ratio if value.unit is None else f"{ratio} {value.unit}"
     if isinstance(value, list):
         return "[" + ", ".join(wire_text(item) for item in value) + "]"
     return str(value)
