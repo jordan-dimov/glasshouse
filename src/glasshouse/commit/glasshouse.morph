@@ -457,64 +457,38 @@ define held_in_hour(org, book, side, h, now) = (sum(left | InstructionOpen(org: 
 -- simply leaves the sum.
 define added_in_hour(signed_quantity, delivery_start, delivery_end, h) = (if(delivery_start at_or_before h and h strictly_before delivery_end, signed_quantity, 0 MW))
 
--- Does the book keep to its cap in hour `h` once the act is applied (the
--- replaced trade's own terms taken out, the proposed quantity, negative
--- for a sale, added where its window delivers)? The net must stay within
--- the cap, or, where the hour already stands further out than the cap (a
--- fill can take it there), no further out than it stands. That is how a
--- book over its cap trades its way back: towards flat, never further
--- out. It is written as one comparison so that a refusal reports its two
--- figures ("26 MW <= 25 MW does not hold"). Within the cap that reads
--- exactly as a plain cap check.
-define hour_is_within_cap(org, book, as_of, replaced, replaces, signed_quantity, delivery_start, delivery_end, h, cap):
-    let after = (net_in_hour(org, book, as_of, replaced, replaces, h) + added_in_hour(signed_quantity, delivery_start, delivery_end, h))
-    let before = (standing_in_hour(org, book, as_of, replaced, replaces, h))
-    abs(after) <= max(cap, abs(before))
-
--- The rest of the way back from a breach: in an hour already over its
--- cap that the act changes, the act must make the net strictly smaller.
--- The comparison above lets the net stay as far out as it stands, so
--- without this a book in breach could flip from +120 to -120 and back,
--- each trade admitted and none of them reducing anything. Within the cap
--- this always holds, and so it does in an hour the act leaves as it
--- stands (an amendment of the price alone, say).
--- `replaced`, `replaces` and `signed_quantity` are as above; for an instruction the
--- signed quantity is the instruction itself, as if it filled.
-define breach_shrinks(org, book, as_of, replaced, replaces, signed_quantity, delivery_start, delivery_end, h, cap):
-    let after = (net_in_hour(org, book, as_of, replaced, replaces, h) + added_in_hour(signed_quantity, delivery_start, delivery_end, h))
-    let before = (standing_in_hour(org, book, as_of, replaced, replaces, h))
-    abs(before) <= cap or abs(after) < abs(before) or after = before
-
--- Is there still room in hour `h` once open instructions are counted?
--- An open instruction may fill or may not, so it is never set against
--- the other side. Open buys count as if they will all fill, towards
--- the bought side. Open sells count the same way towards the sold side.
--- Each side must stay within the cap or, where the hour already stands
--- further out than the cap (its larger side, every open instruction
--- counted as filled), no further out than that: the same way back from
--- a breach as above.
--- The figures a refusal reports first are: the quantity instructed for
--- that side (open instructions plus the one being placed), and the room
--- the booked trades leave on that side. So "7 MW <= 5 MW does not hold"
--- reads: 7 MW is instructed and only 5 MW of room is left.
--- An instruction holds its room until it ends (filled, cancelled or
--- rejected) or until its `valid_until` passes, whichever comes first:
--- `now` is the act's decision time, so an instruction past its time
--- stops holding room by this rule, before any sweep records its lapse.
--- A preview ("would this be accepted?") is judged at the instant it is
--- asked, so an instruction can run out between a preview and the act.
--- `replaced`, `replaces`, `signed_quantity` and the window are as in
--- hour_is_within_cap. `more_bought` and `more_sold` are the instruction
--- being placed; an instruction has no earlier terms, so every hour this
--- is asked of lies in its window.
-define hour_has_room_for_instructions(org, book, as_of, replaced, replaces, signed_quantity, more_bought, more_sold, delivery_start, delivery_end, h, cap, now):
+-- Does the act take the book further past its cap in hour `h`, on
+-- either side? The bought side is the net position plus what open buy
+-- instructions hold: where the book would stand if every one of them
+-- filled. The sold side is the same for sells. An open instruction may
+-- fill or may not, so it is never set against the other side. Each side
+-- may stay where it stands or come back, but may not go past the cap,
+-- or further past it where it already stands past (a fill or a lowered
+-- cap can leave it there). Nothing has to come back: a sell instruction
+-- in an hour past its cap on the bought side is admitted, as it takes
+-- nothing further and lets the position be reduced. And each side is
+-- judged on its own: one coming back never pays for the other going
+-- further.
+-- `signed_quantity` is what the act books (negative for a sale), added
+-- where its window delivers; an amendment's earlier terms leave the
+-- sum (`replaced` and `replaces`, as in booked_in_hour). `more_bought`
+-- and `more_sold` are what the act adds to the room instructions hold,
+-- in its window: an instruction placed adds its quantity, a fill takes
+-- off what it uses of the room its instruction held. `now` is the act's
+-- decision time: an instruction past its `valid_until` holds nothing,
+-- before any sweep records its lapse. A refusal reports the side's
+-- figures: how far it would reach, and how far it may.
+-- The same rule decides whether a fill, which is booked whatever it
+-- breaks, records a limit breach.
+define keeps_each_side(org, book, as_of, replaced, replaces, signed_quantity, more_bought, more_sold, delivery_start, delivery_end, h, cap, now):
     let after = (net_in_hour(org, book, as_of, replaced, replaces, h) + added_in_hour(signed_quantity, delivery_start, delivery_end, h))
     let before = (standing_in_hour(org, book, as_of, replaced, replaces, h))
     let bought = (held_in_hour(org, book, #buy, h, now))
     let sold = (held_in_hour(org, book, #sell, h, now))
-    let exposure = (max(bought + before, sold - before))
-    more_bought + bought <= max(cap, exposure) - after
-    and more_sold + sold <= max(cap, exposure) + after
+    let added_bought = (added_in_hour(more_bought, delivery_start, delivery_end, h))
+    let added_sold = (added_in_hour(more_sold, delivery_start, delivery_end, h))
+    after + bought + added_bought <= max(cap, before + bought)
+    and sold + added_sold - after <= max(cap, sold - before)
 
 -- Does the act change hour `h`? It does where its window delivers, and,
 -- for an amendment, where the trade's terms in force on `as_of` deliver:
@@ -526,84 +500,50 @@ define act_changes_hour(org, as_of, replaced, replaces, delivery_start, delivery
     (delivery_start at_or_before h and h strictly_before delivery_end)
     or (replaces = true and (exists s: org_terms_in_force_on(org, as_of, replaced, q, s, e) and s at_or_before h and h strictly_before e))
 
--- The three limit rules, checked over every hour the act changes. A
--- book's net position, and what its open instructions hold, change only
--- where some trade or instruction in the book starts or ends. So each
--- rule is checked at the window's first hour, at its end where an
+-- The rule, checked over every hour the act changes. A book's net
+-- position, and what its open instructions hold, change only where some
+-- trade or instruction in the book starts or ends. So the rule is
+-- checked at the window's first hour, at its end where an
 -- amendment's earlier terms still deliver, and at every start and end of
 -- a trade or open instruction in the book that falls in an hour the act
 -- changes. The earlier terms' own start and end are among those. That
 -- proves it for every hour the act changes, without adding up the book
 -- once for each of the up to 8784 hours. A refusal names the hour, the
 -- start of the stretch that breaks the rule.
-define keeps_to_cap(org, book, as_of, replaced, replaces, signed_quantity, delivery_start, delivery_end, cap):
-    hour_is_within_cap(org, book, as_of, replaced, replaces, signed_quantity, delivery_start, delivery_end, delivery_start, cap)
+define keeps_each_side_at_breakpoints(org, book, as_of, replaced, replaces, signed_quantity, more_bought, more_sold, delivery_start, delivery_end, cap, now):
+    keeps_each_side(org, book, as_of, replaced, replaces, signed_quantity, more_bought, more_sold, delivery_start, delivery_end, delivery_start, cap, now)
     and (act_changes_hour(org, as_of, replaced, replaces, delivery_start, delivery_end, delivery_end)
-        implies hour_is_within_cap(org, book, as_of, replaced, replaces, signed_quantity, delivery_start, delivery_end, delivery_end, cap))
+        implies keeps_each_side(org, book, as_of, replaced, replaces, signed_quantity, more_bought, more_sold, delivery_start, delivery_end, delivery_end, cap, now))
     and (forall h in TradeTerms(org: org, trade: t, delivery_start: h, ..):
         (TradeCaptured(org: org, book: book, trade: t, ..) and act_changes_hour(org, as_of, replaced, replaces, delivery_start, delivery_end, h))
-        implies hour_is_within_cap(org, book, as_of, replaced, replaces, signed_quantity, delivery_start, delivery_end, h, cap))
+        implies keeps_each_side(org, book, as_of, replaced, replaces, signed_quantity, more_bought, more_sold, delivery_start, delivery_end, h, cap, now))
     and (forall h in TradeTerms(org: org, trade: t, delivery_end: h, ..):
         (TradeCaptured(org: org, book: book, trade: t, ..) and act_changes_hour(org, as_of, replaced, replaces, delivery_start, delivery_end, h))
-        implies hour_is_within_cap(org, book, as_of, replaced, replaces, signed_quantity, delivery_start, delivery_end, h, cap))
-
-define shrinks_where_breached(org, book, as_of, replaced, replaces, signed_quantity, delivery_start, delivery_end, cap):
-    breach_shrinks(org, book, as_of, replaced, replaces, signed_quantity, delivery_start, delivery_end, delivery_start, cap)
-    and (act_changes_hour(org, as_of, replaced, replaces, delivery_start, delivery_end, delivery_end)
-        implies breach_shrinks(org, book, as_of, replaced, replaces, signed_quantity, delivery_start, delivery_end, delivery_end, cap))
-    and (forall h in TradeTerms(org: org, trade: t, delivery_start: h, ..):
-        (TradeCaptured(org: org, book: book, trade: t, ..) and act_changes_hour(org, as_of, replaced, replaces, delivery_start, delivery_end, h))
-        implies breach_shrinks(org, book, as_of, replaced, replaces, signed_quantity, delivery_start, delivery_end, h, cap))
-    and (forall h in TradeTerms(org: org, trade: t, delivery_end: h, ..):
-        (TradeCaptured(org: org, book: book, trade: t, ..) and act_changes_hour(org, as_of, replaced, replaces, delivery_start, delivery_end, h))
-        implies breach_shrinks(org, book, as_of, replaced, replaces, signed_quantity, delivery_start, delivery_end, h, cap))
-
-define has_room_at_breakpoints(org, book, as_of, replaced, replaces, signed_quantity, more_bought, more_sold, delivery_start, delivery_end, cap, now):
-    hour_has_room_for_instructions(org, book, as_of, replaced, replaces, signed_quantity, more_bought, more_sold, delivery_start, delivery_end, delivery_start, cap, now)
-    and (act_changes_hour(org, as_of, replaced, replaces, delivery_start, delivery_end, delivery_end)
-        implies hour_has_room_for_instructions(org, book, as_of, replaced, replaces, signed_quantity, more_bought, more_sold, delivery_start, delivery_end, delivery_end, cap, now))
-    and (forall h in TradeTerms(org: org, trade: t, delivery_start: h, ..):
-        (TradeCaptured(org: org, book: book, trade: t, ..) and act_changes_hour(org, as_of, replaced, replaces, delivery_start, delivery_end, h))
-        implies hour_has_room_for_instructions(org, book, as_of, replaced, replaces, signed_quantity, more_bought, more_sold, delivery_start, delivery_end, h, cap, now))
-    and (forall h in TradeTerms(org: org, trade: t, delivery_end: h, ..):
-        (TradeCaptured(org: org, book: book, trade: t, ..) and act_changes_hour(org, as_of, replaced, replaces, delivery_start, delivery_end, h))
-        implies hour_has_room_for_instructions(org, book, as_of, replaced, replaces, signed_quantity, more_bought, more_sold, delivery_start, delivery_end, h, cap, now))
+        implies keeps_each_side(org, book, as_of, replaced, replaces, signed_quantity, more_bought, more_sold, delivery_start, delivery_end, h, cap, now))
     and (forall h in InstructionOpen(org: org, book: book, delivery_start: h, ..):
         act_changes_hour(org, as_of, replaced, replaces, delivery_start, delivery_end, h)
-        implies hour_has_room_for_instructions(org, book, as_of, replaced, replaces, signed_quantity, more_bought, more_sold, delivery_start, delivery_end, h, cap, now))
+        implies keeps_each_side(org, book, as_of, replaced, replaces, signed_quantity, more_bought, more_sold, delivery_start, delivery_end, h, cap, now))
     and (forall h in InstructionOpen(org: org, book: book, delivery_end: h, ..):
         act_changes_hour(org, as_of, replaced, replaces, delivery_start, delivery_end, h)
-        implies hour_has_room_for_instructions(org, book, as_of, replaced, replaces, signed_quantity, more_bought, more_sold, delivery_start, delivery_end, h, cap, now))
+        implies keeps_each_side(org, book, as_of, replaced, replaces, signed_quantity, more_bought, more_sold, delivery_start, delivery_end, h, cap, now))
 
--- The same three rules, on every day the act changes. A trade counts in
+-- The same rule, on every day the act changes. A trade counts in
 -- its book from its trade date (an amendment from the date it takes
 -- effect), and the book is read as it stands on a date. So a trade
 -- dated earlier than trades already booked (an import of last week's
 -- deals, say) changes the book not only on its own date but on every
 -- later date too, where it sits beside trades it could not see on its
--- own. Each rule is checked on the act's own date and again on every
+-- own. The rule is checked on the act's own date and again on every
 -- later date on which a trade in the book was captured or amended: the
 -- book changes only on those dates, so that proves it for every day
 -- from the act's onwards. Days before it do not change. In the usual
 -- case, an act dated today in a book with nothing dated later, the
 -- later dates are none and this is the rule on one day.
-define keeps_to_cap_from(org, book, first_day, replaced, replaces, signed_quantity, delivery_start, delivery_end, cap):
-    keeps_to_cap(org, book, first_day, replaced, replaces, signed_quantity, delivery_start, delivery_end, cap)
+define keeps_each_side_from(org, book, first_day, replaced, replaces, signed_quantity, more_bought, more_sold, delivery_start, delivery_end, cap, now):
+    keeps_each_side_at_breakpoints(org, book, first_day, replaced, replaces, signed_quantity, more_bought, more_sold, delivery_start, delivery_end, cap, now)
     and (forall d in TradeTerms(org: org, trade: t, effective_from: d, ..):
         (TradeCaptured(org: org, book: book, trade: t, ..) and d after first_day)
-        implies keeps_to_cap(org, book, d, replaced, replaces, signed_quantity, delivery_start, delivery_end, cap))
-
-define shrinks_where_breached_from(org, book, first_day, replaced, replaces, signed_quantity, delivery_start, delivery_end, cap):
-    shrinks_where_breached(org, book, first_day, replaced, replaces, signed_quantity, delivery_start, delivery_end, cap)
-    and (forall d in TradeTerms(org: org, trade: t, effective_from: d, ..):
-        (TradeCaptured(org: org, book: book, trade: t, ..) and d after first_day)
-        implies shrinks_where_breached(org, book, d, replaced, replaces, signed_quantity, delivery_start, delivery_end, cap))
-
-define has_room_from(org, book, first_day, replaced, replaces, signed_quantity, more_bought, more_sold, delivery_start, delivery_end, cap, now):
-    has_room_at_breakpoints(org, book, first_day, replaced, replaces, signed_quantity, more_bought, more_sold, delivery_start, delivery_end, cap, now)
-    and (forall d in TradeTerms(org: org, trade: t, effective_from: d, ..):
-        (TradeCaptured(org: org, book: book, trade: t, ..) and d after first_day)
-        implies has_room_at_breakpoints(org, book, d, replaced, replaces, signed_quantity, more_bought, more_sold, delivery_start, delivery_end, cap, now))
+        implies keeps_each_side_at_breakpoints(org, book, d, replaced, replaces, signed_quantity, more_bought, more_sold, delivery_start, delivery_end, cap, now))
 
 -- Where each instruction stands, as the Positions screen, the API and
 -- the agent list it: what was intended, what it still holds under the
@@ -800,12 +740,10 @@ transformation set_position_limit(org, book, cap):
 -- hours, a leap year) and be whole hours. `hours` is the start of every
 -- hour the window touches. A whole-hour window touches exactly as many
 -- hours as it is long, so a trade starting at half past is refused.
--- Then the cap is checked in each of those hours, twice. First against
--- the booked trades alone (hour_within_limit). Then counting the room
--- open instructions hold (room_not_held_by_instructions). The name of
--- the gate that refuses says which it was. With no cap set, both pass.
--- Each check holds on the trade date and on every later date the book
--- already has a trade on (keeps_to_cap_from and its siblings).
+-- Then the cap is checked in each of those hours, on each side, with
+-- the room open instructions hold counted (hour_within_limit). With no
+-- cap set, it passes. The check holds on the trade date and on every
+-- later date the book already has a trade on (keeps_each_side_from).
 transformation capture_trade(org, book, trade, counterparty, market, direction, version, quantity, price, delivery_start, delivery_end, trade_date):
     require may_capture_trade: MayCaptureTrade(actor, org, book)
     require actor_is_not_an_agent: not AgentActor(org: org, agent: actor)
@@ -821,11 +759,7 @@ transformation capture_trade(org, book, trade, counterparty, market, direction, 
     let replaces = false
     let now = decided_at
     require hour_within_limit: (forall cap in PositionLimit(org, book, cap):
-        keeps_to_cap_from(org, book, trade_date, trade, replaces, signed, delivery_start, delivery_end, cap))
-    require breach_must_shrink: (forall cap in PositionLimit(org, book, cap):
-        shrinks_where_breached_from(org, book, trade_date, trade, replaces, signed, delivery_start, delivery_end, cap))
-    require room_not_held_by_instructions: (forall cap in PositionLimit(org, book, cap):
-        has_room_from(org, book, trade_date, trade, replaces, signed, 0 MW, 0 MW, delivery_start, delivery_end, cap, now))
+        keeps_each_side_from(org, book, trade_date, trade, replaces, signed, 0 MW, 0 MW, delivery_start, delivery_end, cap, now))
     admit TradeCaptured(org, book, trade, counterparty, market, direction)
     admit TradeTerms(org, trade, version, quantity, price, delivery_start, delivery_end, trade_date)
 
@@ -931,11 +865,7 @@ transformation trade_under_mandate(org, mandate, trade, counterparty, version, d
     -- A new trade adds exposure and replaces no terms.
     let replaces = false
     require hour_within_limit: (forall cap in PositionLimit(org, book, cap):
-        keeps_to_cap_from(org, book, trade_date, trade, replaces, signed, delivery_start, delivery_end, cap))
-    require breach_must_shrink: (forall cap in PositionLimit(org, book, cap):
-        shrinks_where_breached_from(org, book, trade_date, trade, replaces, signed, delivery_start, delivery_end, cap))
-    require room_not_held_by_instructions: (forall cap in PositionLimit(org, book, cap):
-        has_room_from(org, book, trade_date, trade, replaces, signed, 0 MW, 0 MW, delivery_start, delivery_end, cap, now))
+        keeps_each_side_from(org, book, trade_date, trade, replaces, signed, 0 MW, 0 MW, delivery_start, delivery_end, cap, now))
     admit TradeCaptured(org, book, trade, counterparty, market, direction)
     admit TradeTerms(org, trade, version, quantity, price, delivery_start, delivery_end, trade_date)
     admit TradeUnderMandate(org, mandate, trade, energy)
@@ -967,11 +897,7 @@ transformation amend_trade(org, trade, prior_version, new_version, quantity, pri
     let replaces = true
     let now = decided_at
     require hour_within_limit: (forall cap in PositionLimit(org, book, cap):
-        keeps_to_cap_from(org, book, effective_from, trade, replaces, signed, delivery_start, delivery_end, cap))
-    require breach_must_shrink: (forall cap in PositionLimit(org, book, cap):
-        shrinks_where_breached_from(org, book, effective_from, trade, replaces, signed, delivery_start, delivery_end, cap))
-    require room_not_held_by_instructions: (forall cap in PositionLimit(org, book, cap):
-        has_room_from(org, book, effective_from, trade, replaces, signed, 0 MW, 0 MW, delivery_start, delivery_end, cap, now))
+        keeps_each_side_from(org, book, effective_from, trade, replaces, signed, 0 MW, 0 MW, delivery_start, delivery_end, cap, now))
     admit TradeTerms(org, trade, new_version, quantity, price, delivery_start, delivery_end, effective_from)
     admit TradeTermsSupersedes(new_version, prior_version)
 
@@ -994,14 +920,11 @@ transformation place_instruction(org, book, instruction, market, direction, quan
     require delivery_is_whole_hours: (delivery_end - delivery_start) / duration(PT1H) = sum(1 | h in hours)
     let bought = if(direction = #buy, quantity, 0 MW)
     let sold = if(direction = #sell, quantity, 0 MW)
-    let as_if_filled = bought - sold
     -- An instruction adds exposure and replaces no trade's terms, whatever
     -- its name: the limit rules read `instruction` only as a name.
     let replaces = false
-    require breach_must_shrink: (forall cap in PositionLimit(org, book, cap):
-        shrinks_where_breached_from(org, book, placed_on, instruction, replaces, as_if_filled, delivery_start, delivery_end, cap))
     require instruction_fits_under_limit: (forall cap in PositionLimit(org, book, cap):
-        has_room_from(org, book, placed_on, instruction, replaces, 0 MW, bought, sold, delivery_start, delivery_end, cap, now))
+        keeps_each_side_from(org, book, placed_on, instruction, replaces, 0 MW, bought, sold, delivery_start, delivery_end, cap, now))
     admit Instruction(org, book, instruction, actor, market, direction, quantity, limit_price, delivery_start, delivery_end, placed_on, valid_until)
     admit InstructionOpen(org, book, instruction, direction, quantity, delivery_start, delivery_end, valid_until)
 
@@ -1096,7 +1019,12 @@ transformation record_fill(org, instruction, execution, trade, counterparty, ver
     let signed = if(direction = #buy, quantity, 0 MW - quantity)
     -- The fill's trade is new: it adds exposure and replaces no terms.
     let replaces = false
-    if exists cap: PositionLimit(org: org, book: book, cap: cap) and not (keeps_to_cap_from(org, book, trade_date, trade, replaces, signed, delivery_start, delivery_end, cap) and shrinks_where_breached_from(org, book, trade_date, trade, replaces, signed, delivery_start, delivery_end, cap)):
+    let now = decided_at
+    let usable = if(now at_or_before valid_until, left, 0 MW)
+    let used = min(quantity, usable)
+    let less_bought = if(direction = #buy, 0 MW - used, 0 MW)
+    let less_sold = if(direction = #sell, 0 MW - used, 0 MW)
+    if exists cap: PositionLimit(org: org, book: book, cap: cap) and not keeps_each_side_from(org, book, trade_date, trade, replaces, signed, less_bought, less_sold, delivery_start, delivery_end, cap, now):
         admit Breach(org, book, trade, #limit)
     if ApprovalRequired(org: org, book: book) and not InstructionApproved(org: org, instruction: instruction, ..):
         admit Breach(org, book, trade, #unapproved)
