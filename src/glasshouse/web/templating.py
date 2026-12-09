@@ -61,13 +61,13 @@ def _ago(instant: dt.datetime | None, *, now: dt.datetime | None = None) -> str:
 # is a gloss, never a replacement, and a rule not listed here simply has
 # none.
 RULES_IN_PLAIN_WORDS = {
-    "hour_within_limit": "This would take the book past its position limit in that hour.",
-    "room_not_held_by_instructions": (
-        "There would be room for this, but open instructions are holding it in that hour."
+    "hour_within_limit": (
+        "Counting the instructions already open as if they filled, this would take the book "
+        "further past its position limit on one side in that hour."
     ),
     "instruction_fits_under_limit": (
-        "With the trades booked and the instructions already open, this does not fit under "
-        "the book's position limit in that hour."
+        "Counting the trades booked and the instructions already open as if they filled, this "
+        "would take the book further past its position limit on one side in that hour."
     ),
     "may_instruct": "This name is not allowed to place or cancel instructions in that book.",
     "may_approve": "This name is not allowed to approve instructions in that book.",
@@ -78,10 +78,6 @@ RULES_IN_PLAIN_WORDS = {
     "approval_not_already_required": "That book already requires approval.",
     "instruction_is_new": "An instruction with this id already exists.",
     "instruction_is_still_valid": "The instruction's valid-until time has already passed.",
-    "breach_must_shrink": (
-        "While the book is over its cap in this hour, a trade must make the hour's net smaller; "
-        "it may not flip it to the same size on the other side."
-    ),
     "something_has_lapsed": "No instruction in that book has run out of time yet.",
     "may_lapse": "This name is not allowed to record lapses in that book.",
     "may_record_fills": "This name is not allowed to record fills.",

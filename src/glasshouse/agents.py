@@ -476,9 +476,9 @@ def build_server(desk: Callable[[], Desk]) -> MCPServer:
     ) -> ProposalOutcome:
         """Propose one fixed-price power trade. The rules accept it or
         refuse it; a refusal is a normal answer and names the rule. A
-        refusal by `hour_within_limit` means the booked trades leave no
-        room. One by `room_not_held_by_instructions` means there would
-        be room, but open instructions are holding it.
+        refusal by `hour_within_limit` means the trade would take the
+        book further past its limit on one side in some hour, counting
+        what open instructions hold as if they filled.
 
         trade: your identifier for it, unique in the organisation.
         quantity: MW as decimal text ("2.5"). price: per MWh, as decimal
