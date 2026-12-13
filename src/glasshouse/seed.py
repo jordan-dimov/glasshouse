@@ -13,11 +13,13 @@ intentionally fresh on every run.
 Every write goes through the commit layer (law 1) - seeding is ordinary
 governed traffic, not a fixture side door. The destructive `--reset`
 path mirrors the integration tests' provisioning (drop the governed and
-view schemas, drop the app tables, migrate to head) and is fenced twice:
-by environment (never production; in dev only a local database) and by a
-session advisory lock so a manual run and the nightly cron cannot
-overlap. This module never prints; the CLI renders the report and turns
-`SeedError` into stderr plus exit 1.
+view schemas, drop the app tables, migrate to head) and is fenced three
+times: by environment (never production; in dev only a local database),
+by a session advisory lock so a manual run and the nightly cron cannot
+overlap, and by version, so a release left behind by a deploy cannot
+rebuild a newer database at its own older version. This module never
+prints; the CLI renders the report and turns `SeedError` into stderr
+plus exit 1.
 """
 
 from __future__ import annotations
@@ -28,6 +30,8 @@ from dataclasses import dataclass
 from decimal import Decimal
 
 import sqlalchemy as sa
+from alembic.config import Config
+from alembic.script import ScriptDirectory
 
 from alembic import command
 from glasshouse.api import fills
@@ -35,12 +39,15 @@ from glasshouse.commit import (
     MODEL_FILE,
     Committed,
     GlasshouseClient,
+    MorphologRequestError,
     Rejected,
     apply_views,
     models,
+    views_model_hash,
 )
 from glasshouse.commit.morpholog_client import Request
 from glasshouse.commit.morpholog_client.envelopes import AtomicCommitted, ReplayConsistent
+from glasshouse.commit.rule_versions import RULE_VERSIONS
 from glasshouse.compute.curves import HourlyCurve
 from glasshouse.compute.marking import (
     amend_and_remark,
@@ -236,6 +243,73 @@ def refuse_unsafe_reset(database_url: str, environment: Environment) -> None:
         )
 
 
+def refuse_newer_database(
+    client: GlasshouseClient, engine: sa.Engine, environment: Environment
+) -> None:
+    """The version fence, applied before the first destructive statement.
+    A reset drops everything and rebuilds it at this release's own
+    version, so nothing downstream would object if the release were the
+    older one: it would succeed, verify itself, and leave the newer
+    services unable to read the database. That is what happens when a
+    deploy updates the web service and not the nightly job.
+
+    Three records say what the database has been brought to: the governed
+    schema's migrations, the app schema's revision, and the rules the
+    inspection views were generated from, which every deploy's
+    `provision` writes. One this release does not know means a newer
+    release wrote it. A database with none is new, and one that is behind
+    is what a reset is for. A binary that cannot answer stops the reset:
+    it must not destroy what it could not identify.
+
+    The rules are not asked about in dev: there, rules this checkout does
+    not know are usually another branch's, not a later release's."""
+    newer: list[str] = []
+    try:
+        governed = client.migrate(check=True)
+    except MorphologRequestError as refused:
+        if refused.code != "not_initialised":
+            raise SeedError(
+                f"seed --reset refuses: it cannot tell which version this database is at "
+                f"({refused}). Nothing was changed. --allow-downgrade resets it regardless"
+            ) from refused
+    else:
+        if governed.unknown:
+            newer.append(
+                f"the ledger is at migration {governed.recorded_version_before} and this "
+                f"release knows up to {governed.binary_version}"
+            )
+    bundle = ScriptDirectory.from_config(_migration_bundle(client.database_url))
+    known = {script.revision for script in bundle.walk_revisions()}
+    with engine.connect() as connection:
+        if sa.inspect(connection).has_table("alembic_version"):
+            recorded = connection.execute(
+                sa.text("SELECT version_num FROM alembic_version")
+            ).scalars()
+            newer += [
+                f"the app schema is at revision {revision}, which this release does not have"
+                for revision in recorded
+                if revision not in known
+            ]
+    rules = None if environment == "dev" else views_model_hash(engine)
+    if rules is not None and rules not in RULE_VERSIONS:
+        newer.append(f"its rules are {rules}, which this release does not have")
+    if newer:
+        raise SeedError(
+            "seed --reset refuses: this database was written by a newer release ("
+            + "; ".join(newer)
+            + "). Nothing was changed. Run the reset from the newer release. To go back to "
+            "this older one on purpose, add --allow-downgrade, which destroys the newer "
+            "database (docs/operations/upgrading-morpholog.md, Rollback)"
+        )
+
+
+def _migration_bundle(database_url: str) -> Config:
+    try:
+        return alembic_config(database_url, ini=_ALEMBIC_INI)
+    except ProvisionError as absent:
+        raise SeedError(str(absent)) from absent
+
+
 def reset_app_state(engine: sa.Engine, database_url: str) -> None:
     """The integration tests' clean slate, in product form: drop the
     governed schema, the view surface and every app-schema table, then
@@ -243,10 +317,7 @@ def reset_app_state(engine: sa.Engine, database_url: str) -> None:
     Docker image) root - a wheel-only install cannot reset, and the
     preflight refuses BEFORE the first destructive statement, so an
     unsupported install leaves the database untouched."""
-    try:
-        config = alembic_config(database_url, ini=_ALEMBIC_INI)
-    except ProvisionError as absent:
-        raise SeedError(str(absent)) from absent
+    config = _migration_bundle(database_url)
     with engine.begin() as connection:
         connection.execute(sa.text("DROP SCHEMA IF EXISTS morpholog CASCADE"))
         connection.execute(sa.text("DROP SCHEMA IF EXISTS morpholog_views CASCADE"))
@@ -642,12 +713,20 @@ def _committed(outcome: object) -> Committed:
 
 
 def run_seed(
-    database_url: str, *, reset: bool, patience: float = PROJECTION_PATIENCE_SECONDS
+    database_url: str,
+    *,
+    reset: bool,
+    allow_downgrade: bool = False,
+    patience: float = PROJECTION_PATIENCE_SECONDS,
 ) -> SeedReport:
     """The whole operation: fence, lock, (reset,) seed, verify. The
     report only returns - and the CLI only prints it - after all six
     verification legs are green, so a nightly reset that seeded a
-    divergent world exits loudly instead of quietly succeeding."""
+    divergent world exits loudly instead of quietly succeeding.
+    `allow_downgrade` lets a reset replace a newer release's database:
+    the deliberate rollback, never the nightly job."""
+    if allow_downgrade and not reset:
+        raise SeedError("--allow-downgrade only means something with --reset")
     environment = get_settings().environment
     if environment == "production":
         # The whole command is demo provisioning, not just the reset: a
@@ -668,7 +747,10 @@ def run_seed(
             if not locked:
                 raise SeedError("another seed or reset is already running; refusing to overlap")
             try:
+                client = GlasshouseClient(str(MODEL_FILE), database_url)
                 if reset:
+                    if not allow_downgrade:
+                        refuse_newer_database(client, engine, environment)
                     # The destructive window is fenced from the live
                     # projector: holding the projector's own advisory
                     # lock (session-level, on this guard) makes any
@@ -686,7 +768,6 @@ def run_seed(
                         guard.execute(
                             sa.text("select pg_advisory_unlock(hashtext('glasshouse.projector'))")
                         )
-                client = GlasshouseClient(str(MODEL_FILE), database_url)
                 store = CurveStore(engine)
                 report = seed_demo(client, store, engine, patience=patience)
                 verification = verify(client, engine, store)

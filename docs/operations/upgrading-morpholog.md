@@ -6,7 +6,9 @@ How a new Morpholog release reaches each database Glasshouse uses. The code half
 
 **A binary and the governed schema it writes must move together.** Migrations only go forward and are embedded in the binary (`morpholog migrate`). `init` provisions a missing schema and never alters an existing one. A binary refuses a schema that is behind it or ahead of it by name, before its first query, on every command that opens the database. A proposal reports the refusal as `not_committed`.
 
-**`seed --reset` is the exception, and nothing stops it.** It drops the schema before any version is compared, then rebuilds it at its own version. Rehearsed on 13/12/2026: against a database on migration 35, the v0.0.20 release's `provision` was refused by name, but its `seed --reset` succeeded, reported `consistent`, and left migration 31, which the new release cannot use. So an old cron is not held back by the checks that hold back an old web service. See [If only one service deploys](#if-only-one-service-deploys).
+**`seed --reset` has its own check, because it drops the schema instead of opening it.** It refuses a database that a newer release has written: one whose Morpholog migration, app schema revision or rules it does not know. Every release lists the rule versions before it (`src/glasshouse/commit/rule_versions.py`), which is how it can tell. Nothing is changed, and the job exits 1. A deliberate rollback says so with `--allow-downgrade` (see [Rollback](#rollback)).
+
+Releases from before this check (any commit without `--allow-downgrade`) are not held back. Their reset succeeds, reports `consistent` and leaves a database the newer release cannot use. Rehearsed on 13/12/2026 with the v0.0.20 release against migration 35.
 
 Both directions stop **governed operations**: writes and every ledger read (the audit tail, `verify`, the curves and audit screens). They do not stop the whole service. Projection-backed screens (overview, blotter, positions) keep serving from the tables as they last stood, which is stale data rather than an error, so `/readyz` is the signal to trust, not whether pages load. No process may run an older binary against a database a newer one has migrated, and a window in which one does is an outage to declare, not a detail to hide.
 
@@ -61,12 +63,12 @@ Render's deploy history for both services shows no GitHub commit trigger ever fi
 
 ## If only one service deploys
 
-Do not close the window until `render deploys list <service-id>` shows both services live on the same commit. Until then the next 02:30 UTC reset is the deadline.
+Do not close the window until `render deploys list <service-id>` shows both services live on the same commit. Until then the next 02:30 UTC reset is the deadline: an old cron with the version check refuses to run, so the demo goes without its nightly reset, and one from before the check rebuilds the database at its own version.
 
-| What happened | What the reset would do | What to do |
+| What happened | What a reset without the check would do | What to do |
 |---|---|---|
 | Web is new, the cron is still old | Rebuild the database at the old version. The new web service then fails until it is redeployed. | Fix the cron deploy and retry. If it cannot be done before 02:30 UTC, **suspend the cron**. |
-| Web's deploy failed after `provision` had migrated, and the cron is still old | Rebuild the database at the old version, which is the one the old web service needs. | Fix and retry, or run the reset now to go back. |
+| Web's deploy failed after `provision` had migrated, and the cron is still old | Rebuild the database at the old version, which is the one the old web service needs. | Fix and retry, or go back by running the reset now with `--allow-downgrade` (an older release does not know the option: leave it out). |
 | The cron is new, web is still old (the order for a model change) | Rebuild the database at the new version. The old web service keeps failing. | Fix the web deploy and retry, or follow [Rollback](#rollback). |
 
 To suspend the cron, use the Render dashboard or the API (`POST /v1/services/<cron-id>/suspend`). Check that no reset is already running, because suspending may not stop one. When the fix is ready, resume the cron well clear of 02:30 UTC and deploy it at once. Suspending and resuming have not been tried on this project yet, so confirm each on the dashboard.
@@ -78,7 +80,7 @@ If an old reset has already run under a new web service, nothing is lost on the 
 Migrations are forward-only, so rolling back rebuilds the schema at the old version, never downgrades it. It keeps the same no-skew rule as the upgrade, in reverse: take consumers off the new schema, rebuild the schema compatible with the old binary, then start the old consumers. It is also forced by the platform: the old web's pre-deploy `provision` runs the old binary's `migrate`, which refuses a migrated schema by name, so Render aborts an old web deploy while the schema is still new.
 
 1. **Accept the web outage** from here on (the new web is about to lose its schema).
-2. **Rebuild the schema with the old version.** Either restore the step-3 dump (see [Restore](#restore)), or deploy the previous commit to the cron (it builds the branch head, so revert on main first) and run its reset job: the old binary drops the governed schema, re-`init`s it at its own version, seeds and verifies. For the demo the reset is the simpler path, because nothing in it is irreplaceable.
+2. **Rebuild the schema with the old version.** Either restore the step-3 dump (see [Restore](#restore)), or deploy the previous commit to the cron (it builds the branch head, so revert on main first) and run its reset job with the override: `render jobs create <cron-id> --start-command "uv run python -m glasshouse.cli seed --reset --allow-downgrade"`. If the previous commit is from before the version check, leave `--allow-downgrade` out: it does not know the option and needs no permission. Never add the option to the nightly job in `render.yaml`. The old binary drops the governed schema, re-`init`s it at its own version, seeds and verifies. For the demo the reset is the simpler path, because nothing in it is irreplaceable.
 3. **Deploy the previous commit to web.** Its `provision` now meets a schema it knows.
 4. **Verify** as in step 7 above, with the cron on the same commit.
 
