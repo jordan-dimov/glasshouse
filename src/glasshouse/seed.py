@@ -186,8 +186,7 @@ class SeedError(Exception):
 # lowest audit order a writer still in flight holds (withheld, never
 # lost), so a proposal in flight beside the seed delays it by a moment
 # and only a stuck writer or an unresolved prepared transaction holds it
-# for long. Until v0.0.17 any open transaction in the database did, a
-# TimescaleDB background worker included (contract section 31).
+# for long.
 PROJECTION_PATIENCE_SECONDS = 30.0
 
 

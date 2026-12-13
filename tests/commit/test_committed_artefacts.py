@@ -7,8 +7,8 @@ The live legs already close this by regenerating against a real binary
 and diffing. These tests close the same gap where no binary is reachable
 - CI's pure leg, and a laptop - so a half-done regeneration is named at
 the point someone makes it rather than at the next integration run. The
-same discipline as the pinned checkpoint argv (contract doc section 22):
-a fact worth relying on is worth a test that does not need a database.
+same discipline as the pinned checkpoint argv: a fact worth relying on is
+worth a test that does not need a database.
 """
 
 from pathlib import Path

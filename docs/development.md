@@ -9,14 +9,14 @@ The technical companion to the [README](../README.md): setup, tests, the command
 3. [SCOPE.md](../SCOPE.md): what Glasshouse is not, stated plainly.
 4. [The rule file](../src/glasshouse/commit/glasshouse.morph): every fact the ledger may hold and every way it may change.
 5. [Agents over MCP](mcp.md): how an AI agent connects, with two walk-throughs.
-6. [The Morpholog integration contract](morpholog-integration-contract.md): the working record of how Glasshouse uses the engine underneath, one section per upgrade or rule change.
+6. [The Morpholog integration contract](morpholog-integration-contract.md): how Glasshouse uses the engine underneath, the decisions that still bind, and how to take a new release or change a rule.
 7. [Upgrading Morpholog](operations/upgrading-morpholog.md): the database runbook.
 
 This page has two halves. The first is how to run and change Glasshouse: setup, checks, the command line, the API, configuration, provisioning and upgrading. The second is how it behaves: currencies, instructions, refusals and viewing the past.
 
 ## Setup
 
-Requires Python 3.13+, [uv](https://docs.astral.sh/uv/), and Docker (for a PostgreSQL with TimescaleDB, which the migrations need; PostgreSQL 17 is the floor, the compose file and the demo run 18).
+Requires Python 3.13+, [uv](https://docs.astral.sh/uv/), and Docker (for a PostgreSQL with TimescaleDB, which the migrations need; PostgreSQL 18 is the floor, and what the compose file, CI and the demo run).
 
 The [morpholog](https://github.com/jordan-dimov/morpholog) binary is a checksummed download, not a build: no Rust toolchain, and it is the exact release CI and the deployed image use. The install script picks the artefact for your machine and covers linux x86_64, linux arm64 and macOS on Apple Silicon. On an Intel Mac, build morpholog from source (its README) and point `GLASSHOUSE_MORPHOLOG_BIN` at the result; nothing else differs.
 

@@ -64,7 +64,7 @@ class NotSettledError(Exception):
 _SETTLEMENT_PROBE = "MayEstablishOrganisations"
 
 # How the binary words its refusal of an unsettled instant. It has no
-# code of its own yet (asked upstream, contract section 34), so this
+# code of its own yet (docs/morpholog-integration-contract.md), so this
 # phrase is the one thing matched; a rewording turns the refusal into an
 # operational error (a 503), never into an answer, and the live test
 # `test_an_instant_a_writer_may_still_precede_is_refused` goes red.
