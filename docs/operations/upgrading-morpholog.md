@@ -6,6 +6,8 @@ How a new Morpholog release reaches each database Glasshouse uses. The code half
 
 **A binary and the governed schema it writes must move together.** Migrations only go forward and are embedded in the binary (`morpholog migrate`). `init` provisions a missing schema and never alters an existing one. A binary refuses a schema that is behind it or ahead of it by name, before its first query, on every command that opens the database. A proposal reports the refusal as `not_committed`.
 
+**`seed --reset` is the exception, and nothing stops it.** It drops the schema before any version is compared, then rebuilds it at its own version. Rehearsed on 13/12/2026: against a database on migration 35, the v0.0.20 release's `provision` was refused by name, but its `seed --reset` succeeded, reported `consistent`, and left migration 31, which the new release cannot use. So an old cron is not held back by the checks that hold back an old web service. See [If only one service deploys](#if-only-one-service-deploys).
+
 Both directions stop **governed operations**: writes and every ledger read (the audit tail, `verify`, the curves and audit screens). They do not stop the whole service. Projection-backed screens (overview, blotter, positions) keep serving from the tables as they last stood, which is stale data rather than an error, so `/readyz` is the signal to trust, not whether pages load. No process may run an older binary against a database a newer one has migrated, and a window in which one does is an outage to declare, not a detail to hide.
 
 ## The databases
@@ -49,13 +51,27 @@ Render's deploy history for both services shows no GitHub commit trigger ever fi
    morpholog migrate --check --database-url "$DATABASE_URL"   # exit 1 lists what is pending
    ```
 3. **Back up**, and know the restore works (see [Restore](#restore)): `pg_dump -Fc "$DATABASE_URL" > demo-$(date -u +%F).dump`.
-4. **Open the window**, well clear of 02:30 UTC. Do not suspend the cron to keep a reset out: a suspended Render service refuses deploys, and step 6 has to deploy it.
+4. **Open the window**, well clear of 02:30 UTC. Leave enough time to finish step 6 before the reset. Do not suspend the cron at this point: a suspended Render service refuses deploys, and step 6 has to deploy it.
 5. **Deploy web**, pinned to the exact commit: `render deploys create <web-id> --commit "$(git rev-parse origin/main)" --wait --confirm`. The pre-deploy `provision` runs `migrate`; check its log for `migrated (...)`. **The one skew this procedure accepts**: on Render the migration runs while the old web instance still serves, so for the length of the deploy an old binary and its projector sit on the migrated schema. Governed writes and ledger reads fail and projection screens go stale. For the demo that is the declared outage. A deployment that cannot accept it must stop the old web before migrating and run the migration as its own step from the new image, then start the new consumers.
-6. **Deploy the cron**: `render deploys create <cron-id> --wait --confirm`. Cron services refuse `--commit` (HTTP 400) and build the branch head, so confirm the head is the commit web took. That check is a **manual L0 guard**, not a guarantee that both services run the same image. The production shape is build once and deploy the identical image digest to every consumer, which matters more than any migration tooling.
+6. **Deploy the cron**: `render deploys create <cron-id> --wait --confirm`. Cron services refuse `--commit` (HTTP 400) and build the branch head, so confirm the head is the commit web took. That check is a **manual L0 guard**, not a guarantee that both services run the same image. The production shape is build once and deploy the identical image digest to every consumer, which matters more than any migration tooling. If this deploy fails, go to [If only one service deploys](#if-only-one-service-deploys).
 7. **Verify, read-only, then close the window**: `morpholog audit verify --database-url "$DATABASE_URL" --views-schema morpholog_views` must report replay `consistent`, tree `intact` and views `intact`. Then run `glasshouse verify` (all six legs) and `/readyz` (all verdicts `ok`), and confirm the deployed commit with `render deploys list <service-id>` for both services (`/healthz` does not name the commit yet).
 8. **Optionally re-seed now** instead of waiting for 02:30: `render jobs create <cron-id> --start-command "uv run python -m glasshouse.cli seed --reset"`. It reports only after all six verify legs pass.
 
 `render deploys create` exits 0 on an API 404/400, so read its output rather than trusting the exit code.
+
+## If only one service deploys
+
+Do not close the window until `render deploys list <service-id>` shows both services live on the same commit. Until then the next 02:30 UTC reset is the deadline.
+
+| What happened | What the reset would do | What to do |
+|---|---|---|
+| Web is new, the cron is still old | Rebuild the database at the old version. The new web service then fails until it is redeployed. | Fix the cron deploy and retry. If it cannot be done before 02:30 UTC, **suspend the cron**. |
+| Web's deploy failed after `provision` had migrated, and the cron is still old | Rebuild the database at the old version, which is the one the old web service needs. | Fix and retry, or run the reset now to go back. |
+| The cron is new, web is still old (the order for a model change) | Rebuild the database at the new version. The old web service keeps failing. | Fix the web deploy and retry, or follow [Rollback](#rollback). |
+
+To suspend the cron, use the Render dashboard or the API (`POST /v1/services/<cron-id>/suspend`). Check that no reset is already running, because suspending may not stop one. When the fix is ready, resume the cron well clear of 02:30 UTC and deploy it at once. Suspending and resuming have not been tried on this project yet, so confirm each on the dashboard.
+
+If an old reset has already run under a new web service, nothing is lost on the demo: deploy the cron, then run its reset job (step 8).
 
 ## Rollback
 
