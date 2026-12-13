@@ -101,7 +101,7 @@ def test_the_sample_shows_an_acceptance_a_refusal_and_a_mistake(ui: TestClient) 
     assert preview.status_code == 200
     assert "2 would be accepted, 1 would be refused, 1 could not be read" in preview.text
     # The refusal is said in plain words, with the rule's own line kept.
-    assert "This would take the book past its position limit in that hour." in preview.text
+    assert "further past its position limit on one side in that hour." in preview.text
     assert "hour_within_limit:" in preview.text
     assert "Nothing has been recorded" in preview.text
     assert after == before

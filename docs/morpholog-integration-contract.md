@@ -73,11 +73,12 @@ If `MODEL_HASH` did not move, the deploy is the ordinary one. If it did, follow 
 
 **Power and energy.** There are no compound units. A mandate's energy is `(quantity / 1 MW) * hours * 1 MWh`.
 
-**Position limits.** [DESIGN.md](../DESIGN.md) section 14 says what the limit means and what it does not promise. Four points about how it is written:
+**Position limits.** [DESIGN.md](../DESIGN.md) section 14 says what the limit means and what it does not promise. Five points about how it is written:
+- One definition (`keeps_each_side`) judges each side of the book, for trades, amendments, agents' trades and instructions. The same one decides whether a fill records a limit breach.
 - It is checked where the book can change, at the starts and ends of trades and instructions, not hour by hour. Between two such points the position does not change, so this caps the MW at every instant, whatever the length of the delivery periods.
 - Terms are looked up by organisation (`org_terms_in_force_on`), not through the generated selector. The generated one reads every organisation's trades, which made unrelated organisations collide and retry about seven times as often.
-- Rules are written as single comparisons where they can be, so that a refusal reports its two figures.
-- `tests/commit/test_limit_differential_integration.py` compares the rules with a separate calculation that checks every hour.
+- Each side is one comparison, so that a refusal reports its two figures: how far the side would reach, and how far it may.
+- `tests/commit/test_limit_differential_integration.py` compares the rule with a separate calculation that checks every hour.
 
 **Time.** Only an act can read the clock (`decided_at`); a definition takes the time as an argument. An instruction past its `valid_until` therefore stops holding room by itself. Recording its lapse is bookkeeping.
 
@@ -98,14 +99,14 @@ If `MODEL_HASH` did not move, the deploy is the ordinary one. If it did, follow 
 
 ## What it costs
 
-Measured on one laptop on 06/12/2026, with v0.0.22, on a capped book of 100 month-long trades. These are for comparing one version with the next, not a promise.
+Measured on one laptop on 13/12/2026, with v0.0.22, on a capped book of 100 month-long trades. These are for comparing one version with the next, not a promise.
 
 | Operation | Time |
 |---|---|
-| Book the 106 rows that build the book | 4.8 s |
-| Dry run of a one-year trade | 0.2 s |
-| The same, dated before 100 trades that each have their own date | 4.5 s |
-| Dry run of amending a month's trade to a year, dated before the same 100 trades | 7 s |
+| Book the 106 rows that build the book | 3.2 s |
+| Dry run of a one-year trade | 0.1 s |
+| The same, dated before 100 trades that each have their own date | 2.8 s |
+| Dry run of amending a month's trade to a year, dated before the same 100 trades | 3.4 s |
 
 The last two are the cost of checking every later date. That is an import's case, not a desk's.
 

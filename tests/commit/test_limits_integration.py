@@ -428,7 +428,7 @@ def test_an_amendment_is_held_to_the_cap_where_its_earlier_terms_delivered(
     # The room an open instruction holds: 10 MW bought and 6 MW sold over
     # 08-12 leave 4 MW, and a 5 MW buy instruction is placed within the
     # 6 MW of room. Moving the sale away takes the book to the cap, and
-    # the instruction no longer has room.
+    # the bought side to 15 MW with the instruction counted.
     book_of("held-de", ("R-S", "sell", "6", 8, 12), ("R-L", "buy", "10", 8, 12))
     committed(
         ledger,
@@ -448,18 +448,24 @@ def test_an_amendment_is_held_to_the_cap_where_its_earlier_terms_delivered(
         "alice",
     )
     held = refused(ledger, amend("R-S", "6", 14, 18), "alice")
-    assert held.rule == "room_not_held_by_instructions"
-    assert "(as_of = 2026-06-11, h = 2026-07-01T08:00:00+00:00)" in why(held.explanation)
+    assert held.rule == "hour_within_limit"
+    assert why(held.explanation) == (
+        "hour_within_limit: 15 MW <= 10 MW does not hold"
+        " (as_of = 2026-06-11, h = 2026-07-01T08:00:00+00:00)"
+    )
 
     # A book over its cap (the cap set after the trades): 12 MW bought and
     # 24 MW sold over 08-12 stand at 12 MW short. Shortening the sale to
-    # 08-10 would leave 08-10 as it stands and flip 10-12 to 12 MW long:
-    # no further out, but no smaller either, so the way back refuses it.
+    # 08-10 would leave 08-10 as it stands and flip 10-12 to 12 MW long.
+    # The sold side comes back, but the bought side was within the cap
+    # and may not go past it.
     book_of("flipped-de", ("F-L", "buy", "12", 8, 12), ("F-S", "sell", "24", 8, 12))
     flipped = refused(ledger, amend("F-S", "24", 8, 10), "alice")
-    assert flipped.rule == "breach_must_shrink"
-    assert "h = 2026-07-01T10:00:00+00:00" in why(flipped.explanation)
-    # An hour the act leaves as it stands is not asked to shrink: the
+    assert why(flipped.explanation) == (
+        "hour_within_limit: 12 MW <= 10 MW does not hold"
+        " (as_of = 2026-06-11, h = 2026-07-01T10:00:00+00:00)"
+    )
+    # An hour the act leaves as it stands is admitted as it is: the
     # sale's price amended alone changes no hour, and is booked.
     committed(ledger, amend("F-S", "24", 8, 12, price="81"), "alice")
 
@@ -471,7 +477,7 @@ def test_an_instruction_named_as_a_trade_still_counts_that_trade(
     # instruction carrying a booked trade's name. Placing it adds
     # exposure and replaces no terms, so the trade of that name still
     # counts in full. 8 MW bought over 08-12 under a 10 MW cap leaves
-    # 2 MW of room; an instruction to buy 3 MW more has none.
+    # 2 MW of room; an instruction to buy 3 MW more would reach 11.
     book = "named-de"
     for grant in (
         models.GrantCaptureAuthorityRequest(principal="alice", org=ORG, book=book),
@@ -498,4 +504,4 @@ def test_an_instruction_named_as_a_trade_still_counts_that_trade(
         "alice",
     )
     assert placed.rule == "instruction_fits_under_limit"
-    assert "3 MW <= 2 MW does not hold" in why(placed.explanation)
+    assert "11 MW <= 10 MW does not hold" in why(placed.explanation)

@@ -99,6 +99,7 @@ It came back with all 30 audit rows, and the v0.0.11 binary refused to `propose`
 
 Only for releases a database may still have to cross. The demo is on v0.0.22, and notes for earlier releases are in this file's git history.
 
+- **One limit rule for each side of the book (December 2026, rules `f29f6028`, no new Morpholog release)**: a change of rules only, so deploy it in the order for a [model change](#model-changes). No fact changed shape. A rehearsal over the demo's 84 recorded changes decides every one the same way.
 - **v0.0.22 (migrations 033 to 035)**: `provision` runs the migrations and reshapes the indexes, in 2.8 s on the demo's ledger. Arithmetic became exact, so run `rehearse` on a copy of any kept ledger first and read every row that is not `same`.
 
 ## Model changes

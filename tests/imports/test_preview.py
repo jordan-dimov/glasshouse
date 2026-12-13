@@ -98,8 +98,8 @@ def test_a_refused_or_names_every_branch_it_compared() -> None:
             "verdict": {
                 "rejected": {
                     "kind": "gate",
-                    "gate": "breach_shrinks(...)",
-                    "rule": "breach_must_shrink",
+                    "gate": "either_way_round(...)",
+                    "rule": "either_way_round",
                     "statement_kind": "require",
                     "directly_missing_claims": [],
                     "compared_branches": [
@@ -118,7 +118,7 @@ def test_a_refused_or_names_every_branch_it_compared() -> None:
             },
         }
     )
-    assert why(branches) == "breach_must_shrink: none of 120 <= 100, 120 < 120 holds"
+    assert why(branches) == "either_way_round: none of 120 <= 100, 120 < 120 holds"
 
 
 def test_why_leads_with_the_named_rule_and_the_values_it_compared() -> None:
@@ -240,7 +240,7 @@ def test_the_day_is_shown_beside_a_limit_hour_and_nowhere_else() -> None:
     the line leaves to the comparison."""
     day = envelopes.WitnessBinding("as_of", dt.date(2026, 6, 3))
     hour = envelopes.WitnessBinding("h", dt.datetime(2026, 7, 1, 10, tzinfo=dt.UTC))
-    assert witnessed("keeps_to_cap_from(..)", [hour, day]) == (
+    assert witnessed("keeps_each_side_from(..)", [hour, day]) == (
         " (as_of = 2026-06-03, h = 2026-07-01T10:00:00+00:00)"
     )
     assert witnessed("require curve_is_new: ...", [day]) == ""
