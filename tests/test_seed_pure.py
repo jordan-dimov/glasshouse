@@ -13,7 +13,13 @@ import sqlalchemy as sa
 from glasshouse import cli, seed
 from glasshouse.commit import GlasshouseClient
 from glasshouse.compute.store import engine_url
-from glasshouse.seed import SeedError, SeedReport, refuse_unsafe_reset, reset_app_state
+from glasshouse.seed import (
+    SeedError,
+    SeedReport,
+    refuse_newer_database,
+    refuse_unsafe_reset,
+    reset_app_state,
+)
 from tests.support import fake_binary
 
 DEAD_DB = "postgresql://127.0.0.1:1/nowhere"
@@ -70,6 +76,21 @@ def test_the_fence_rules() -> None:
     refuse_unsafe_reset("postgresql://localhost:5433/scratch", "dev")
     refuse_unsafe_reset("postgres:///morpholog_scratch", "dev")
     refuse_unsafe_reset("postgresql://db.example.com/x", "demo")
+
+
+def test_allow_downgrade_without_reset_is_refused(capsys: pytest.CaptureFixture[str]) -> None:
+    assert cli.main(["seed", "--allow-downgrade", "--database-url", DEAD_DB]) == 1
+    assert "--reset" in capsys.readouterr().err
+
+
+def test_a_database_whose_version_cannot_be_read_is_not_reset(tmp_path: Path) -> None:
+    # A reset must not destroy what it could not identify. The dead
+    # database proves the refusal came before any connection of ours.
+    answer = {"status": "error", "code": "schema_record_altered", "error": "edited"}
+    binary = fake_binary(tmp_path, json.dumps(answer), exit_code=1)
+    client = GlasshouseClient("model.morph", DEAD_DB, binary=str(binary))
+    with pytest.raises(SeedError, match="cannot tell which version"):
+        refuse_newer_database(client, sa.create_engine(engine_url(DEAD_DB)))
 
 
 def test_the_report_renders_stably() -> None:

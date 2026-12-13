@@ -49,7 +49,7 @@ Run as `uv run python -m glasshouse.cli <command>`; every command has `--help`.
 | Command | What it does |
 |---|---|
 | `provision` | Non-destructive first boot, safe on every deploy: migrate the app schema, initialise and migrate the ledger's schema, check the rules fit the ledger, build the managed indexes, apply the inspection views. |
-| `seed` | Load the demo book and verify it. `--reset` wipes first; it is refused in production, and in dev on anything but a local database. A plain `seed` refuses a ledger that already has history. |
+| `seed` | Load the demo book and verify it. `--reset` wipes first; it is refused in production, in dev on anything but a local database, and on a database a newer release has written (`--allow-downgrade` overrides that last one, for a [deliberate rollback](operations/upgrading-morpholog.md#rollback)). A plain `seed` refuses a ledger that already has history. |
 | `import-trades` | Import a trades CSV (`book,trade,trade_date,counterparty,market,direction,quantity,price,delivery_start,delivery_end`). Bad rows are quarantined and explained, never coerced. `--preview` commits nothing. |
 | `import-curves` | Import a curves CSV (`market,as_of,version,period_start,price`). Prices are in the currency of the market named. |
 | `set-limit` | Set or replace a book's cap on its net position in any delivery hour. |

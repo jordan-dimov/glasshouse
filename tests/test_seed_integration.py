@@ -117,6 +117,56 @@ def test_seed_refuses_to_overlap_itself(capsys: pytest.CaptureFixture[str]) -> N
             guard.execute(sa.text("select pg_advisory_unlock(:key)"), {"key": SEED_LOCK_KEY})
 
 
+@pytest.mark.parametrize(
+    ("newer", "said"),
+    [
+        (
+            "INSERT INTO morpholog.schema_migrations (version, name) VALUES (9999, 'from_later')",
+            "the ledger is at migration 9999",
+        ),
+        ("UPDATE alembic_version SET version_num = '9999'", "the app schema is at revision 9999"),
+    ],
+)
+def test_an_older_release_does_not_reset_a_newer_database(
+    newer: str, said: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # A deploy that updates the web service and not the nightly job
+    # leaves an older release pointed at a newer database. Its reset used
+    # to succeed and report itself consistent, at the older version. The
+    # version record written here stands in for the newer release: what
+    # this one knows does not include it.
+    assert cli.main(["seed", "--reset", "--database-url", DB]) == 0
+    engine = sa.create_engine(engine_url(DB))
+
+    def recorded() -> tuple[object, object]:
+        with engine.connect() as connection:
+            return (
+                connection.execute(
+                    sa.text("SELECT max(committed_at) FROM morpholog.audit")
+                ).scalar(),
+                connection.execute(sa.text("SELECT count(*) FROM blotter_trade")).scalar(),
+            )
+
+    try:
+        with engine.begin() as connection:
+            connection.execute(sa.text(newer))
+        before = recorded()
+        capsys.readouterr()
+        assert cli.main(["seed", "--reset", "--database-url", DB]) == 1
+        told = capsys.readouterr().err
+        assert said in told
+        assert "--allow-downgrade" in told
+        assert recorded() == before  # refused before anything was dropped
+        # The deliberate rollback: the same reset, asked for by name, and
+        # the nightly one works again afterwards.
+        downgrade = ["seed", "--reset", "--allow-downgrade", "--database-url", DB]
+        assert cli.main(downgrade) == 0
+        assert recorded() != before
+        assert cli.main(["seed", "--reset", "--database-url", DB]) == 0
+    finally:
+        engine.dispose()
+
+
 def test_an_open_transaction_no_longer_holds_the_tail() -> None:
     # Until v0.0.17 the audit tail withheld every row younger than the
     # oldest open transaction in the database, so a TimescaleDB background
