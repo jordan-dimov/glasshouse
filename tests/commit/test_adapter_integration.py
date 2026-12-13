@@ -86,13 +86,13 @@ def test_the_committed_client_is_what_the_binary_generates(tmp_path: Path) -> No
 
 def test_the_model_stays_compiled() -> None:
     # Every invariant is on the compiled route: the amendment's in-force
-    # rule lives in the gates (contract section 26), because a record
+    # rule lives in the gates, because a record
     # invariant over the generated selector both refused intra-day
     # amendments of a marked trade and put the whole programme on the
     # interpreted route (morpholog#407). Read from the typed `check`
     # report since v0.0.14 put each invariant's route in `check --json`
     # (the verbose text this used to parse grew a line in v0.0.15 and
-    # broke it, contract section 29); a future invariant falling out of
+    # broke it); a future invariant falling out of
     # the fragment, or one whose admission checks the whole state, fails
     # here by name.
     client = GlasshouseClient(str(MODEL_FILE), "postgres:///unused", binary=str(BINARY))

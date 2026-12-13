@@ -76,7 +76,7 @@ def test_the_gates_refuse_only_what_a_rule_change_meant_to_refuse() -> None:
     totals = report.totals
     # Every mark in the record replays again: it was proposed without a
     # currency, and `admit_valuation` has looked the currency up itself
-    # since the 0.0.19 adoption (contract section 39), so the call has
+    # since the 0.0.19 adoption, so the call has
     # its old shape. Nothing is unreplayable.
     assert (totals.same, totals.would_reject, totals.unreplayable) == (2, 30, 0)
     assert totals.unreplayable_because.arity == 0

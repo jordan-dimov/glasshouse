@@ -9,7 +9,7 @@ act fails it until it either gains the check or is added below with the
 reason an agent may run it.
 
 There is no generated method for `inspect controls`, so this is a
-test-only call of the binary, recorded in the contract's section 44.
+test-only call of the binary (docs/morpholog-integration-contract.md).
 """
 
 from __future__ import annotations

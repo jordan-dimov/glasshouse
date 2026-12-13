@@ -120,10 +120,10 @@ def test_seed_refuses_to_overlap_itself(capsys: pytest.CaptureFixture[str]) -> N
 def test_an_open_transaction_no_longer_holds_the_tail() -> None:
     # Until v0.0.17 the audit tail withheld every row younger than the
     # oldest open transaction in the database, so a TimescaleDB background
-    # worker holding one across a seed left the projections empty (contract
-    # section 31). The tail now withholds only what a writer in flight
-    # holds an audit order below (morpholog#632), which an idle transaction
-    # is not. A transaction held open here plays that worker: the seed
+    # worker holding one across a seed left the projections empty. The
+    # tail now withholds only what a writer in flight holds an audit order
+    # below (morpholog#632), which an idle transaction is not. A
+    # transaction held open here plays that worker: the seed
     # projects everything and verifies. This is the behaviour that let the
     # telemetry switch leave CI, pinned so a regression is a red test.
     provision()

@@ -148,7 +148,7 @@ def _model_leg(client: GlasshouseClient) -> Leg:
     # after that check returns the report the check read, however long
     # ago (the web app's check runs at its first audit tail), and only
     # later calls ask the binary again; so the leg asks twice and judges
-    # the second, which is always fresh (contract section 29).
+    # the second, which is always fresh.
     client.hash()
     report = client.hash()
     agreed = report.hash == MODEL_HASH and report.morpholog_version == MORPHOLOG_VERSION
@@ -315,7 +315,7 @@ def _projection_leg(
     # Lag is not divergence (a live projector trails by a poll), so the
     # leg stays ok, but it says how far: "0 rows match" over an empty
     # prefix once read as a clean bill of health while the projections
-    # held nothing at all (contract section 31). The ledger's count is
+    # held nothing at all. The ledger's count is
     # the replay `audit verify` ran over the table itself, which no
     # writer in flight can shorten.
     lag = ""
