@@ -13,7 +13,7 @@
 # a multi-minute cargo build on every image build. The install script
 # selects the artefact by `uname`, so building this image on an arm64
 # host fetches the arm64 musl release rather than failing.
-FROM alpine:3.22 AS morpholog-fetch
+FROM alpine:3.25 AS morpholog-fetch
 RUN apk add --no-cache curl
 COPY scripts/install-morpholog.sh /tmp/install-morpholog.sh
 RUN sh /tmp/install-morpholog.sh /out
