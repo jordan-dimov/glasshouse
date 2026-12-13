@@ -80,6 +80,7 @@ def test_the_verify_panel_renders_six_green_legs(ui: TestClient) -> None:
     for leg in ("model", "ledger", "tree", "projections", "payloads", "views"):
         assert leg in full_page.text
     assert "FAIL" not in full_page.text
+    assert "Refused lately" in full_page.text  # the same page, not a shorter one
     assert "<html" not in fragment.text  # the HTMX face is a fragment
     assert fragment.headers["vary"] == "HX-Request-Type"
 

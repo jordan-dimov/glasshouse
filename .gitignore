@@ -33,5 +33,6 @@ CLAUDE.history.md
 # this one keeps a pinned binary beside the checkout that pins it).
 .coverage
 mutants/
+target/
 .mutmut-cache
 .tools/

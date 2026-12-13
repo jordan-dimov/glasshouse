@@ -397,8 +397,7 @@ def _binary_version(client: GlasshouseClient) -> str:
 
 
 # One grant of grant authority to the organisation's delegate (admitted
-# by establish_organisation since the 12/10/2026 model change, contract
-# section 30), one capture grant, and ten captures (TradeCaptured plus
+# by establish_organisation), one capture grant, and ten captures (TradeCaptured plus
 # TradeTerms each) per filler organisation.
 CLAIMS_PER_FILLER = 1 + 1 + 10 * 2
 

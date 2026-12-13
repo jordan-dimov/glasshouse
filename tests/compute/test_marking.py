@@ -101,7 +101,7 @@ def test_an_unknown_outcome_keeps_the_payload(tmp_path: Path) -> None:
 def test_an_undecodable_reply_keeps_the_payload(tmp_path: Path) -> None:
     # Exit 0 with stdout that is not an outcome envelope: the proposal
     # may have committed. The v0.0.11 client raised the decoder's own
-    # error here (recorded in contract section 24); since v0.0.12 the
+    # error here; since v0.0.12 the
     # generated one-shot client says `MorphologOutcomeUnknown`, and the
     # payload stays either way.
     binary = fake_binary(tmp_path, '{"status": "committed"', exit_code=0)

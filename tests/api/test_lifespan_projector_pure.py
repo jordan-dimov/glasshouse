@@ -28,6 +28,9 @@ DEAD_DB = "postgresql://127.0.0.1:1/nowhere"
 @pytest.fixture(autouse=True)
 def deterministic_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("GLASSHOUSE_DATABASE_URL", DEAD_DB)
+    # No binary either: a real one spends ten seconds retrying the dead
+    # database before it answers, on every readiness check.
+    monkeypatch.setenv("GLASSHOUSE_MORPHOLOG_BIN", "/nonexistent/morpholog")
 
 
 def _stub_projector(*, alive: bool = True) -> RunningProjector:

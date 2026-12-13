@@ -71,6 +71,7 @@ from glasshouse.imports import (
 from glasshouse.logging import get_logger
 from glasshouse.projections import catch_up
 from glasshouse.receipts import bundle, prove_totals
+from glasshouse.verify import VerifyReport
 from glasshouse.verify import verify as run_verify
 from glasshouse.web.templating import templates
 
@@ -833,6 +834,21 @@ def audit_screen(
 ) -> Response:
     if not org:
         return RedirectResponse("/ui", status_code=303)
+    return _audit_page(request, engine, client, org, scope=scope, offset=offset)
+
+
+def _audit_page(
+    request: Request,
+    engine: sa.Engine,
+    client: GlasshouseClient,
+    org: str,
+    *,
+    scope: str = "org",
+    offset: int = 0,
+    report: VerifyReport | None = None,
+) -> Response:
+    """The whole Audit screen: the record, what was refused lately and,
+    after a verify, its report."""
     # The ledger read comes first (deliberately before the chrome): the
     # log is the screen's subject, and a binary that cannot answer is
     # its own honest 503 whatever the read model is doing. The default
@@ -854,12 +870,14 @@ def audit_screen(
         "prev_offset": max(0, offset - PAGE_SIZE),
         "next_offset": offset + PAGE_SIZE,
         "has_more": offset + PAGE_SIZE < len(entries),
-        "report": None,
+        "report": report,
         # What was refused sits beside what was recorded, on the first
         # page only: it is a short recent list, not a second history.
         "refused": refusals.list_refusals(client, org=org) if offset == 0 else None,
     }
-    return templates.TemplateResponse(request, "audit.html", context)
+    return templates.TemplateResponse(
+        request, "audit.html", context, headers=VARIES_BY_REQUEST_TYPE if report else None
+    )
 
 
 @router.post("/ui/audit/verify")
@@ -880,23 +898,7 @@ def audit_verify(
             {"report": report},
             headers=VARIES_BY_REQUEST_TYPE,
         )
-    entries = audit_queries.list_audit(client)
-    ledger_total = len(entries)
-    entries = [e for e in entries if audit_queries.mentions_org(e, org)]
-    context = _chrome(engine, org, "audit") | {
-        "rows": [(entry, True) for entry in entries[:PAGE_SIZE]],
-        "scope": "org",
-        "ledger_total": ledger_total,
-        "total": len(entries),
-        "offset": 0,
-        "prev_offset": 0,
-        "next_offset": PAGE_SIZE,
-        "has_more": len(entries) > PAGE_SIZE,
-        "report": report,
-    }
-    return templates.TemplateResponse(
-        request, "audit.html", context, headers=VARIES_BY_REQUEST_TYPE
-    )
+    return _audit_page(request, engine, client, org, report=report)
 
 
 def _stream_then_discard(scratch: tempfile.TemporaryDirectory[str], path: Path) -> Generator[bytes]:

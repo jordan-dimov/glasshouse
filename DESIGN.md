@@ -234,7 +234,8 @@ Operational notes, each learned the hard way on the first live deploy:
 
 ## 15. Open items
 
-- ~~Smoke-test Morpholog against PostgreSQL 18~~ -- resolved upstream: PG18 joins Morpholog's CI matrix as `{17, 18}`.
+- ~~Smoke-test Morpholog against PostgreSQL 18~~ -- resolved upstream: PG18 joined Morpholog's CI matrix, and 18 is now the floor there and here.
+- PostgreSQL 19: Morpholog runs on it. TimescaleDB does not support it yet (13/12/2026), so Glasshouse stays on 18 until it does, or until `position_hour` no longer needs a hypertable.
 - ~~Smoke-test `CREATE EXTENSION timescaledb` on Render PG18~~ -- Render managed Postgres supports it on PG18 (Apache-2 subset only); the migration provisions it and `position_hour` is a hypertable. One live confirmation that `create_hypertable` succeeds on the chosen plan stays worthwhile before the demo leans on it at scale.
 - TimescaleDB licensing note for SCOPE.md: the community (TSL) features Glasshouse uses (compression, continuous aggregates) are free for self-hosting and for running your own product, not for offering TimescaleDB itself as a service; some managed Postgres providers offer only the Apache-2 subset or none. Render supports it; adopters on hosts without it self-host the timescaledb image.
 - Subject/ID conventions (UUIDv7 minted app-side; symbolic identities for market vocabulary, e.g. `curve:DE_POWER:2026-06-02:v2`) — fixed early; they are the public vocabulary.
