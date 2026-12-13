@@ -44,7 +44,9 @@ Every week the substrate canary runs the live suite against Morpholog's main bra
 
 ## Upgrading to a new release
 
-1. Read the release note, above all its "For embedders" list.
+Read the note of every release, above all its "For embedders" list, but upgrade only for a reason: something we need, or a fault that affects us, such as a wrong answer, a security problem or a risk to the record. An upgrade that skips releases reads the notes of every one it skips. The weekly canary still shows early what a later upgrade will cost.
+
+1. Write down the reason, and what the notes since our version say about anything we use.
 2. Change the version and all three checksums in `scripts/install-morpholog.sh`. Fetch the published `.sha256` files; do not retype them.
 3. Run `check --verbose` and `check --strict`. Every invariant must be on the compiled route. The only predicate read whole should be the one in `establish_ledger`, which runs once.
 4. Regenerate the client and the views, and read the differences.
