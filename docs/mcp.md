@@ -171,23 +171,20 @@ The `spec-de` book holds 20 MW at 12:00 and its limit is 25 MW, so 5 MW is left.
 ```json
 {
   "accepted": false,
-  "summary": "room_not_held_by_instructions: 4 MW <= 3 MW does not hold (as_of = 2026-12-06, h = 2026-07-01T12:00:00+00:00)",
+  "summary": "hour_within_limit: 26 MW <= 25 MW does not hold (as_of = 2026-12-06, h = 2026-07-01T12:00:00+00:00)",
   "refusal": {
-    "rule": "room_not_held_by_instructions",
-    "compared": { "op": "<=", "left": "4 MW", "right": "3 MW" }
+    "rule": "hour_within_limit",
+    "compared": { "op": "<=", "left": "26 MW", "right": "25 MW" }
   }
 }
 ```
 
-Read the two figures as: 4 MW is instructed, and after this trade only 3 MW of room would be left.
+Read the two figures as: with the 4 MW held counted as if it filled, the bought side would reach 26 MW, and it may reach 25.
 
 3. **Cancel the instruction.** `cancel_instruction` is accepted, and the 4 MW are free.
 4. **Propose the same trade again.** It is accepted.
 
-How to tell the two refusals apart:
-
-- `hour_within_limit`: the booked trades themselves leave no room. The figures are the position and the limit.
-- `room_not_held_by_instructions`: there would be room, but open instructions hold it. The figures are the quantity instructed and the room the trades leave.
+The figures of a limit refusal are always how far one side would reach, open instructions counted as if they filled, and how far it may: the cap, or where that side already stood if it was further.
 
 Three things to know:
 

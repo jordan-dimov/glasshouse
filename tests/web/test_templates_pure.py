@@ -671,6 +671,9 @@ def test_a_book_trading_in_two_markets_is_summed_up_on_its_whole_net() -> None:
     assert (line["peak_mw"], line["room_mw"]) == (Decimal("22"), Decimal("3"))
 
 
+LIMIT_GLOSS = "this would take the book further past its position limit on one side in that hour."
+
+
 def test_a_refusal_is_glossed_in_plain_words_and_keeps_the_rules_own_line() -> None:
     refusal = "hour_within_limit: 30 MW <= 25 MW does not hold (h = 2026-07-01T12:00:00+00:00)"
     html = templates.env.from_string(
@@ -682,7 +685,7 @@ def test_a_refusal_is_glossed_in_plain_words_and_keeps_the_rules_own_line() -> N
             SimpleNamespace(ref="line 4", status="refused", detail="some_new_rule: x"),
         ]
     )
-    assert "This would take the book past its position limit in that hour." in html
+    assert LIMIT_GLOSS in html
     assert refusal.replace("<", "&lt;") in html  # the figures, never dropped
     assert ">would be accepted<" in html
     assert "would commit" not in html
@@ -757,7 +760,7 @@ def test_refusals_sit_beside_the_record_and_say_what_they_are() -> None:
         refused=log,
     )
     assert "Refused lately" in html
-    assert "This would take the book past its position limit in that hour." in html
+    assert LIMIT_GLOSS in html
     assert "26 MW &lt;= 25 MW does not hold" in html
     assert "h = 2026-07-01T12:00:00+00:00" in html
     # Absent values are said to be absent, not shown as nothing.
