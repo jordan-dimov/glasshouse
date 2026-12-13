@@ -19,6 +19,9 @@ CREDS = ("demo", PASSWORD)
 @pytest.fixture(autouse=True)
 def deterministic_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("GLASSHOUSE_DATABASE_URL", DEAD_DB)
+    # No binary either: a real one spends ten seconds retrying the dead
+    # database before it answers, on every readiness check.
+    monkeypatch.setenv("GLASSHOUSE_MORPHOLOG_BIN", "/nonexistent/morpholog")
     monkeypatch.setenv("GLASSHOUSE_DEMO_PASSWORD", PASSWORD)
 
 
