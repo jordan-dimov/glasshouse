@@ -45,7 +45,7 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: timescale/timescaledb:latest-pg18
+        image: timescale/timescaledb:2.32.3-pg18
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres

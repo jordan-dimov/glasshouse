@@ -1,0 +1,23 @@
+# What the image does not need, and what must never be copied into one:
+# history, local notes, secrets and caches.
+.git
+.github
+.claude
+CLAUDE.md
+CLAUDE.history.md
+.env
+.envrc
+**/__pycache__
+.venv
+.tools
+.mypy_cache
+.ruff_cache
+.pytest_cache
+.hypothesis
+.coverage
+.mutmut-cache
+mutants
+dist
+build
+target
+tests

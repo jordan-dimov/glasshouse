@@ -5,9 +5,11 @@
 #
 # Postgres floor is 18 (CI and the demo run this same image); TimescaleDB
 # is a dependency, not an option - the position_hour hypertable needs it.
+# The tag is an exact release. Change it here and in both workflows
+# (ci.yml, substrate-canary.yml) together.
 services:
   db:
-    image: timescale/timescaledb:latest-pg18
+    image: timescale/timescaledb:2.32.3-pg18
     environment:
       POSTGRES_USER: glasshouse
       POSTGRES_PASSWORD: glasshouse
