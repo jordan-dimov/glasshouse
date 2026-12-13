@@ -44,7 +44,9 @@ Every week the substrate canary runs the live suite against Morpholog's main bra
 
 ## Upgrading to a new release
 
-1. Read the release note, above all its "For embedders" list.
+Read the note of every release, above all its "For embedders" list, but upgrade only for a reason: something we need, or a fault that affects us, such as a wrong answer, a security problem or a risk to the record. An upgrade that skips releases reads the notes of every one it skips. The weekly canary still shows early what a later upgrade will cost.
+
+1. Write down the reason, and what the notes since our version say about anything we use.
 2. Change the version and all three checksums in `scripts/install-morpholog.sh`. Fetch the published `.sha256` files; do not retype them.
 3. Run `check --verbose` and `check --strict`. Every invariant must be on the compiled route. The only predicate read whole should be the one in `establish_ledger`, which runs once.
 4. Regenerate the client and the views, and read the differences.
@@ -60,6 +62,7 @@ If `MODEL_HASH` did not move, the deploy is the ordinary one. If it did, follow 
 - **A change to the shape of a fact** does not fit, and Morpholog has no way to convert stored facts. No ledger is being kept yet, so today that costs a reset. From the first kept ledger onwards it needs an upgrade path.
 - **`tests/commit/test_rule_changes_integration.py`** judges the rules against a recorded history and pins exactly which acts they refuse. `evaluate` scores invariants only; `rehearse` re-decides whole acts, gates included.
 - **`tests/commit/test_agent_controls_integration.py`** fails if a new act neither refuses agents nor is on a reviewed list.
+- **Every change to the rules appends its new hash** to `src/glasshouse/commit/rule_versions.py`. That list is how a release recognises a database written by a later one. A test fails until it is done.
 - **A rule keeps its name while its meaning holds.** If the meaning changes, the audit row's model hash says which version applied.
 
 ## Decisions in the rule file
