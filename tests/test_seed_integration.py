@@ -11,7 +11,9 @@ from decimal import Decimal
 import pytest
 import sqlalchemy as sa
 
-from glasshouse import cli
+from glasshouse import cli, seed
+from glasshouse.commit import MODEL_HASH
+from glasshouse.commit.rule_versions import RULE_VERSIONS
 from glasshouse.compute.store import engine_url
 from glasshouse.projections.tables import (
     blotter_trade,
@@ -165,6 +167,22 @@ def test_an_older_release_does_not_reset_a_newer_database(
         assert cli.main(["seed", "--reset", "--database-url", DB]) == 0
     finally:
         engine.dispose()
+
+
+def test_a_release_with_older_rules_alone_does_not_reset_the_database(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Two releases on the same Morpholog can differ in their rules alone.
+    # A release that does not list the database's rules is the older one.
+    # In dev the same database is reset: there it is another branch's.
+    assert cli.main(["seed", "--reset", "--database-url", DB]) == 0
+    monkeypatch.setattr(seed, "RULE_VERSIONS", RULE_VERSIONS[:-1])
+    monkeypatch.setenv("GLASSHOUSE_ENVIRONMENT", "demo")
+    capsys.readouterr()
+    assert cli.main(["seed", "--reset", "--database-url", DB]) == 1
+    assert f"its rules are {MODEL_HASH}" in capsys.readouterr().err
+    monkeypatch.setenv("GLASSHOUSE_ENVIRONMENT", "dev")
+    assert cli.main(["seed", "--reset", "--database-url", DB]) == 0
 
 
 def test_an_open_transaction_no_longer_holds_the_tail() -> None:

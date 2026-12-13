@@ -90,7 +90,7 @@ def test_a_database_whose_version_cannot_be_read_is_not_reset(tmp_path: Path) ->
     binary = fake_binary(tmp_path, json.dumps(answer), exit_code=1)
     client = GlasshouseClient("model.morph", DEAD_DB, binary=str(binary))
     with pytest.raises(SeedError, match="cannot tell which version"):
-        refuse_newer_database(client, sa.create_engine(engine_url(DEAD_DB)))
+        refuse_newer_database(client, sa.create_engine(engine_url(DEAD_DB)), "demo")
 
 
 def test_the_report_renders_stably() -> None:

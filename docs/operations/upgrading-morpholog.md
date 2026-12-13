@@ -6,10 +6,9 @@ How a new Morpholog release reaches each database Glasshouse uses. The code half
 
 **A binary and the governed schema it writes must move together.** Migrations only go forward and are embedded in the binary (`morpholog migrate`). `init` provisions a missing schema and never alters an existing one. A binary refuses a schema that is behind it or ahead of it by name, before its first query, on every command that opens the database. A proposal reports the refusal as `not_committed`.
 
-**`seed --reset` has its own check, because it drops the schema instead of opening it.** It refuses a database that a newer release has written: one whose Morpholog migration, or whose app schema revision, it does not know. Nothing is changed, and the job exits 1. A deliberate rollback says so with `--allow-downgrade` (see [Rollback](#rollback)). Two cases it does not cover:
+**`seed --reset` has its own check, because it drops the schema instead of opening it.** It refuses a database that a newer release has written: one whose Morpholog migration, app schema revision or rules it does not know. Every release lists the rule versions before it (`src/glasshouse/commit/rule_versions.py`), which is how it can tell. Nothing is changed, and the job exits 1. A deliberate rollback says so with `--allow-downgrade` (see [Rollback](#rollback)).
 
-- **Releases from before this check** (any commit without `--allow-downgrade`). Their reset succeeds, reports `consistent` and leaves a database the newer release cannot use. Rehearsed on 13/12/2026 with the v0.0.20 release against migration 35.
-- **A release that differs only in its rules.** Rule files have a hash, not an order, so neither release is the older one. The order for a [model change](#model-changes) deploys the cron first for this reason.
+Releases from before this check (any commit without `--allow-downgrade`) are not held back. Their reset succeeds, reports `consistent` and leaves a database the newer release cannot use. Rehearsed on 13/12/2026 with the v0.0.20 release against migration 35.
 
 Both directions stop **governed operations**: writes and every ledger read (the audit tail, `verify`, the curves and audit screens). They do not stop the whole service. Projection-backed screens (overview, blotter, positions) keep serving from the tables as they last stood, which is stale data rather than an error, so `/readyz` is the signal to trust, not whether pages load. No process may run an older binary against a database a newer one has migrated, and a window in which one does is an outage to declare, not a detail to hide.
 
@@ -64,7 +63,7 @@ Render's deploy history for both services shows no GitHub commit trigger ever fi
 
 ## If only one service deploys
 
-Do not close the window until `render deploys list <service-id>` shows both services live on the same commit. Until then the next 02:30 UTC reset is the deadline: an old cron with the version check refuses to run, so the demo goes without its nightly reset, and an older one, or one that differs only in its rules, rebuilds the database at its own version.
+Do not close the window until `render deploys list <service-id>` shows both services live on the same commit. Until then the next 02:30 UTC reset is the deadline: an old cron with the version check refuses to run, so the demo goes without its nightly reset, and one from before the check rebuilds the database at its own version.
 
 | What happened | What a reset without the check would do | What to do |
 |---|---|---|

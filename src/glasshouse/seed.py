@@ -43,9 +43,11 @@ from glasshouse.commit import (
     Rejected,
     apply_views,
     models,
+    views_model_hash,
 )
 from glasshouse.commit.morpholog_client import Request
 from glasshouse.commit.morpholog_client.envelopes import AtomicCommitted, ReplayConsistent
+from glasshouse.commit.rule_versions import RULE_VERSIONS
 from glasshouse.compute.curves import HourlyCurve
 from glasshouse.compute.marking import (
     amend_and_remark,
@@ -241,7 +243,9 @@ def refuse_unsafe_reset(database_url: str, environment: Environment) -> None:
         )
 
 
-def refuse_newer_database(client: GlasshouseClient, engine: sa.Engine) -> None:
+def refuse_newer_database(
+    client: GlasshouseClient, engine: sa.Engine, environment: Environment
+) -> None:
     """The version fence, applied before the first destructive statement.
     A reset drops everything and rebuilds it at this release's own
     version, so nothing downstream would object if the release were the
@@ -249,15 +253,16 @@ def refuse_newer_database(client: GlasshouseClient, engine: sa.Engine) -> None:
     services unable to read the database. That is what happens when a
     deploy updates the web service and not the nightly job.
 
-    Two records say what the database has been brought to: the governed
-    schema's migrations and the app schema's revision. One this release
-    does not know means a newer release wrote it. A database with neither
-    is new, and one that is behind is what a reset is for. A binary that
-    cannot answer stops the reset: it must not destroy what it could not
-    identify.
+    Three records say what the database has been brought to: the governed
+    schema's migrations, the app schema's revision, and the rules the
+    inspection views were generated from, which every deploy's
+    `provision` writes. One this release does not know means a newer
+    release wrote it. A database with none is new, and one that is behind
+    is what a reset is for. A binary that cannot answer stops the reset:
+    it must not destroy what it could not identify.
 
-    Not caught: a release with other rules but the same two versions.
-    Rule files carry a hash, not an order, so neither is the older."""
+    The rules are not asked about in dev: there, rules this checkout does
+    not know are usually another branch's, not a later release's."""
     newer: list[str] = []
     try:
         governed = client.migrate(check=True)
@@ -285,6 +290,9 @@ def refuse_newer_database(client: GlasshouseClient, engine: sa.Engine) -> None:
                 for revision in recorded
                 if revision not in known
             ]
+    rules = None if environment == "dev" else views_model_hash(engine)
+    if rules is not None and rules not in RULE_VERSIONS:
+        newer.append(f"its rules are {rules}, which this release does not have")
     if newer:
         raise SeedError(
             "seed --reset refuses: this database was written by a newer release ("
@@ -742,7 +750,7 @@ def run_seed(
                 client = GlasshouseClient(str(MODEL_FILE), database_url)
                 if reset:
                     if not allow_downgrade:
-                        refuse_newer_database(client, engine)
+                        refuse_newer_database(client, engine, environment)
                     # The destructive window is fenced from the live
                     # projector: holding the projector's own advisory
                     # lock (session-level, on this guard) makes any
