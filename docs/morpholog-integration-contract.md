@@ -35,7 +35,7 @@ Every week the substrate canary runs the live suite against Morpholog's main bra
 
 `src/glasshouse/commit/client.py` adds only four things to the generated client: finding the binary, switching on the first-use check, a typed `read`, and `write_checkpoint`.
 
-`src/glasshouse/commit/moment.py` reads the views. Several reads in one `one_moment` block describe the same moment, whatever is written meanwhile. It refuses to answer when the views were generated from other rules, when the ledger could not work out a row, when a stored value is of another kind than the rules declare, or when the wait or any one read passes ten seconds.
+`src/glasshouse/commit/moment.py` reads the views. Several reads in one `one_moment` block describe the same moment, whatever is written meanwhile. It refuses to answer when the views were generated from other rules, when the ledger could not work out a row, when a field is empty (a stored value that is no number where the rules declare one), or when the wait or any one read passes ten seconds.
 
 ## Working rules
 
@@ -98,6 +98,7 @@ If `MODEL_HASH` did not move, the deploy is the ordinary one. If it did, follow 
 - **`let` in a definition is substituted as text.** It names a figure without storing it. Since v0.0.21 one evaluation computes each repeated sum once.
 - **A worked-out fact's view is live.** It is computed from the claims on every read (`--derived live`). Morpholog's default is a cache that something must refresh. Glasshouse never refreshed it, so before v0.0.23 those five views were always empty, whatever the ledger held. The screens never read them; anyone querying them in SQL was told there was nothing.
 - **A live view names what it could not work out**, in `_morpholog_error`, and keeps the row. Count those rows before relying on a total. `one_moment` refuses the read if there is one.
+- **A plain fact's view does not check kinds or units.** A stored 5000 kW reads as 5000 in a column of MW ([morpholog#1019](https://github.com/jordan-dimov/morpholog/issues/1019)). No act can store one. `glasshouse provision` compares every stored claim with the rules and stops if one does not fit, and `glasshouse verify` finds a claim that no act put there.
 - **In a worked-out fact, match every claim before comparing anything.** A live view narrows to one organisation only by the claims it matches before its first comparison. So a condition that compares (`trade_terms_in_force_on`) goes last, and never inside a definition that is the whole `over` line ([morpholog#1013](https://github.com/jordan-dimov/morpholog/issues/1013)). With 40 organisations of 100 trades, that order took one organisation's valuations from 2,032 ms to 121 ms, and one organisation's unreadable date no longer stopped the others' reads.
 - **Name each result once in the `over` line,** or its figures are computed once per match ([morpholog#1011](https://github.com/jordan-dimov/morpholog/issues/1011)).
 - **`one_moment` waits for the writes in flight**, a few milliseconds beside an import. One transaction left open would hold it for ever, so it gives up after ten seconds.
