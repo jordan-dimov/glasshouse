@@ -62,6 +62,24 @@ Run as `uv run python -m glasshouse.cli <command>`; every command has `--help`.
 | `prove-totals` | Write a proof of the business-day totals: an audit receipt, the record it was taken over, the rule file and a README. |
 | `apply-views` | Apply the SQL inspection views on their own (`provision` already does). |
 
+### Offering an act
+
+An act is described once, in `src/glasshouse/acts/acts.toml`. The agents' tools and the commands are made from that description and the rulebook when the program starts. To offer another act, describe it:
+
+```toml
+[declare_market]
+doors = { agents = "declare_market", command = "declare-market" }
+done = "{market} in {org} is priced in {currency}"
+help = """
+Declare a market and the currency its prices and valuations are in."""
+parameters.currency = "EUR, GBP, NOK, SEK, DKK, PLN or RON"
+```
+
+- Say only what the rulebook does not: the words, the doors, the values a caller may not choose (`fixed`), and the choices where a rule holds a closed list. Names, kinds and units come from the rulebook. A description that repeats or contradicts it stops the program from starting.
+- An act nobody described is offered nowhere. The tests also list what each door offers, so add the new name there.
+- A fixed value is `@today`, `@org` or `@model` (what the door holds), or made from what the caller gives (`{trade}/v1`). A caller who tries to give one is refused.
+- A value that has to be read from the ledger first, such as an amended trade's next version, cannot be described. Write that act's command by hand.
+
 ## The API
 
 Interactive documentation is served at `/docs` on a running server. Every read takes `org`, because every answer is about one organisation.

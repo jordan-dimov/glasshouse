@@ -53,6 +53,7 @@ OFFERS = load(
     tomllib.loads(Path(__file__).with_name("acts.toml").read_text(encoding="utf-8")),
     # An agent works in the one organisation its door is bound to.
     {"agents": {"org": "@org"}, "command": {}},
+    {"agents": {"org", "model"}, "command": set()},
 )
 
 

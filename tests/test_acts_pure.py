@@ -27,11 +27,12 @@ SCHEMA = {
     }
 }
 DOORS = {"desk": {"library": "@library"}, "phone": {}}
+HOLDS: dict[str, set[str]] = {"desk": {"library"}, "phone": set()}
 
 
 def lend(**says: Any) -> dict[str, list[Offer]]:
     described = {"doors": {"desk": "lend"}, "fixed": {"lent_on": "@today"}} | says
-    return load(SCHEMA, {"lend_book": described}, DOORS)
+    return load(SCHEMA, {"lend_book": described}, DOORS, HOLDS)
 
 
 def offered(door: str, act: str) -> Offer:
@@ -63,6 +64,8 @@ def test_a_description_with_only_a_door_is_enough() -> None:
         ({"fixed": {"weight": "1"}}, "weight is a decimal"),
         ({"fixed": {"lent_on": "{loan}"}}, "lent_on is a date"),
         ({"fixed": {"loan": "@today"}}, "loan is a string"),
+        ({"fixed": {"loan": ""}}, "'' cannot fill it"),
+        ({"fixed": {"loan": "@till"}}, "@till, which the door does not hold"),
         ({"fixed": {"loan": "{nobody}/1"}}, "what the caller does not give"),
     ],
 )
@@ -70,7 +73,7 @@ def test_a_description_that_repeats_or_strays_is_refused(says: dict[str, Any], w
     with pytest.raises(DescriptionError, match=why):
         lend(**says)
     with pytest.raises(DescriptionError, match="not an act"):
-        load(SCHEMA, {"burn_book": {"doors": {}}}, DOORS)
+        load(SCHEMA, {"burn_book": {"doors": {}}}, DOORS, HOLDS)
 
 
 def test_every_mistake_is_said_at_once_and_by_name() -> None:

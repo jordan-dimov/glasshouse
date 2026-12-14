@@ -13,7 +13,7 @@ Nothing here knows the application, the door, or how an act is proposed.
 from __future__ import annotations
 
 import datetime as dt
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
 from string import Formatter
 from typing import Any
@@ -70,9 +70,11 @@ def load(
     schema: Mapping[str, Any],
     described: Mapping[str, Any],
     doors: Mapping[str, Mapping[str, str]],
+    holds: Mapping[str, Collection[str]],
 ) -> dict[str, list[Offer]]:
     """What each door offers. `doors` gives the values a door fixes in
-    every act; `described["shared"]` the words many acts have in common."""
+    every act, `holds` the names it can fill an `@name` from when called,
+    and `described["shared"]` the words many acts have in common."""
     shared = described.get("shared", {})
     offers: dict[str, list[Offer]] = {door: [] for door in doors}
     for act, says in described.items():
@@ -87,7 +89,8 @@ def load(
             fixed = {k: v for k, v in doors[door].items() if k in takes} | says.get("fixed", {})
             given = tuple(_parameter(n, takes[n], says, shared) for n in order if n not in fixed)
             for at, value in fixed.items():
-                _refuse_wrong_kind(f"{act}.{at}", _kind(takes[at]), value, {p.name for p in given})
+                where, names = f"{act}.{at}", {p.name for p in given}
+                _refuse_unfillable(where, _kind(takes[at]), value, names, holds[door])
             plain = act.replace("_", " ").capitalize() + "."
             words = says.get("help", plain), says.get("done", plain), says.get("ask", {}).get(door)
             offers[door].append(Offer(act, name, *words, given, fixed))
@@ -154,8 +157,12 @@ def _refuse_strays(act: str, says: Any, takes: Any, doors: Any) -> None:
             raise DescriptionError(f"{act} {what}: {', '.join(sorted(strays))}")
 
 
-def _refuse_wrong_kind(where: str, kind: str, value: str, given: set[str]) -> None:
-    if (value == TODAY) != (kind == "date") or kind not in ("date", "string"):
+def _refuse_unfillable(
+    where: str, kind: str, value: str, given: Collection[str], held: Collection[str]
+) -> None:
+    if not value or (value == TODAY) != (kind == "date") or kind not in ("date", "string"):
         raise DescriptionError(f"{where} is a {kind}: {value!r} cannot fill it")
-    if unknown := {n for _, n, _, _ in Formatter().parse(value) if n is not None} - given:
+    if value[0] == "@" and value != TODAY and value[1:] not in held:
+        raise DescriptionError(f"{where} is {value}, which the door does not hold")
+    if unknown := {n for _, n, _, _ in Formatter().parse(value) if n is not None} - set(given):
         raise DescriptionError(f"{where} is made from what the caller does not give: {unknown}")
