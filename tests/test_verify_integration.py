@@ -226,16 +226,16 @@ def test_a_dropped_inspection_model_fails_the_views_leg(
 def test_a_dropped_single_view_fails_the_views_leg(
     monday: None, morpholog: GlasshouseClient, engine: sa.Engine, store: CurveStore
 ) -> None:
-    # The catalogue survives but one view is gone: the hash check alone
-    # would still pass, so the inventory check is what catches it.
+    # The catalogue depends on every view it lists, so one view cannot go
+    # without it: the surface reads as not applied, never as a whole one.
     catch_up(morpholog, engine)
     with engine.begin() as connection:
-        connection.execute(sa.text(f'DROP VIEW "{VIEWS_SCHEMA}".trade_terms'))
+        connection.execute(sa.text(f'DROP VIEW "{VIEWS_SCHEMA}".trade_terms CASCADE'))
     try:
         report = verify(morpholog, engine, store)
         leg = _leg(report, "views")
         assert not leg.ok
-        assert "trade_terms" in leg.detail
+        assert "not applied" in leg.detail
         assert _leg(report, "ledger").ok  # the legs are independent
     finally:
         apply_views(engine)  # CREATE OR REPLACE restores the dropped view

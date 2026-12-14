@@ -4,56 +4,50 @@ refused in words before anything is proposed.
 """
 
 import datetime as dt
-import json
 from decimal import Decimal
-from pathlib import Path
+from typing import Any, override
 
 import pytest
 
 from glasshouse.api import instructions
-from glasshouse.commit import GlasshouseClient
-from tests.support import fake_binary
+from glasshouse.commit import Moment, models
 
 NOW = dt.datetime(2026, 7, 1, 12, tzinfo=dt.UTC)
 
 
 def standing(
     name: str,
-    valid_until: str,
+    valid_until: dt.datetime,
     *,
     book: str = "spec-de",
     holding: str = "4",
     outcome: str = "open",
     approval: str = "awaiting",
     approved_by: str = "nobody",
-) -> dict[str, object]:
-    """One row of the ledger's derived `InstructionStanding`, as the
-    binary spells it."""
-    return {
-        "predicate": "InstructionStanding",
-        "args": {
-            "org": "acme-energy",
-            "instruction": name,
-            "book": book,
-            "market": "de-power",
-            "direction": "buy",
-            "quantity": "4",
-            "limit_price": "80",
-            "currency": "EUR",
-            "delivery_start": "2026-07-02T00:00:00Z",
-            "delivery_end": "2026-07-02T02:00:00Z",
-            "placed_on": "2026-07-01",
-            "valid_until": valid_until,
-            "proposer": "agent",
-            "holding": holding,
-            "outcome": outcome,
-            "approval": approval,
-            "approved_by": approved_by,
-        },
-    }
+) -> models.InstructionStandingClaim:
+    """One row of the ledger's `InstructionStanding`, as its view gives it."""
+    return models.InstructionStandingClaim(
+        org="acme-energy",
+        instruction=name,
+        book=book,
+        market="de-power",
+        direction="buy",
+        quantity=Decimal("4"),
+        limit_price=Decimal("80"),
+        currency="EUR",
+        delivery_start=dt.datetime(2026, 7, 2, tzinfo=dt.UTC),
+        delivery_end=dt.datetime(2026, 7, 2, 2, tzinfo=dt.UTC),
+        placed_on=dt.date(2026, 7, 1),
+        valid_until=valid_until,
+        proposer="agent",
+        holding=Decimal(holding),
+        outcome=outcome,
+        approval=approval,
+        approved_by=approved_by,
+    )
 
 
-LATER, EARLIER = "2026-07-01T13:00:00Z", "2026-07-01T11:00:00Z"
+LATER, EARLIER = NOW + dt.timedelta(hours=1), NOW - dt.timedelta(hours=1)
 ROWS = [
     standing("I-open", LATER, approval="approved", approved_by="risk-manager"),
     standing("I-overdue", EARLIER),
@@ -63,13 +57,21 @@ ROWS = [
 ]
 
 
-def client(tmp_path: Path) -> GlasshouseClient:
-    binary = fake_binary(tmp_path, json.dumps(ROWS))
-    return GlasshouseClient("model.morph", "postgres:///x", binary=str(binary))
+class FakeMoment(Moment):
+    """Plays the rows back, and keeps what was asked for."""
+
+    def __init__(self) -> None:
+        self.asked: list[tuple[str, dict[str, str]]] = []
+
+    @override
+    def read(self, model: Any, **where: str) -> Any:
+        self.asked.append((model.PREDICATE, where))
+        return ROWS
 
 
-def test_status_and_what_is_held_come_from_the_ledgers_one_read(tmp_path: Path) -> None:
-    rows = instructions.list_instructions(client(tmp_path), org="acme-energy", now=NOW)
+def test_status_and_what_is_held_come_from_the_ledgers_one_read() -> None:
+    ledger = FakeMoment()
+    rows = instructions.list_instructions(ledger, org="acme-energy", now=NOW)
     seen = {row.instruction: (row.status, row.holding_mw) for row in rows}
     assert seen == {
         "I-open": ("open", Decimal("4")),
@@ -86,25 +88,21 @@ def test_status_and_what_is_held_come_from_the_ledgers_one_read(tmp_path: Path) 
         "I-overdue": ("awaiting", None),
         "I-gone": ("not required", None),
     }
-    argv = (tmp_path / "argv.txt").read_text().splitlines()
-    assert argv[:2] == ["inspect", "derived"]
-    assert "InstructionStanding" in argv
-    # The organisation is the binary's to narrow by, not ours.
-    assert argv[argv.index("--where") + 1] == "org=acme-energy"
+    # The organisation is the database's to narrow by, not ours.
+    assert ledger.asked == [("InstructionStanding", {"org": "acme-energy"})]
 
 
-def test_open_only_keeps_what_still_holds_room(tmp_path: Path) -> None:
+def test_open_only_keeps_what_still_holds_room() -> None:
     holding = instructions.list_instructions(
-        client(tmp_path), org="acme-energy", open_only=True, now=NOW
+        FakeMoment(), org="acme-energy", open_only=True, now=NOW
     )
     assert [row.instruction for row in holding] == ["I-open"]
 
 
-def test_a_book_is_narrowed_by_the_binary_too(tmp_path: Path) -> None:
-    instructions.list_instructions(client(tmp_path), org="acme-energy", book="hedge-de", now=NOW)
-    argv = (tmp_path / "argv.txt").read_text().splitlines()
-    wheres = [argv[i + 1] for i, arg in enumerate(argv) if arg == "--where"]
-    assert sorted(wheres) == ["book=hedge-de", "org=acme-energy"]
+def test_a_book_is_narrowed_by_the_database_too() -> None:
+    ledger = FakeMoment()
+    instructions.list_instructions(ledger, org="acme-energy", book="hedge-de", now=NOW)
+    assert ledger.asked == [("InstructionStanding", {"org": "acme-energy", "book": "hedge-de"})]
 
 
 FIELDS = {

@@ -17,19 +17,9 @@ from dataclasses import dataclass
 from decimal import Decimal
 from typing import Literal
 
-from glasshouse.commit import GlasshouseClient
-from glasshouse.commit.morpholog_client import values
+from glasshouse.commit import Moment, models
 
 Standing = Literal["awaiting approval", "open", "suspended", "expired"]
-
-PREDICATES = (
-    "Mandate",
-    "MandateApproved",
-    "MandateSuspended",
-    "TradeUnderMandate",
-    "AgentModel",
-    "AgentModelApproved",
-)
 
 
 @dataclass(frozen=True)
@@ -58,11 +48,6 @@ class MandateRow:
     model_approved: bool
 
 
-def _amount(raw: object) -> Decimal:
-    """A quantity as the named read spells it (`"2 MW"`, `"6 MWh"`, `"2"`)."""
-    return values.parse_decimal(str(raw).split()[0])
-
-
 def standing_of(
     *, approved: bool, suspended: bool, valid_until: dt.datetime, now: dt.datetime
 ) -> Standing:
@@ -74,58 +59,54 @@ def standing_of(
 
 
 def list_mandates(
-    client: GlasshouseClient, *, org: str, agent: str | None = None, now: dt.datetime | None = None
+    ledger: Moment, *, org: str, agent: str | None = None, now: dt.datetime | None = None
 ) -> list[MandateRow]:
-    """Every mandate in `org` (or only `agent`'s), oldest id first, read
-    at one instant so the totals and the standings agree."""
+    """Every mandate in `org` (or only `agent`'s), in order of its id. All
+    of it is one moment's, so the totals and the standings agree."""
     at = now or dt.datetime.now(dt.UTC)
-    rows = {
-        name: [claim.args for claim in client.claims_named(name, where={"org": org})]
-        for name in PREDICATES
+    approvers = {a.mandate: a.approver for a in ledger.read(models.MandateApprovedClaim, org=org)}
+    suspenders = {
+        s.mandate: s.suspended_by for s in ledger.read(models.MandateSuspendedClaim, org=org)
     }
-    approvers = {str(r["mandate"]): str(r["approver"]) for r in rows["MandateApproved"]}
-    suspenders = {str(r["mandate"]): str(r["suspended_by"]) for r in rows["MandateSuspended"]}
-    used: dict[str, tuple[Decimal, int]] = {}
-    for r in rows["TradeUnderMandate"]:
-        total, count = used.get(str(r["mandate"]), (Decimal(0), 0))
-        used[str(r["mandate"])] = (total + _amount(r["energy"]), count + 1)
-    recorded = {str(r["agent"]): str(r["model"]) for r in rows["AgentModel"]}
-    approved_models = {(str(r["agent"]), str(r["model"])) for r in rows["AgentModelApproved"]}
+    traded: dict[str, list[Decimal]] = {}
+    for trade in ledger.read(models.TradeUnderMandateClaim, org=org):
+        traded.setdefault(trade.mandate, []).append(trade.energy)
+    recorded = {m.agent: m.model for m in ledger.read(models.AgentModelClaim, org=org)}
+    approved_models = {
+        (m.agent, m.model) for m in ledger.read(models.AgentModelApprovedClaim, org=org)
+    }
+    whose = {"org": org} if agent is None else {"org": org, "agent": agent}
     out = []
-    for r in rows["Mandate"]:
-        if agent is not None and r["agent"] != agent:
-            continue
-        mandate = str(r["mandate"])
-        valid_until = values.parse_timestamp(str(r["valid_until"]))
-        total, count = used.get(mandate, (Decimal(0), 0))
-        model = recorded.get(str(r["agent"]))
+    for m in ledger.read(models.MandateClaim, **whose):
+        energies = traded.get(m.mandate, [])
+        model = recorded.get(m.agent)
         out.append(
             MandateRow(
-                mandate=mandate,
-                agent=str(r["agent"]),
-                book=str(r["book"]),
-                market=str(r["market"]),
-                side=str(r["side"]),
-                max_order=_amount(r["max_order"]),
-                max_volume=_amount(r["max_volume"]),
-                used=total,
-                trades=count,
-                price_floor=values.parse_decimal(str(r["price_floor"])),
-                price_ceiling=values.parse_decimal(str(r["price_ceiling"])),
-                deliver_from=values.parse_timestamp(str(r["deliver_from"])),
-                deliver_until=values.parse_timestamp(str(r["deliver_until"])),
-                valid_until=valid_until,
-                proposer=str(r["proposer"]),
-                approver=approvers.get(mandate),
-                suspended_by=suspenders.get(mandate),
+                mandate=m.mandate,
+                agent=m.agent,
+                book=m.book,
+                market=m.market,
+                side=m.side,
+                max_order=m.max_order,
+                max_volume=m.max_volume,
+                used=sum(energies, Decimal(0)),
+                trades=len(energies),
+                price_floor=m.price_floor,
+                price_ceiling=m.price_ceiling,
+                deliver_from=m.deliver_from,
+                deliver_until=m.deliver_until,
+                valid_until=m.valid_until,
+                proposer=m.proposer,
+                approver=approvers.get(m.mandate),
+                suspended_by=suspenders.get(m.mandate),
                 standing=standing_of(
-                    approved=mandate in approvers,
-                    suspended=mandate in suspenders,
-                    valid_until=valid_until,
+                    approved=m.mandate in approvers,
+                    suspended=m.mandate in suspenders,
+                    valid_until=m.valid_until,
                     now=at,
                 ),
                 model=model,
-                model_approved=model is not None and (str(r["agent"]), model) in approved_models,
+                model_approved=model is not None and (m.agent, model) in approved_models,
             )
         )
     return sorted(out, key=lambda row: row.mandate)

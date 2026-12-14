@@ -16,7 +16,6 @@ not matter.
 """
 
 import datetime as dt
-import subprocess
 import time
 from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
@@ -32,12 +31,22 @@ from glasshouse.commit import (
     GlasshouseClient,
     MorphologRequestError,
     Rejected,
+    apply_views,
     models,
 )
 from glasshouse.compute.terms import terms_version_id
 from glasshouse.imports.report import why, wire_text
 from glasshouse.sweep import overdue_books, sweep_once
-from tests.support import BINARY, DB, committed, login_role, needs_live_stack, refused
+from tests.support import (
+    BINARY,
+    DB,
+    committed,
+    login_role,
+    needs_live_stack,
+    now,
+    provision,
+    refused,
+)
 
 pytestmark = [needs_live_stack, pytest.mark.usefixtures("cli_binary")]
 
@@ -63,9 +72,11 @@ BOOKS = (
 
 @pytest.fixture(scope="module")
 def ledger() -> GlasshouseClient:
-    subprocess.run(["psql", DB, "-qc", "DROP SCHEMA IF EXISTS morpholog CASCADE"], check=True)
+    engine = provision()
     client = GlasshouseClient(str(MODEL_FILE), DB, binary=str(BINARY))
     assert client.init().status == "initialised"
+    apply_views(engine)
+    engine.dispose()
     grants: list[object] = [
         models.EstablishLedgerRequest(login_role=login_role()),
         models.EstablishOrganisationRequest(org=ORG),
@@ -320,7 +331,7 @@ def test_a_breach_is_answered_once_by_risk_and_never_by_its_trader(
         )
 
     def unanswered() -> set[tuple[str, str]]:
-        return {(b.trade, b.kind) for b in fills.list_breaches(ledger, org=ORG)}
+        return {(b.trade, b.kind) for b in now(fills.list_breaches, org=ORG)}
 
     assert ("T-N1", "price") in unanswered()
     assert refused(ledger, answer(), "trader").rule == "answerer_is_not_the_trader"

@@ -18,8 +18,9 @@ from fastapi import APIRouter, Query
 
 from glasshouse.api import audit as audit_queries
 from glasshouse.api import fills, instructions, refusals
-from glasshouse.api.deps import UNAVAILABLE, ClientDep
+from glasshouse.api.deps import UNAVAILABLE, ClientDep, EngineDep
 from glasshouse.api.schemas import AuditEntry, BreachRow, InstructionRow, RefusalLog
+from glasshouse.commit import one_moment
 
 router = APIRouter(tags=["audit"], responses=UNAVAILABLE)
 
@@ -53,7 +54,7 @@ def refusal_log(
 @router.get("/instructions")
 def instruction_list(
     org: str,
-    client: ClientDep,
+    engine: EngineDep,
     book: str | None = None,
     open_only: Annotated[
         bool, Query(description="only instructions holding room under a limit now")
@@ -61,13 +62,15 @@ def instruction_list(
 ) -> list[InstructionRow]:
     """Instructions (open orders): what was intended, what each still
     holds under its book's limit, and how each ended."""
-    return instructions.list_instructions(client, org=org, book=book, open_only=open_only)
+    with one_moment(engine) as ledger:
+        return instructions.list_instructions(ledger, org=org, book=book, open_only=open_only)
 
 
 @router.get("/breaches")
-def breach_list(org: str, client: ClientDep) -> list[BreachRow]:
+def breach_list(org: str, engine: EngineDep) -> list[BreachRow]:
     """Breaches nobody has answered yet: fills the market reported that
     broke a rule (the cap, approval, an ended instruction, the limit
     price, or more than was held). The trades stand; each breach waits
     for someone with the right to answer for it."""
-    return fills.list_breaches(client, org=org)
+    with one_moment(engine) as ledger:
+        return fills.list_breaches(ledger, org=org)

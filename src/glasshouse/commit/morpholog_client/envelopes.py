@@ -321,6 +321,25 @@ class ClaimRead(ClaimInstance):
 
 
 @dataclass(frozen=True)
+class RespeltClaim:
+    """One claim the table kept twice, because a figure in it was written
+    two ways, as ``1`` and as ``1.0``: the spelling held first, and the one
+    kept beside it. Rows decided before semantics version 11 could do this.
+    Each names the transition that admitted it."""
+
+    first: ClaimRead
+    again: ClaimRead
+
+    @classmethod
+    def from_json(cls, payload: object) -> RespeltClaim:
+        data = _strict("respelt claim", payload, {"first", "again"})
+        return cls(
+            first=data.nested("first", ClaimRead.from_json),
+            again=data.nested("again", ClaimRead.from_json),
+        )
+
+
+@dataclass(frozen=True)
 class NamedClaimRead(NamedClaim):
     """One row of the named claims read, with `asserted_in` as on
     ``ClaimRead``, and a ``NamedClaim`` as ``ClaimRead`` is a
@@ -343,6 +362,9 @@ class Committed:
     transition_id: str
     actor: str
     asserted_claims: list[ClaimInstance]
+    # How many claims the record did not hold before the act. A claim already
+    # held is in `asserted_claims` and not counted here.
+    new_claims: int
     retracted_claims: list[ClaimInstance]
     emitted_intents: list[IntentInstance]
     # What the act drew from `new Subject()`, in draw order. A draw that
@@ -359,6 +381,7 @@ class Committed:
                 "transition_id",
                 "actor",
                 "asserted_claims",
+                "new_claims",
                 "retracted_claims",
                 "emitted_intents",
                 "drawn_subjects",
@@ -369,6 +392,7 @@ class Committed:
             transition_id=data.text("transition_id"),
             actor=data.actor("actor"),
             asserted_claims=data.array("asserted_claims", ClaimInstance.from_json),
+            new_claims=data.integer("new_claims", minimum=0),
             retracted_claims=data.array("retracted_claims", ClaimInstance.from_json),
             emitted_intents=data.array("emitted_intents", IntentInstance.from_json),
             drawn_subjects=data.texts("drawn_subjects"),
@@ -377,15 +401,21 @@ class Committed:
 
 @dataclass(frozen=True)
 class WitnessBinding:
-    """A variable and the value it held where the refused rule failed."""
+    """A variable and the value it held where the refused rule failed. A
+    variable a loop over a list bound has the item's index, from 0."""
 
     var: str
     value: object
+    index: int | None = None
 
     @classmethod
     def from_json(cls, payload: object) -> WitnessBinding:
-        data = _strict("witness binding", payload, {"var", "value"})
-        return cls(var=data.text("var"), value=data.reported("value"))
+        data = _strict("witness binding", payload, {"var", "value"}, {"index"})
+        return cls(
+            var=data.text("var"),
+            value=data.reported("value"),
+            index=data.optional_integer("index", minimum=0),
+        )
 
 
 @dataclass(frozen=True)
@@ -514,6 +544,7 @@ class AtomicAct:
                 "transition_id",
                 "actor",
                 "asserted_claims",
+                "new_claims",
                 "retracted_claims",
                 "emitted_intents",
                 "drawn_subjects",
@@ -1024,7 +1055,7 @@ class GateRejection:
         _one_blame(data)
         return cls(
             gate=data.text("gate"),
-            statement_kind=data.member("statement_kind", {"require", "bind_one"}),
+            statement_kind=data.member("statement_kind", {"require", "bind_one", "emit"}),
             directly_missing_claims=data.array("directly_missing_claims", MissingClaim.from_json),
             rule=data.optional_text("rule"),
             witness=data.optional_array("witness", WitnessBinding.from_json, non_empty=True),
@@ -1216,6 +1247,7 @@ KERNEL_ERROR_KINDS = frozenset(
         "claim_kind_mismatch",
         "intent_kind_mismatch",
         "argument_kind_mismatch",
+        "argument_row_mismatch",
     }
 )
 
@@ -1391,7 +1423,7 @@ class RejectionRow:
             },
             {"invariant_version", "witness", "compared", "compared_branches"},
         )
-        kind = data.member("kind", {"invariant", "require", "bind"})
+        kind = data.member("kind", {"invariant", "require", "bind", "emit"})
         # Only an invariant refusal has a version, and it always has one. A
         # gate refusal carrying one is a serializer regression, not a row -
         # so it raises here rather than becoming a model nobody can trust.
@@ -1880,7 +1912,7 @@ class RefusalCause:
     def from_json(cls, payload: object) -> RefusalCause:
         data = _strict("refusal cause", payload, {"kind", "rule", "proposals_refused"})
         return cls(
-            kind=data.member("kind", {"require", "bind", "invariant"}),
+            kind=data.member("kind", {"require", "bind", "emit", "invariant"}),
             rule=data.text("rule"),
             proposals_refused=data.integer("proposals_refused", minimum=1),
         )
@@ -2350,7 +2382,7 @@ def _non_empty(data: _Fields, key: str, items: list[_T]) -> list[_T]:
 _REHEARSAL_CLASSES = frozenset(
     {"different_delta", "would_reject", "would_error", "unreplayable"}
 )
-_REHEARSAL_REFUSAL_KINDS = frozenset({"require", "bind", "invariant"})
+_REHEARSAL_REFUSAL_KINDS = frozenset({"require", "bind", "emit", "invariant"})
 _REHEARSAL_UNREPLAYABLE = frozenset({"no_such_act", "arity", "draws"})
 
 
@@ -2538,6 +2570,56 @@ class RehearsalTotals:
 
 
 @dataclass(frozen=True)
+class BrokenRule:
+    """One rule the record breaks, with one case that breaks it.
+    ``witness`` is empty when the failure could be pinned to no bindings;
+    ``error`` is the kernel's when the rule could not be evaluated."""
+
+    rule: str
+    witness: list[WitnessBinding] = field(default_factory=list)
+    compared: Compared | None = None
+    compared_branches: list[Compared] = field(default_factory=list)
+    error: str | None = None
+
+    @classmethod
+    def from_json(cls, payload: object) -> BrokenRule:
+        data = _strict(
+            "broken rule",
+            payload,
+            {"rule"},
+            {"witness", "compared", "compared_branches", "error"},
+        )
+        return cls(
+            rule=data.text("rule"),
+            witness=data.optional_array("witness", WitnessBinding.from_json, non_empty=True),
+            compared=data.optional_nested("compared", Compared.from_json),
+            compared_branches=data.optional_array(
+                "compared_branches", Compared.from_json, non_empty=True
+            ),
+            error=data.optional_text("error"),
+        )
+
+
+@dataclass(frozen=True)
+class FinalRecord:
+    """The record as its last row leaves it, judged whole: the candidate's
+    rules it breaks. A proposal is checked over the cases it touches, so a
+    case broken earlier can stand unnoticed. ``not_judged`` names the rules
+    that read ``pre(...)``, which judge a change and not a record."""
+
+    broken: list[BrokenRule]
+    not_judged: list[str]
+
+    @classmethod
+    def from_json(cls, payload: object) -> FinalRecord:
+        data = _strict("final record", payload, {"broken", "not_judged"})
+        return cls(
+            broken=data.array("broken", BrokenRule.from_json),
+            not_judged=data.texts("not_judged"),
+        )
+
+
+@dataclass(frozen=True)
 class RehearsalReport:
     """Every committed proposal re-decided under a candidate programme,
     each against the state the audit rows before it build in canonical
@@ -2556,6 +2638,7 @@ class RehearsalReport:
     totals: RehearsalTotals
     refusals: list[RuleRefusals]
     differences: list[RehearsalRow]
+    final_record: FinalRecord
 
     @classmethod
     def from_json(cls, payload: object) -> RehearsalReport:
@@ -2572,6 +2655,7 @@ class RehearsalReport:
                 "totals",
                 "refusals",
                 "differences",
+                "final_record",
             },
         )
         data.constant("contract", "canonical_audit_prefix_v1")
@@ -2585,6 +2669,7 @@ class RehearsalReport:
             totals=data.nested("totals", RehearsalTotals.from_json),
             refusals=data.array("refusals", RuleRefusals.from_json),
             differences=data.array("differences", RehearsalRow.from_json),
+            final_record=data.nested("final_record", FinalRecord.from_json),
         )
 
 def version_skew(payload: object, expected: str) -> str | None:
@@ -2730,6 +2815,9 @@ class MigrationReport:
     # Present while the staged migration is pending: its preparation state,
     # the cutover's estimated cost, and what refuses it.
     activation_preflight: ActivationPreflight | None = None
+    # Claims the table held twice: while migration 38 is pending, what it
+    # would merge; after it ran, what it merged. `first` is the one kept.
+    respelt: list[RespeltClaim] = field(default_factory=list)
 
     @property
     def is_current(self) -> bool:
@@ -2746,7 +2834,7 @@ class MigrationReport:
             payload,
             {"recorded_version_before", "recorded_version_after", "binary_version",
              "applied", "pending"},
-            {"unknown", "below_baseline", "activation_preflight"},
+            {"unknown", "below_baseline", "activation_preflight", "respelt"},
         )
         return cls(
             recorded_version_before=data.integer("recorded_version_before"),
@@ -2759,6 +2847,7 @@ class MigrationReport:
             activation_preflight=data.optional_nested(
                 "activation_preflight", ActivationPreflight.from_json
             ),
+            respelt=data.optional_array("respelt", RespeltClaim.from_json, non_empty=True),
         )
 
 
@@ -3113,6 +3202,7 @@ class ReplayIndeterminate:
     claims: int
     legacy_only_in_baseline: list[ClaimRead]
     legacy_only_in_replay: list[ClaimRead]
+    respelt: list[RespeltClaim] = field(default_factory=list)
 
     @classmethod
     def from_json(cls, payload: object) -> ReplayIndeterminate:
@@ -3126,6 +3216,7 @@ class ReplayIndeterminate:
                 "legacy_only_in_baseline",
                 "legacy_only_in_replay",
             },
+            {"respelt"},
         )
         data.constant("status", "indeterminate")
         return cls(
@@ -3133,6 +3224,32 @@ class ReplayIndeterminate:
             claims=data.integer("claims"),
             legacy_only_in_baseline=data.array("legacy_only_in_baseline", ClaimRead.from_json),
             legacy_only_in_replay=data.array("legacy_only_in_replay", ClaimRead.from_json),
+            respelt=data.optional_array("respelt", RespeltClaim.from_json, non_empty=True),
+        )
+
+
+@dataclass(frozen=True)
+class ReplayRespelt:
+    """Replay reproduces the claims table, and the history held a claim in
+    two spellings on the way: a defect of the binaries before semantics
+    version 11, not tampering. A rule checked in SQL counted such a claim
+    twice, so a decision made while both were held may be wrong. It does
+    not pass; `rehearse` names what would be decided otherwise."""
+
+    transitions: int
+    claims: int
+    respelt: list[RespeltClaim]
+
+    @classmethod
+    def from_json(cls, payload: object) -> ReplayRespelt:
+        data = _strict(
+            "respelt replay", payload, {"status", "transitions", "claims", "respelt"}
+        )
+        data.constant("status", "respelt")
+        return cls(
+            transitions=data.integer("transitions"),
+            claims=data.integer("claims"),
+            respelt=data.array("respelt", RespeltClaim.from_json, non_empty=True),
         )
 
 
@@ -3158,6 +3275,7 @@ class ReplayDivergent:
     only_in_claims_table: list[ClaimInstance]
     only_in_replay: list[ClaimInstance]
     conflicts: list[ReplayConflict]
+    respelt: list[RespeltClaim] = field(default_factory=list)
 
     @classmethod
     def from_json(cls, payload: object) -> ReplayDivergent:
@@ -3165,21 +3283,24 @@ class ReplayDivergent:
             "divergent replay",
             payload,
             {"status", "only_in_claims_table", "only_in_replay", "conflicts"},
+            {"respelt"},
         )
         data.constant("status", "divergent")
         return cls(
             only_in_claims_table=data.array("only_in_claims_table", ClaimInstance.from_json),
             only_in_replay=data.array("only_in_replay", ClaimInstance.from_json),
             conflicts=data.array("conflicts", ReplayConflict.from_json),
+            respelt=data.optional_array("respelt", RespeltClaim.from_json, non_empty=True),
         )
 
 
-ReplayVerdict = ReplayConsistent | ReplayIndeterminate | ReplayDivergent
+ReplayVerdict = ReplayConsistent | ReplayRespelt | ReplayIndeterminate | ReplayDivergent
 
 
 def parse_verify_outcome(payload: object) -> ReplayVerdict:
     parsers: dict[str, Callable[[object], ReplayVerdict]] = {
         "consistent": ReplayConsistent.from_json,
+        "respelt": ReplayRespelt.from_json,
         "indeterminate": ReplayIndeterminate.from_json,
         "divergent": ReplayDivergent.from_json,
     }

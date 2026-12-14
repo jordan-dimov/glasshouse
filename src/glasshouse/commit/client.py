@@ -34,7 +34,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
-from typing import ClassVar, Protocol, Self
+from typing import Any, ClassVar, Protocol, Self
 
 from glasshouse.commit.morpholog_client import MODEL_HASH, MORPHOLOG_VERSION, envelopes
 from glasshouse.commit.morpholog_client.adapter import Morpholog, MorphologNotCovered
@@ -44,6 +44,7 @@ class NamedClaimModel(Protocol):
     """The seam every generated read model exposes."""
 
     PREDICATE: ClassVar[str]
+    __dataclass_fields__: ClassVar[dict[str, Any]]
 
     @classmethod
     def from_named(cls, args: dict[str, object]) -> Self: ...
@@ -106,11 +107,16 @@ class GlasshouseClient(Morpholog):
         Path(path).write_bytes(raw.encode("utf-8"))
         return outcome
 
-    def read[C: NamedClaimModel](self, model: type[C], as_of: str | None = None) -> list[C]:
+    def read[C: NamedClaimModel](
+        self, model: type[C], *, as_of: str | None = None, where: dict[str, str] | None = None
+    ) -> list[C]:
         """Read one predicate back through the named surface, decoded by
         declared kind into the generated read model, optionally as of a
-        past transition (a transition id or an RFC 3339 timestamp)."""
+        past transition (a transition id or an RFC 3339 timestamp).
+        `where` keeps the claims whose fields have those values: the
+        database picks them, so name the organisation and no other
+        tenant's facts are ever fetched."""
         return [
             model.from_named(claim.args)
-            for claim in self.claims_named(model.PREDICATE, as_of=as_of)
+            for claim in self.claims_named(model.PREDICATE, as_of=as_of, where=where)
         ]

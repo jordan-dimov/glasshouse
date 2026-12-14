@@ -14,7 +14,7 @@ import sqlalchemy as sa
 from fastapi.testclient import TestClient
 
 from glasshouse.api.app import create_app
-from glasshouse.commit import MODEL_FILE, Committed, GlasshouseClient, models
+from glasshouse.commit import MODEL_FILE, Committed, GlasshouseClient, apply_views, models
 from glasshouse.compute.amendment import amend_trade
 from glasshouse.compute.curves import HourlyCurve
 from glasshouse.compute.marking import correct_curve_version, register_curve_version, value_trade
@@ -42,6 +42,7 @@ def seeded() -> sa.Engine:
     engine = provision()
     client = GlasshouseClient(str(MODEL_FILE), DB, binary=str(BINARY))
     assert client.init().status == "initialised"
+    apply_views(engine)
     store = CurveStore(engine)
     for grant in (
         models.EstablishLedgerRequest(login_role=login_role()),

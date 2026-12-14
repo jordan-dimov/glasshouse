@@ -15,8 +15,8 @@ if sys.version_info < (3, 12):
     )
 
 PROGRAM = "glasshouse"
-MODEL_HASH = "sha256:f29f60287ceb01d0d57e5adcc352ef3c46c8352d4b260beabbc5637a6339dc5d"
-MORPHOLOG_VERSION = "0.0.22"
+MODEL_HASH = "sha256:39f9f26e7c6337ff7390655c68049ec628e0aa48bc510d0a305e8d12afefe3d3"
+MORPHOLOG_VERSION = "0.0.23"
 PYTHON_FLOOR = (3, 12)
 
 from . import envelopes, models, values  # noqa: E402

@@ -45,6 +45,7 @@ from glasshouse.commit import (
     Rejected,
     apply_views,
     exact_decimals,
+    one_moment,
 )
 from glasshouse.commit.morpholog_client import models
 from glasshouse.commit.morpholog_client.adapter import Request
@@ -274,11 +275,7 @@ def set_limit_command(
 ) -> None:
     client = _client(_db(database_url))
     cap_mw = _readable(lambda: exact_decimals(cap=cap)["cap"])
-    standing = [
-        limit
-        for limit in client.read(PositionLimitClaim)
-        if limit.org == org and limit.book == book
-    ]
+    standing = client.read(PositionLimitClaim, where={"org": org, "book": book})
     # One act sets a cap or replaces the standing one; the read above is
     # only for telling the operator what stood.
     outcome = _committed_or_exit(
@@ -429,8 +426,13 @@ def mandates_command(
     org: Annotated[str, typer.Option(help="the organisation")],
     database_url: DatabaseUrl = "",
 ) -> None:
-    client = _client(_db(database_url))
-    for row in mandates.list_mandates(client, org=org):
+    engine = sa.create_engine(engine_url(_db(database_url)))
+    try:
+        with one_moment(engine) as ledger:
+            rows = mandates.list_mandates(ledger, org=org)
+    finally:
+        engine.dispose()
+    for row in rows:
         model = f"{row.model} ({'approved' if row.model_approved else 'not approved'})"
         print(
             f"{row.mandate}  {row.agent}  {row.book}/{row.market} {row.side}  "

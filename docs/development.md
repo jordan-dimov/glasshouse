@@ -99,7 +99,7 @@ Operational logs go to stderr, leaving stdout as the command line's data channel
 
 `glasshouse provision` is the whole sequence and is idempotent; the deployed service runs it as its pre-deploy step. By hand the order is: the Alembic migration (the app schema), `morpholog init` then `morpholog migrate` (the ledger's schema), `morpholog check --strict --database-url` (the rules fit the claims the ledger holds), `morpholog provision indexes` (the indexes and planner statistics the ledger's reads use; `init` does not build them), then `glasshouse apply-views`.
 
-`glasshouse verify`'s `views` check fails until the views step has run, by design: the inspection views are part of what it checks.
+`glasshouse verify`'s `views` check fails until the views step has run, by design: the inspection views are part of what it checks. The app needs them too: it reads limits, instructions, breaches, mandates and the business date through them, and says the ledger cannot be read until they are there.
 
 ## Upgrading
 
@@ -130,7 +130,7 @@ Each organisation has one business date: the day its valuations are for. It is a
 - A valuation uses the official curve for the business date, and the terms in force on it. The ledger refuses a mark against another day's curve (`valued_against_official_curve_and_terms_in_force`), and refuses any mark before a business date exists (`business_date_is_set`).
 - A desk registering a curve every day has several official curves at once, one per date; the business date picks one.
 - Correcting a curve re-marks the trades only when it is the business date's curve. Correcting a day already rolled past changes that day's prices and leaves today's marks alone.
-- The Overview and `GET /overview` show the date (`business_date`, null before the first roll), and total only the values struck for it, per currency; every other trade is counted by reason (awaiting a value, no curve for the day, not yet in force). The ledger decides which marks those are (`ValuationOnBusinessDate`, `ValuationGap`), and the date and the rows are read as of one instant. After a roll, a trade valued only on an earlier day is not counted, and Positions marks its value "not current".
+- The Overview and `GET /overview` show the date (`business_date`, null before the first roll), and total only the values struck for it, per currency; every other trade is counted by reason (awaiting a value, no curve for the day, not yet in force). The ledger decides which marks those are (`ValuationOnBusinessDate`, `ValuationGap`), and the date and the rows are read at one moment. After a roll, a trade valued only on an earlier day is not counted, and Positions marks its value "not current".
 - Correcting a past day's prices does not restate that day: its marks stay as they were struck.
 - The totals are the ledger's own read, `BusinessDayTotal` (one row per organisation, business date and currency), worked out from the same definition as `ValuationOnBusinessDate`, so the per-trade rows and the total cannot pick different inputs.
 

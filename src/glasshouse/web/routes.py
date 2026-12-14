@@ -19,7 +19,8 @@ import base64
 import binascii
 import datetime as dt
 import tempfile
-from collections.abc import Generator
+from collections.abc import Callable, Generator
+from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
 from typing import Annotated, Any
@@ -54,9 +55,11 @@ from glasshouse.api.schemas import (
 )
 from glasshouse.commit import (
     GlasshouseClient,
+    LedgerUnreadableError,
     MorphologError,
     MorphologRequestError,
     models,
+    one_moment,
 )
 from glasshouse.compute.store import StoreError
 from glasshouse.config import get_settings
@@ -174,7 +177,7 @@ def home(
         if len(orgs) == 1:
             return RedirectResponse(f"/ui?org={quote(orgs[0])}", status_code=303)
         return templates.TemplateResponse(request, "orgs.html", {"orgs": orgs})
-    summary, ledger_answered = _overview(engine, client, org)
+    summary, ledger_answered = _overview(engine, org)
     context = _chrome(engine, org, "overview") | {
         "summary": summary,
         "ledger_answered": ledger_answered,
@@ -309,57 +312,63 @@ def limit_summary(
     return summary
 
 
-def _overview(
-    engine: sa.Engine, client: GlasshouseClient, org: str
-) -> tuple[OverviewSummary, bool]:
+def _overview(engine: sa.Engine, org: str) -> tuple[OverviewSummary, bool]:
     """The overview with the business date's valuations, and whether the
     ledger answered. When it did not, the books still show (they are the
     read model's) and the date and values say they could not be read:
     the latest marks are never shown as today's."""
     summary = queries.overview(engine, org=org)
     try:
-        return business_day.onto(summary, client), True
+        return business_day.onto(summary, engine), True
     except MorphologError:
         return summary.model_copy(update={"valuations": []}), False
 
 
-def _current_marks(client: GlasshouseClient, org: str) -> set[tuple[str, str, str]] | None:
-    try:
-        return business_day.read(client, org=org).current()
-    except MorphologError:
-        return None
+@dataclass(frozen=True)
+class LedgerNow:
+    """What the Positions screen shows from the ledger, all read at one
+    moment. Each part is `None` when the ledger could not give it, never
+    an empty stand-in: an empty list says there are no breaches, and a
+    failed read must never say that."""
+
+    caps: dict[str, Decimal] | None = None
+    instructions: list[InstructionRow] | None = None
+    breaches: list[BreachRow] | None = None
+    # The marks that are the business date's: (trade, curve, terms).
+    current_marks: set[tuple[str, str, str]] | None = None
 
 
-def _unanswered_breaches(
-    client: GlasshouseClient, org: str, book: str | None
-) -> list[BreachRow] | None:
-    """The breaches nobody has answered, from the ledger's own derived
-    read, in the chosen book; `None` when the ledger cannot answer. An
-    empty list says there are none, and a failed read must never say
-    that: the screen shows the rest with a warning that breaches could
-    not be read, so a risk problem cannot vanish with the binary."""
-    try:
-        return fills.list_breaches(client, org=org, book=book)
-    except MorphologError as unreadable:
-        log.warning("ui.breaches_unreadable", org=org, error=str(unreadable))
-        return None
+def _ledger_now(engine: sa.Engine, org: str, book: str | None) -> LedgerNow:
+    """The standing caps, the instructions holding room, the breaches
+    nobody has answered (in the chosen book) and which marks are today's.
+    The positions are worth showing without any of them, so a part that
+    cannot be read is left out alone."""
 
+    def part[T](name: str, read: Callable[[], T]) -> T | None:
+        try:
+            return read()
+        except LedgerUnreadableError as unreadable:
+            log.warning("ui.ledger_unreadable", org=org, part=name, error=str(unreadable))
+            return None
 
-def _limits_and_instructions(
-    client: GlasshouseClient, org: str
-) -> tuple[dict[str, Decimal], list[InstructionRow]] | None:
-    """The standing cap of each capped book and the instructions holding
-    room now, from the ledger. None when the ledger cannot answer: the
-    positions are still worth showing."""
-    try:
-        caps = {
-            limit.book: limit.cap
-            for limit in client.read(models.PositionLimitClaim)
-            if limit.org == org
-        }
-        return caps, instructions.list_instructions(client, org=org, open_only=True)
-    except MorphologError:
-        return None
+    def everything() -> LedgerNow:
+        with one_moment(engine) as ledger:
+            return LedgerNow(
+                caps=part(
+                    "caps",
+                    lambda: {
+                        c.book: c.cap for c in ledger.read(models.PositionLimitClaim, org=org)
+                    },
+                ),
+                instructions=part(
+                    "instructions",
+                    lambda: instructions.list_instructions(ledger, org=org, open_only=True),
+                ),
+                breaches=part("breaches", lambda: fills.list_breaches(ledger, org=org, book=book)),
+                current_marks=part("marks", lambda: business_day.read(ledger, org=org).current()),
+            )
+
+    return part("everything", everything) or LedgerNow()
 
 
 def _chains(versions: list[CurveVersion]) -> list[list[str]]:
@@ -1019,13 +1028,12 @@ def positions(
     # it stands now; set beside a past moment's positions they would mix
     # then and now on one screen. For a past moment they are left out
     # until they can be read as of it.
-    governed = None if past else _limits_and_instructions(client, org)
-    caps, open_instructions = governed or ({}, [])
+    now = None if past else _ledger_now(engine, org, book)
     # The filter bar governs every section: the instructions listed are
     # those in the chosen book that deliver inside the chosen window.
     open_instructions = [
         row
-        for row in open_instructions
+        for row in (now and now.instructions) or []
         if (book is None or row.book == book)
         and (start_at is None or row.delivery_end > start_at)
         and (end_at is None or row.delivery_start < end_at)
@@ -1041,17 +1049,19 @@ def positions(
             "as_of": asof.canonical(past.at) if past else "",
             "positions": positions_now,
             "limits": (
-                limit_summary(every_market, caps, open_instructions, start=start_at, end=end_at)
-                if governed
+                limit_summary(every_market, now.caps, open_instructions, start=start_at, end=end_at)
+                # Room needs both: without the instructions it would be
+                # shown larger than it is.
+                if now and now.caps is not None and now.instructions is not None
                 else None
             ),
             "instructions": open_instructions,
-            "breaches": [] if past else _unanswered_breaches(client, org, book),
+            "breaches": now.breaches if now else [],
             # Which of the marks below are the business date's: a mark not
             # struck against today's official inputs is marked so, and
             # never read as today's. Unknown (None) for a past moment, or
             # if the ledger cannot answer.
-            "current_marks": None if past else _current_marks(client, org),
+            "current_marks": now.current_marks if now else None,
             # The one filter bar governs both sections: the marks narrow
             # by the same book and market as the positions above them.
             "valuations": queries.list_valuations(

@@ -67,7 +67,7 @@ from glasshouse.api.schemas import (
     RefusalLog,
     Rejection,
 )
-from glasshouse.commit import GlasshouseClient, models
+from glasshouse.commit import GlasshouseClient, models, one_moment
 from glasshouse.commit.morpholog_client import envelopes, values
 from glasshouse.compute.terms import terms_version_id
 from glasshouse.imports.report import why
@@ -382,12 +382,10 @@ def build_server(desk: Callable[[], Desk]) -> MCPServer:
         its prices are in (EUR for German power, GBP for British). A
         trade's price is per MWh in its market's currency."""
         at = desk()
+        with one_moment(at.engine) as ledger:
+            declared = ledger.read(models.MarketCurrencyClaim, org=at.org)
         return sorted(
-            (
-                Market(market=declared.market, currency=declared.currency)
-                for declared in at.client.read(models.MarketCurrencyClaim)
-                if declared.org == at.org
-            ),
+            (Market(market=d.market, currency=d.currency) for d in declared),
             key=lambda market: market.market,
         )
 
@@ -399,7 +397,8 @@ def build_server(desk: Callable[[], Desk]) -> MCPServer:
         yet in force). Values struck for an earlier day are not today's. Read only: rolling the
         date is a desk's act, not an agent's."""
         at = desk()
-        day = business_day.read(at.client, org=at.org)
+        with one_moment(at.engine) as ledger:
+            day = business_day.read(ledger, org=at.org)
         return BusinessDay(
             org=at.org,
             business_date=day.date,
@@ -415,12 +414,10 @@ def build_server(desk: Callable[[], Desk]) -> MCPServer:
         in MW, either side of flat. A book with no entry is not capped. A
         trade that would take any hour past the cap is refused."""
         at = desk()
+        with one_moment(at.engine) as ledger:
+            caps = ledger.read(models.PositionLimitClaim, org=at.org)
         return sorted(
-            (
-                PositionLimit(book=limit.book, cap_mw=limit.cap)
-                for limit in at.client.read(models.PositionLimitClaim)
-                if limit.org == at.org
-            ),
+            (PositionLimit(book=limit.book, cap_mw=limit.cap) for limit in caps),
             key=lambda limit: limit.book,
         )
 
@@ -521,6 +518,8 @@ def build_server(desk: Callable[[], Desk]) -> MCPServer:
         the agent's model record is approved. mine_only: only the
         mandates given to you."""
         at = desk()
+        with one_moment(at.engine) as ledger:
+            rows = mandates.list_mandates(ledger, org=at.org, agent=at.actor if mine_only else None)
         return [
             Mandate(
                 mandate=row.mandate,
@@ -544,9 +543,7 @@ def build_server(desk: Callable[[], Desk]) -> MCPServer:
                 model=row.model,
                 model_approved=row.model_approved,
             )
-            for row in mandates.list_mandates(
-                at.client, org=at.org, agent=at.actor if mine_only else None
-            )
+            for row in rows
         ]
 
     @server.tool()
@@ -810,7 +807,10 @@ def build_server(desk: Callable[[], Desk]) -> MCPServer:
         (with approved_by). Do not act on an instruction that is
         awaiting approval. open_only keeps those holding room now."""
         at = desk()
-        return instructions.list_instructions(at.client, org=at.org, book=book, open_only=open_only)
+        with one_moment(at.engine) as ledger:
+            return instructions.list_instructions(
+                ledger, org=at.org, book=book, open_only=open_only
+            )
 
     @server.tool()
     def audit_history(limit: int = 20, actor: str | None = None) -> list[AuditEntry]:

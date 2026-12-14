@@ -260,7 +260,8 @@ THREE_GOOD_ROWS = "\n".join(
 )
 ONE_RECEIPT = (
     '{"status": "committed", "transition_id": "tr-1", "actor": {"type": "subject", '
-    '"value": "alice"}, "asserted_claims": [], "retracted_claims": [], '
+    '"value": "alice"}, "asserted_claims": [], "new_claims": 0, '
+    '"retracted_claims": [], '
     '"emitted_intents": [], "drawn_subjects": [], "row": 1}\n'
 )
 

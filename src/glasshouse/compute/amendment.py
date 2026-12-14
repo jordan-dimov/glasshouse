@@ -47,12 +47,11 @@ def amendment_request(
     effective from `effective_from`; raises `AmendmentError` when there
     is nothing to amend. `amend_trade` proposes it alone, and
     `marking.amend_and_remark` with the trade's new mark."""
-    versions = [t for t in morpholog.read(TradeTermsClaim) if t.org == org and t.trade == trade]
+    versions = morpholog.read(TradeTermsClaim, where={"org": org, "trade": trade})
     tip = current_terms(versions)
     if tip is None:
         raise AmendmentError(f"trade {trade!r} in {org} has no terms to amend: capture it first")
-    superseded = {s.prior_version for s in morpholog.read(TradeTermsSupersedesClaim)}
-    if tip.version in superseded:
+    if morpholog.read(TradeTermsSupersedesClaim, where={"prior_version": tip.version}):
         # Unreachable under the gate (an amendment is effective strictly
         # after its prior, so the latest version is never a prior), named
         # anyway: a lineage that disagrees with the timeline is not a

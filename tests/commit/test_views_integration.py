@@ -59,7 +59,16 @@ def test_the_committed_views_are_what_the_binary_generates(tmp_path: Path) -> No
     # against the committed script (CI has no binary; this leg closes it).
     regenerated = tmp_path / "morpholog_views.sql"
     subprocess.run(
-        [str(BINARY), "generate", "views", str(MODEL_FILE), "--out", str(regenerated)],
+        [
+            str(BINARY),
+            "generate",
+            "views",
+            str(MODEL_FILE),
+            "--derived",
+            "live",
+            "--out",
+            str(regenerated),
+        ],
         check=True,
         capture_output=True,
     )
