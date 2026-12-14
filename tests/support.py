@@ -27,14 +27,24 @@ import datetime as dt
 import json
 import os
 import subprocess
+from collections.abc import Callable
 from pathlib import Path
+from typing import Concatenate
 
 import pytest
 import sqlalchemy as sa
 from alembic.config import Config
 
 from alembic import command
-from glasshouse.commit import MODEL_FILE, Committed, GlasshouseClient, Rejected, models
+from glasshouse.commit import (
+    MODEL_FILE,
+    Committed,
+    GlasshouseClient,
+    Moment,
+    Rejected,
+    models,
+    one_moment,
+)
 from glasshouse.commit.morpholog_client import MODEL_HASH, MORPHOLOG_VERSION, PROGRAM
 from glasshouse.commit.morpholog_client.adapter import Request
 from glasshouse.compute.store import CurveStore, engine_url
@@ -107,6 +117,17 @@ def seeded_ledger(database_url: str = DB) -> tuple[GlasshouseClient, sa.Engine]:
     client = GlasshouseClient(str(MODEL_FILE), database_url, binary=str(BINARY))
     seed_demo(client, CurveStore(engine), engine)
     return client, engine
+
+
+def now[**P, T](read: Callable[Concatenate[Moment, P], T], *args: P.args, **kwargs: P.kwargs) -> T:
+    """What one of the app's ledger reads says now, at a moment of its own:
+    `now(business_day.read, org=ORG)`."""
+    engine = sa.create_engine(engine_url(DB))
+    try:
+        with one_moment(engine) as ledger:
+            return read(ledger, *args, **kwargs)
+    finally:
+        engine.dispose()
 
 
 def open_business_day(

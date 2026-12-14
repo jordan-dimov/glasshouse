@@ -31,7 +31,7 @@ from glasshouse.commit import GlasshouseClient, models
 from glasshouse.compute.store import engine_url
 from glasshouse.imports.report import wire_text
 from glasshouse.seed import ALGO, ALGO_MANDATE, ALGO_MODEL, ORG
-from tests.support import DB, committed, needs_live_stack, refused, seeded_ledger
+from tests.support import DB, committed, needs_live_stack, now, refused, seeded_ledger
 
 pytestmark = needs_live_stack
 
@@ -140,7 +140,7 @@ def test_the_trading_agent_trades_freely_inside_its_mandate(ledger: GlasshouseCl
     # Many trades, no person in the loop: each is its own decision.
     for k in range(4):
         committed(ledger, trade(ALGO_MANDATE, hour=DAY + dt.timedelta(hours=k)), ALGO)
-    (row,) = [m for m in mandates.list_mandates(ledger, org=ORG) if m.mandate == ALGO_MANDATE]
+    (row,) = [m for m in now(mandates.list_mandates, org=ORG) if m.mandate == ALGO_MANDATE]
     assert row.standing == "open"
     assert row.model_approved
     assert row.trades >= 4
@@ -197,7 +197,7 @@ def test_the_total_is_energy_so_a_longer_order_counts_for_more(ledger: Glasshous
     assert three.compared is not None
     assert (wire_text(three.compared.left), wire_text(three.compared.right)) == ("7 MWh", "6 MWh")
     committed(ledger, trade(name, hour=start + dt.timedelta(hours=4), hours=2), ALGO)
-    (row,) = [m for m in mandates.list_mandates(ledger, org=ORG) if m.mandate == "M-ENERGY"]
+    (row,) = [m for m in now(mandates.list_mandates, org=ORG) if m.mandate == "M-ENERGY"]
     assert (row.used, row.trades) == (Decimal("6"), 2)
 
 
@@ -361,7 +361,7 @@ def test_a_person_may_amend_an_agents_trade_and_the_mandate_keeps_its_figure(
         if r.mandate == name
     }
     assert energy == {up.trade: (name, Decimal("2")), down.trade: (name, Decimal("2"))}
-    (row,) = [m for m in mandates.list_mandates(ledger, org=ORG) if m.mandate == name]
+    (row,) = [m for m in now(mandates.list_mandates, org=ORG) if m.mandate == name]
     assert (row.used, row.trades) == (Decimal("4"), 2)
     # The allowance is as the agent left it: 2 MWh, not more (the cut gave
     # nothing back) and not less (the rise took nothing).

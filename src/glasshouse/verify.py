@@ -54,6 +54,7 @@ from glasshouse.commit.morpholog_client import MORPHOLOG_VERSION
 from glasshouse.commit.morpholog_client.envelopes import (
     ReplayConsistent,
     ReplayIndeterminate,
+    ReplayRespelt,
     RoleRebindingsEvaluated,
     TreeIntact,
     ViewsIntact,
@@ -176,6 +177,19 @@ def _ledger_leg(report: LedgerVerifyReport) -> Leg:
             "ledger",
             True,
             f"{replay.transitions} transition(s) replay to {replay.claims} claim(s)",
+        )
+    if isinstance(replay, ReplayRespelt):
+        # The table agrees with the log, but it once held a claim twice: a
+        # figure written as `1` and as `1.0` counted as two before Morpholog
+        # v0.0.23. No edit, and not a pass: a decision made meanwhile may be
+        # wrong, and `morpholog rehearse` names which.
+        held = replay.respelt[0].first.predicate
+        return Leg(
+            "ledger",
+            False,
+            f"respelt, not divergent: {len(replay.respelt)} claim(s) were once held twice, one "
+            f"figure written two ways (the first: {held}); `morpholog rehearse` says "
+            "which decisions that could have changed",
         )
     if isinstance(replay, ReplayIndeterminate):
         # A history written before the log had one order (a database

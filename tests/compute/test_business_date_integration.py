@@ -14,6 +14,7 @@ Self-provisioned module slate.
 import datetime as dt
 from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
+from typing import Any
 
 import pytest
 import sqlalchemy as sa
@@ -25,9 +26,12 @@ from glasshouse.commit import (
     MODEL_FILE,
     Committed,
     GlasshouseClient,
+    Moment,
     MorphologRequestError,
     Rejected,
+    apply_views,
     models,
+    one_moment,
 )
 from glasshouse.commit.morpholog_client.envelopes import AtomicCommitted
 from glasshouse.compute.curves import HourlyCurve
@@ -40,7 +44,16 @@ from glasshouse.compute.marking import (
 )
 from glasshouse.compute.store import CurveStore
 from glasshouse.compute.terms import terms_version_id
-from tests.support import BINARY, DB, committed, login_role, needs_live_stack, provision, refused
+from tests.support import (
+    BINARY,
+    DB,
+    committed,
+    login_role,
+    needs_live_stack,
+    now,
+    provision,
+    refused,
+)
 
 pytestmark = [needs_live_stack, pytest.mark.usefixtures("cli_binary")]
 
@@ -64,6 +77,7 @@ def stack() -> tuple[GlasshouseClient, CurveStore, sa.Engine]:
     engine = provision()
     client = GlasshouseClient(str(MODEL_FILE), DB, binary=str(BINARY))
     client.init()
+    apply_views(engine)
     committed(client, models.EstablishLedgerRequest(login_role=login_role()), "bootstrap")
     return client, CurveStore(engine), engine
 
@@ -270,21 +284,22 @@ def test_after_a_roll_yesterdays_values_are_not_todays(
             client, store, actor="risk-engine", org=org, book=BOOK, trade=f"{org}/{trade}"
         )
         assert isinstance(valued, Committed)
-    monday = business_day.read(client, org=org)
+    monday = now(business_day.read, org=org)
     assert (monday.date, monday.awaiting(), len(monday.current())) == (DAY_ONE.date(), 0, 2)
-    (monday_total,) = monday.totals()
+    (monday_total,) = now(business_day.totals, org=org)
 
     # Rolled, nothing revalued: no value is today's, and none is counted.
     committed(client, models.RollBusinessDateRequest(org=org, date=DAY_TWO.date()), "ops")
-    tuesday = business_day.read(client, org=org)
-    assert (tuesday.date, tuesday.totals(), tuesday.awaiting()) == (DAY_TWO.date(), [], 2)
+    tuesday = now(business_day.read, org=org)
+    assert (tuesday.date, tuesday.awaiting()) == (DAY_TWO.date(), 2)
+    assert now(business_day.totals, org=org) == []
     assert tuesday.current() == set()
 
     # One of two revalued: the total is that one alone, never a mix of
     # Monday's and Tuesday's marks.
     value_trade(client, store, actor="risk-engine", org=org, book=BOOK, trade=f"{org}/DB-1")
-    partly = business_day.read(client, org=org)
-    (total,) = partly.totals()
+    partly = now(business_day.read, org=org)
+    (total,) = now(business_day.totals, org=org)
     assert (total.trade_count, partly.awaiting()) == (1, 1)
     (row,) = [r for r in partly.rows if r.valued]
     assert (row.trade, total.total_mtm) == (f"{org}/DB-1", row.mtm)
@@ -301,7 +316,7 @@ def test_correcting_a_past_day_moves_neither_today_nor_that_days_record(
     value_trade(client, store, actor="risk-engine", org=org, book=BOOK, trade=f"{org}/DB-1")
     committed(client, models.RollBusinessDateRequest(org=org, date=DAY_TWO.date()), "ops")
     value_trade(client, store, actor="risk-engine", org=org, book=BOOK, trade=f"{org}/DB-1")
-    before = business_day.read(client, org=org).totals()
+    before = now(business_day.totals, org=org)
     marks_before = {
         (v.curve_version, v.mtm) for v in client.read(models.TradeValuedClaim) if v.org == org
     }
@@ -321,7 +336,7 @@ def test_correcting_a_past_day_moves_neither_today_nor_that_days_record(
     assert len(corrected.acts) == 1  # the correction alone: nothing re-marked
     # Today's total is untouched, and Monday's mark as struck is still on
     # record. Restating Monday under the corrected prices is not built.
-    assert business_day.read(client, org=org).totals() == before
+    assert now(business_day.totals, org=org) == before
     marks_after = {
         (v.curve_version, v.mtm) for v in client.read(models.TradeValuedClaim) if v.org == org
     }
@@ -419,8 +434,8 @@ def test_a_trade_that_cannot_be_valued_is_counted_not_dropped(
     committed(client, models.RollBusinessDateRequest(org=org, date=DAY_ONE.date()), "ops")
     for trade in ("DB-1", "DB-2"):
         value_trade(client, store, actor="risk-engine", org=org, book=BOOK, trade=f"{org}/{trade}")
-    day = business_day.read(client, org=org)
-    (total,) = day.totals()
+    day = now(business_day.read, org=org)
+    (total,) = now(business_day.totals, org=org)
     assert total.trade_count == 2
     assert (day.awaiting(), day.missing("missing_curve"), day.missing("no_terms_in_force")) == (
         0,
@@ -435,28 +450,38 @@ def test_a_roll_between_the_reads_cannot_mix_two_days(
     stack: tuple[GlasshouseClient, CurveStore, sa.Engine],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # The summary is read as of one instant. Force a roll between its
-    # reads: the date and every row still describe the same moment.
-    client, store, _ = stack
+    # The date and the rows are separate reads of one moment. Roll the date
+    # and value the trade for the new day between them: every read still
+    # describes the moment the first one began.
+    client, store, engine = stack
     org = "date-between"
     _desk(client, store, org)
     committed(client, models.RollBusinessDateRequest(org=org, date=DAY_ONE.date()), "ops")
     value_trade(client, store, actor="risk-engine", org=org, book=BOOK, trade=f"{org}/DB-1")
-    other = GlasshouseClient(str(MODEL_FILE), DB, binary=str(BINARY))
-    original = client.derived_named
-    rolled: list[bool] = []
+    original = Moment.read
+    reads: list[str] = []
 
-    def roll_first(name: str, **kwargs: object) -> object:
-        if not rolled:
-            committed(other, models.RollBusinessDateRequest(org=org, date=DAY_TWO.date()), "ops")
-            rolled.append(True)
-        return original(name, **kwargs)  # type: ignore[arg-type]
+    def roll_after_the_first(self: Moment, model: Any, **where: str) -> Any:
+        rows = original(self, model, **where)
+        if not reads:
+            committed(client, models.RollBusinessDateRequest(org=org, date=DAY_TWO.date()), "ops")
+            assert isinstance(_value(client, store, org), Committed)
+        reads.append(model.PREDICATE)
+        return rows
 
-    monkeypatch.setattr(client, "derived_named", roll_first)
-    day = business_day.read(client, org=org)
-    assert rolled == [True]
-    assert day.date == DAY_ONE.date()  # the moment the read began
-    assert all(r.business_date == DAY_ONE.date() for r in day.rows)
-    assert len(day.current()) == 1  # Monday's mark, as Monday's
+    monkeypatch.setattr(Moment, "read", roll_after_the_first)
+    with one_moment(engine) as ledger:
+        day = business_day.read(ledger, org=org)
+        (total,) = business_day.totals(ledger, org=org)
+    assert reads == [
+        "BusinessDate",
+        "ValuationOnBusinessDate",
+        "ValuationGap",
+        "BusinessDayTotal",
+    ]
+    assert day.date == DAY_ONE.date()
+    assert {r.business_date for r in day.rows} == {DAY_ONE.date()}
+    assert total.total_mtm == sum(r.mtm for r in day.rows)
+    assert day.current() == {(f"{org}/DB-1", f"{org}/jul1", f"{org}/DB-1/v1")}
     monkeypatch.undo()
-    assert business_day.read(client, org=org).date == DAY_TWO.date()
+    assert now(business_day.read, org=org).date == DAY_TWO.date()

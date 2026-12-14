@@ -569,22 +569,25 @@ derived InstructionStanding(org, instruction, book, market):
     value approval = if(InstructionApproved(org: org, instruction: instruction, ..), #approved, if(ApprovalRequired(org: org, book: book), #awaiting, #not_required))
     value approved_by = value InstructionApproved(org: org, instruction: instruction, approver: _) default #nobody
 
--- What a trade is valued against on the organisation's business date:
--- the official curve for that day in its market, and its terms in force
--- on that day. One definition, so the per-trade read below and the
--- totals after it can never pick different inputs.
-define valued_against_on_business_date(org, trade, market, business_date, curve_version, terms_version):
+-- The official curve a trade is valued against on the organisation's
+-- business date: the one for that day in the trade's market. It only
+-- matches claims and compares nothing, and it must stay so: the worked-out
+-- facts below start from it, and a live SQL view can narrow to one
+-- organisation, and set one bad value aside, only for claims it matches
+-- before its first comparison (morpholog#1013).
+define official_curve_on_business_date(org, trade, market, business_date, curve_version):
     TradeCaptured(org: org, trade: trade, market: market, ..)
     and BusinessDate(org: org, date: business_date)
     and OfficialCurve(org: org, market: market, as_of: business_date, version: curve_version)
-    and trade_terms_in_force_on(trade: trade, as_of: business_date, org: org, version: terms_version, ..)
 
--- A mark struck for the business date: against exactly those inputs, in
--- the market's currency.
+-- A mark struck for the business date: against that curve and the terms
+-- in force on that day, in the market's currency.
+-- `trade_terms_in_force_on` compares dates, so it comes last.
 define marked_on_business_date(org, trade, business_date, currency, mtm):
-    valued_against_on_business_date(org, trade, market, business_date, curve_version, terms_version)
+    official_curve_on_business_date(org, trade, market, business_date, curve_version)
     and TradeValued(org: org, trade: trade, curve_version: curve_version, terms_version: terms_version, mtm: mtm, ..)
     and MarketCurrency(org: org, market: market, currency: currency)
+    and trade_terms_in_force_on(trade: trade, as_of: business_date, org: org, version: terms_version, ..)
 
 -- Each trade's valuation for the organisation's business date: the
 -- official curve for that day in the trade's market, the terms in force
@@ -595,7 +598,8 @@ define marked_on_business_date(org, trade, business_date, currency, mtm):
 -- official curve for the day has no row.
 predicate ValuationOnBusinessDate(org: Subject, trade: Subject, market: Subject, business_date: Date, curve_version: Subject, terms_version: Subject, valued: Bool, mtm: Decimal, currency: Subject)
 derived ValuationOnBusinessDate(org, trade, market, business_date, curve_version, terms_version):
-    over valued_against_on_business_date(org, trade, market, business_date, curve_version, terms_version)
+    over official_curve_on_business_date(org, trade, market, business_date, curve_version)
+    and trade_terms_in_force_on(trade: trade, as_of: business_date, org: org, version: terms_version, ..)
     value valued = if(TradeValued(org: org, trade: trade, curve_version: curve_version, terms_version: terms_version, ..), true, false)
     value mtm = value TradeValued(org: org, trade: trade, curve_version: curve_version, terms_version: terms_version, mtm: _, ..) default 0
     value currency = value MarketCurrency(org: org, market: market, currency: _)
@@ -605,9 +609,14 @@ derived ValuationOnBusinessDate(org, trade, market, business_date, curve_version
 -- currencies and never an earlier day's mark. This is the figure the
 -- Overview shows, and the one an audit receipt states, so the ledger,
 -- not the screen, is what adds it up. `valued` counts the marks in it.
+-- Its `over` line names each total once (a day, and a currency some mark
+-- is in) instead of once for each mark, because a live view works out a
+-- total as often as that line names it (morpholog#1011).
 predicate BusinessDayTotal(org: Subject, business_date: Date, currency: Subject, total: Decimal, valued: Decimal)
 derived BusinessDayTotal(org, business_date, currency):
-    over marked_on_business_date(org, _, business_date, currency, _)
+    over BusinessDate(org: org, date: business_date)
+    and MarketCurrency(org: org, currency: currency, ..)
+    and (exists t: marked_on_business_date(org, t, business_date, currency, _))
     value total = sum(m | marked_on_business_date(org, t, business_date, currency, m))
     value valued = sum(1 | marked_on_business_date(org, t, business_date, currency, m))
 
@@ -629,8 +638,7 @@ derived ValuationGap(org, trade, market, business_date):
 -- what the Positions screen lists. Worked out by the ledger each time
 -- it is asked, so it can never disagree with the facts it is read from.
 -- It computes nothing: its rows are the breaches that meet the condition
--- (a fill is unique by trade, so each breach has one execution), which
--- also lets it be a live SQL view.
+-- (a fill is unique by trade, so each breach has one execution).
 predicate UnansweredBreach(org: Subject, book: Subject, trade: Subject, kind: Subject, execution: Subject)
 derived UnansweredBreach(org, book, trade, kind, execution):
     over Breach(org: org, book: book, trade: trade, kind: kind) and not BreachAnswered(org: org, trade: trade, kind: kind, ..)
@@ -791,10 +799,10 @@ transformation propose_mandate(org, mandate, agent, book, market, side, max_orde
     require mandate_runs_into_the_future: now strictly_before valid_until
     admit Mandate(org, mandate, agent, book, market, side, max_order, max_volume, price_floor, price_ceiling, deliver_from, deliver_until, valid_until, actor)
 
--- Approve a mandate: the second pair of eyes. Not the proposer, not the
--- agent, and not once it is suspended.
+-- Approve a mandate: the second pair of eyes. Not the proposer, not any
+-- agent (so never the one it is for), and not once it is suspended.
 transformation approve_mandate(org, mandate):
-    bind mandate_was_proposed: Mandate(org: org, mandate: mandate, agent: agent, proposer: proposer, ..)
+    bind mandate_was_proposed: Mandate(org: org, mandate: mandate, proposer: proposer, ..)
     require may_mandate: MayMandate(actor, org)
     require actor_is_not_an_agent: not AgentActor(org: org, agent: actor)
     require approver_is_not_proposer: actor != proposer

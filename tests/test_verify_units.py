@@ -65,6 +65,27 @@ def _verify_report(
     return client_with(tmp_path, json.dumps(report)).audit_verify()
 
 
+def test_a_claim_once_held_twice_is_named_and_never_passed(tmp_path: Path) -> None:
+    # One figure written as `1` and as `1.0` counted as two claims before
+    # v0.0.23. The table agrees with the log, so it is not divergence; a
+    # decision taken meanwhile may be wrong, so it is not a pass either.
+    def held(mw: str) -> dict[str, object]:
+        args = [{"type": "decimal", "value": mw}]
+        return {"predicate": "PositionLimit", "args": args, "asserted_in": "t-1"}
+
+    respelt = {
+        "status": "respelt",
+        "transitions": 8,
+        "claims": 12,
+        "respelt": [{"first": held("1"), "again": held("1.0")}],
+    }
+    leg = _ledger_leg(_verify_report(tmp_path, respelt, INTACT_TREE))
+    assert not leg.ok
+    assert "respelt, not divergent: 1 claim(s)" in leg.detail
+    assert "PositionLimit" in leg.detail
+    assert "rehearse" in leg.detail
+
+
 def test_the_replay_covers_every_projection_table(tmp_path: Path) -> None:
     # The projection leg compares every table in the projection metadata,
     # so a table the replay forgot to return would fail the leg rather

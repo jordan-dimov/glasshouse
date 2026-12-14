@@ -6,8 +6,9 @@ byte-exact under `morpholog_client/` and drift-checked by regenerating
 against the live binary in the integration leg. The client returns
 ``Committed | Rejected`` as typed outcomes and raises ``MorphologError``
 on operational failure, so rejection-vs-failure confusion stays
-unrepresentable. `GlasshouseClient` adds the one hand-written read the
-generated surface lacks (the as-of query; filed upstream).
+unrepresentable. `GlasshouseClient` adds a typed read of one predicate,
+now or as of a past moment. `one_moment` reads several facts together,
+as they stand now, through the generated SQL views.
 
 The one absolute rule of the codebase: writes to governed state only ever
 go through this package. No ORM writes, no raw SQL writes, no exceptions.
@@ -17,6 +18,7 @@ from pathlib import Path
 
 from glasshouse.commit.client import GlasshouseClient, NamedClaimModel
 from glasshouse.commit.decimals import EXACT_DECIMALS, exact_decimal, exact_decimals
+from glasshouse.commit.moment import LedgerUnreadableError, Moment, one_moment
 from glasshouse.commit.morpholog_client import (
     MODEL_HASH,
     PROGRAM,
@@ -54,6 +56,8 @@ __all__ = [
     "VIEWS_SCHEMA",
     "Committed",
     "GlasshouseClient",
+    "LedgerUnreadableError",
+    "Moment",
     "MorphologBatchIncomplete",
     "MorphologError",
     "MorphologOutcomeUnknown",
@@ -66,6 +70,7 @@ __all__ = [
     "exact_decimal",
     "exact_decimals",
     "models",
+    "one_moment",
     "values",
     "views_model_hash",
 ]

@@ -24,7 +24,8 @@ Every week the substrate canary runs the live suite against Morpholog's main bra
 | `submit`, `submit_all` | One act, or several as one decision. A curve correction and its new marks commit together or not at all; so do an amendment and its new mark. |
 | `propose_batch` | Trade imports. Each row is its own decision, so part of a file can be accepted. |
 | `explain` | Import previews, `/explain` and the agents' dry runs. Nothing is recorded. |
-| `claims_named`, `derived_named` | Reading facts, and the facts the ledger works out: `InstructionStanding`, `UnansweredBreach`, `ValuationOnBusinessDate`, `ValuationGap`, `BusinessDayTotal`. |
+| The generated views, read at one moment (`one_moment`) | What the screens, the API and the agents' tools show from the ledger as it stands now: limits, market currencies, mandates, and the facts the ledger works out (`InstructionStanding`, `UnansweredBreach`, `ValuationOnBusinessDate`, `ValuationGap`, `BusinessDayTotal`). |
+| `claims_named` | Single facts read before a proposal, such as a trade's terms. |
 | `audit_named` | The projector, as-of viewing and the Audit screen. |
 | `rejections` | The refusal log. It is an operational aid that can miss a refusal, never part of the record, and every answer says so. |
 | `audit_checkpoint`, `audit_export`, `audit_verify_pack`, `audit_verify` | Checkpoints, evidence packs and `glasshouse verify`. |
@@ -33,6 +34,8 @@ Every week the substrate canary runs the live suite against Morpholog's main bra
 | `evaluate`, `rehearse` | Tests that judge a rule change against recorded history. |
 
 `src/glasshouse/commit/client.py` adds only four things to the generated client: finding the binary, switching on the first-use check, a typed `read`, and `write_checkpoint`.
+
+`src/glasshouse/commit/moment.py` reads the views. Several reads in one `one_moment` block describe the same moment, whatever is written meanwhile. It refuses to answer when the views were generated from other rules, when the ledger could not work out a row, when a field is empty (a stored value that is no number where the rules declare one), or when the wait or any one read passes ten seconds.
 
 ## Working rules
 
@@ -49,8 +52,8 @@ Read the note of every release, above all its "For embedders" list, but upgrade 
 1. Write down the reason, and what the notes since our version say about anything we use.
 2. Change the version and all three checksums in `scripts/install-morpholog.sh`. Fetch the published `.sha256` files; do not retype them.
 3. Run `check --verbose` and `check --strict`. Every invariant must be on the compiled route. The only predicate read whole should be the one in `establish_ledger`, which runs once.
-4. Regenerate the client and the views, and read the differences.
-5. Rehearse on a ledger seeded by the old release: `glasshouse provision`, `audit verify`, `glasshouse verify`, and `rehearse` over its history. Read every row that is not `same`.
+4. Regenerate the client (`generate python-client ... --out src/glasshouse/commit`) and the views (`generate views ... --derived live`), and read the differences.
+5. Rehearse on a ledger seeded by the old release: `glasshouse provision`, `audit verify` against a checkpoint saved before the upgrade, `glasshouse verify`, and `rehearse` over its history. Read every row that is not `same`, and `final_record`, which lists the rules the record breaks as it stands.
 6. Run the full live suite.
 7. Update this page where it is no longer true, and the runbook if the database steps differ.
 
@@ -93,6 +96,14 @@ If `MODEL_HASH` did not move, the deploy is the ordinary one. If it did, follow 
 - **`hash()` can be stale once.** The first call after the first-use check returns that check's answer. `glasshouse verify` asks twice and uses the second.
 - **An as-of read refuses a moment that is not final.** The refusal has no code, so `api/asof.py` recognises the words `is not settled`. If the wording changes, the reader gets an error, never a wrong answer, and a live test fails.
 - **`let` in a definition is substituted as text.** It names a figure without storing it. Since v0.0.21 one evaluation computes each repeated sum once.
+- **A worked-out fact's view is live.** It is computed from the claims on every read (`--derived live`). Morpholog's default is a cache that something must refresh. Glasshouse never refreshed it, so before v0.0.23 those five views were always empty, whatever the ledger held. The screens never read them; anyone querying them in SQL was told there was nothing.
+- **A live view names what it could not work out**, in `_morpholog_error`, and keeps the row. Count those rows before relying on a total. `one_moment` refuses the read if there is one.
+- **A plain fact's view does not check kinds or units.** A stored 5000 kW reads as 5000 in a column of MW ([morpholog#1019](https://github.com/jordan-dimov/morpholog/issues/1019)). No act can store one. `glasshouse provision` compares every stored claim with the rules and stops if one does not fit, and `glasshouse verify` finds a claim that no act put there.
+- **Room under a limit is worked out in Python, from facts read at one moment** (`api/limits.py`), never from the projection, which follows the ledger a moment behind. As a live view, one side of the sum took 59 s for a book of 1,000 trades. A test holds the Python to the rule: the ledger admits exactly the room shown.
+- **In a worked-out fact, match every claim before comparing anything.** A live view narrows to one organisation only by the claims it matches before its first comparison. So a condition that compares (`trade_terms_in_force_on`) goes last, and never inside a definition that is the whole `over` line ([morpholog#1013](https://github.com/jordan-dimov/morpholog/issues/1013)). With 40 organisations of 100 trades, that order took one organisation's valuations from 2,032 ms to 121 ms, and one organisation's unreadable date no longer stopped the others' reads.
+- **Name each result once in the `over` line,** or its figures are computed once per match ([morpholog#1011](https://github.com/jordan-dimov/morpholog/issues/1011)).
+- **`one_moment` waits for the writes in flight**, a few milliseconds beside an import. One transaction left open would hold it for ever, so it gives up after ten seconds.
+- **One figure is one claim, however it is written.** Since v0.0.23, `1` and `1.0` are equal. The ledger keeps the digits as they were first written.
 - **Numbers are held exactly or refused:** at most 28 decimal places and 29 digits. Read them from text with `glasshouse.commit.decimals`. A compared figure that no decimal can hold is shown as a fraction, such as `1/3 MW`.
 - **A fact in the wrong shape is an error, not a refusal.** `provision` checks the rule file against the stored facts before any write resumes.
 - **A receipt needs a complete evidence pack and a checkpoint.** It proves a figure as of a checkpoint, not as of any moment.
@@ -110,6 +121,16 @@ Measured on one laptop on 13/12/2026, with v0.0.22, on a capped book of 100 mont
 
 The last two are the cost of checking every later date. That is an import's case, not a desk's.
 
+Reading one organisation's business day, measured on 14/12/2026 with v0.0.23. Before, each was four reads of a past moment through the binary, and all four rebuilt the state from the log:
+
+| Read | 100 trades, 5 days of marks | 1,000 trades, 13 days of marks |
+|---|---|---|
+| Before: every screen and tool | 370 ms | 1,820 ms |
+| Now: Positions, and the agents' `business_date` | 30 ms | 270 ms |
+| Now: the Overview, which also needs the totals | 300 ms | 1,230 ms |
+
+The totals are most of the Overview's time. They stay with the ledger, because the proof of the totals states the same fact.
+
 For many organisations writing at once, use `scripts/classroom_load.py`. Twenty organisations retried about 0.5 times per commit on v0.0.19 (15/11/2026), and none gave up. Those organisations set no limits, so this says nothing about what the limit costs ([#87](https://github.com/jordan-dimov/glasshouse/issues/87)).
 
 ## Not used yet, and why
@@ -123,6 +144,7 @@ For many organisations writing at once, use `scripts/classroom_load.py`. Twenty 
 | `inspect guarantees` | The published rule book ([#86](https://github.com/jordan-dimov/glasshouse/issues/86)) |
 | `generate local-days` | Delivery by the day ([#138](https://github.com/jordan-dimov/glasshouse/issues/138)) |
 | Packs about one trade that prove nothing is missing ([morpholog#380](https://github.com/jordan-dimov/morpholog/issues/380)) | Upstream, for [#83](https://github.com/jordan-dimov/glasshouse/issues/83) |
+| A list of rows in one act | Valuing a whole book at once. On 14/12/2026, 300 marks took 0.5 s as rows in one act and 4.2 s as 300 acts decided together. Not for imports, where each row is its own decision, nor for curve prices, which stay outside the ledger under their hash. |
 | Units that combine, such as pence per therm ([morpholog#637](https://github.com/jordan-dimov/morpholog/issues/637)) | Upstream, for [#137](https://github.com/jordan-dimov/glasshouse/issues/137) |
 
 ## Open question

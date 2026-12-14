@@ -13,7 +13,7 @@ from __future__ import annotations
 import datetime as dt
 
 from glasshouse.api.schemas import BreachRow
-from glasshouse.commit import GlasshouseClient, exact_decimals, models
+from glasshouse.commit import GlasshouseClient, Moment, exact_decimals, models
 from glasshouse.compute.terms import terms_version_id
 
 #: What `answer_breach` accepts as a decision, in the ledger's own list
@@ -53,19 +53,15 @@ def fill_request(
     )
 
 
-def list_breaches(
-    client: GlasshouseClient, *, org: str, book: str | None = None
-) -> list[BreachRow]:
+def list_breaches(ledger: Moment, *, org: str, book: str | None = None) -> list[BreachRow]:
     """The organisation's unanswered breaches, in one book or all, from
     the ledger's own derived read: which are unanswered is the ledger's
     to say."""
     where = {"org": org} if book is None else {"org": org, "book": book}
-    rows = client.derived_named("UnansweredBreach", where=where)
-    breaches = [models.UnansweredBreachClaim.from_named(row.args) for row in rows]
     return sorted(
         (
             BreachRow(org=b.org, book=b.book, trade=b.trade, kind=b.kind, execution=b.execution)
-            for b in breaches
+            for b in ledger.read(models.UnansweredBreachClaim, **where)
         ),
         key=lambda row: (row.book, row.trade, row.kind),
     )

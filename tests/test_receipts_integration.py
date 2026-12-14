@@ -24,7 +24,7 @@ from glasshouse.api.app import create_app
 from glasshouse.commit import GlasshouseClient, envelopes, models
 from glasshouse.receipts import PACK, README, RECEIPT, RULES, prove_totals
 from glasshouse.seed import ORG
-from tests.support import BINARY, DB, committed, needs_live_stack, seeded_ledger
+from tests.support import BINARY, DB, committed, needs_live_stack, now, seeded_ledger
 
 pytestmark = needs_live_stack
 
@@ -42,11 +42,11 @@ def test_the_receipt_states_what_the_overview_shows(
     proof = prove_totals(ledger, tmp_path)
     proved = {(r.currency, r.total, r.valued) for r in proof.for_org(ORG)}
     assert proved == {("EUR", Decimal("390.5"), 8), ("GBP", Decimal("140"), 2)}
-    shown = business_day.read(ledger, org=ORG).totals()
+    shown = now(business_day.totals, org=ORG)
     assert {(s.currency, s.total_mtm, s.trade_count) for s in shown} == proved
     # The ledger's totals are the sum of the marks the per-trade read
     # calls today's: the two derived reads share one definition.
-    rows = business_day.read(ledger, org=ORG).rows
+    rows = now(business_day.read, org=ORG).rows
     for currency, total, valued in proved:
         today = [r for r in rows if r.valued and r.currency == currency]
         assert (sum(r.mtm for r in today), len(today)) == (total, valued)

@@ -7,7 +7,11 @@ in the way of anything else).
 """
 
 import json
+from collections.abc import Callable, Iterator
+from contextlib import AbstractContextManager, contextmanager
+from decimal import Decimal
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import anyio
@@ -18,9 +22,10 @@ from mcp import Client
 from mcp.types import CallToolResult, TextContent
 from pydantic import ValidationError
 
+from glasshouse import agents
 from glasshouse.agents import REFUSALS_CAVEAT, Desk, build_server
 from glasshouse.api.app import create_app
-from glasshouse.commit import GlasshouseClient
+from glasshouse.commit import GlasshouseClient, models
 from glasshouse.config import Settings
 from tests.support import fake_binary
 
@@ -145,37 +150,49 @@ def test_a_malformed_as_of_or_window_is_the_callers_error() -> None:
     assert "start:" in said(window)
 
 
-def test_the_limits_are_read_through_the_commit_client_for_this_organisation(
-    tmp_path: Path,
-) -> None:
-    claims = [
-        {"predicate": "PositionLimit", "args": {"org": org, "book": book, "cap": cap}}
-        | {"asserted_in": "t-1"}
+def ledger_holding(*claims: Any) -> Callable[[object], AbstractContextManager[Any]]:
+    """`one_moment` over these claims, narrowed as the database would."""
+
+    @contextmanager
+    def opened(_engine: object) -> Iterator[Any]:
+        yield SimpleNamespace(
+            read=lambda model, **where: [
+                claim
+                for claim in claims
+                if isinstance(claim, model)
+                and all(getattr(claim, k) == v for k, v in where.items())
+            ]
+        )
+
+    return opened
+
+
+def test_the_limits_are_this_organisations(monkeypatch: pytest.MonkeyPatch) -> None:
+    caps = [
+        models.PositionLimitClaim(org=org, book=book, cap=Decimal(cap))
         for org, book, cap in (
             ("acme-energy", "spec-de", "25"),
             ("acme-energy", "hedge-de", "20"),
             ("someone-else", "spec-de", "99"),
         )
     ]
-    binary = fake_binary(tmp_path, json.dumps(claims))
-    result = call(desk(str(binary)), "position_limits")
-    assert result.structured_content == {
+    monkeypatch.setattr(agents, "one_moment", ledger_holding(*caps))
+    assert call(desk(), "position_limits").structured_content == {
         "result": [{"book": "hedge-de", "cap_mw": "20"}, {"book": "spec-de", "cap_mw": "25"}]
     }
 
 
-def test_the_markets_come_with_their_currency(tmp_path: Path) -> None:
-    claims = [
-        {"predicate": "MarketCurrency", "args": {"org": org, "market": market, "currency": ccy}}
-        | {"asserted_in": "t-1"}
-        for org, market, ccy in (
+def test_the_markets_come_with_their_currency(monkeypatch: pytest.MonkeyPatch) -> None:
+    markets = [
+        models.MarketCurrencyClaim(org=org, market=market, currency=currency)
+        for org, market, currency in (
             ("acme-energy", "gb-power", "GBP"),
             ("acme-energy", "de-power", "EUR"),
             ("someone-else", "pl-power", "PLN"),
         )
     ]
-    result = call(desk(str(fake_binary(tmp_path, json.dumps(claims)))), "list_markets")
-    assert result.structured_content == {
+    monkeypatch.setattr(agents, "one_moment", ledger_holding(*markets))
+    assert call(desk(), "list_markets").structured_content == {
         "result": [
             {"market": "de-power", "currency": "EUR"},
             {"market": "gb-power", "currency": "GBP"},

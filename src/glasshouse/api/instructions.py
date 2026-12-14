@@ -7,8 +7,8 @@ another instruction cannot take that room (the rule file's
 its lapse being recorded once `valid_until` has passed. This module is the read side: what
 was instructed, what each instruction still holds, and how each ended.
 
-Instructions are read from governed state through the commit client,
-like the limits they hold room under. They are not a projection yet.
+Instructions are read from governed state through the ledger's own view,
+like the limits they hold room under. They are not a projection.
 
 A book can require approval. An instruction there is approved by a
 second person, who must hold the right and must not be whoever placed
@@ -27,11 +27,11 @@ import datetime as dt
 from decimal import Decimal
 
 from glasshouse.api.schemas import InstructionRow
-from glasshouse.commit import GlasshouseClient, exact_decimals, models
+from glasshouse.commit import Moment, exact_decimals, models
 
 
 def list_instructions(
-    client: GlasshouseClient,
+    ledger: Moment,
     *,
     org: str,
     book: str | None = None,
@@ -53,12 +53,8 @@ def list_instructions(
     instructions holding room at `now`."""
     at = now or dt.datetime.now(dt.UTC)
     where = {"org": org} if book is None else {"org": org, "book": book}
-    standings = [
-        models.InstructionStandingClaim.from_named(row.args)
-        for row in client.derived_named("InstructionStanding", where=where)
-    ]
     listed = []
-    for standing in standings:
+    for standing in ledger.read(models.InstructionStandingClaim, **where):
         status = (
             ("open" if at <= standing.valid_until else "overdue")
             if standing.outcome == "open"

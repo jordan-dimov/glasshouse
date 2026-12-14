@@ -30,9 +30,10 @@ Upstream's `docs/install.md` carries the whole sequence, and it is the shape eve
 ```sh
 # 1. stop every process on the database: sessions, workers, the service
 pg_dump -Fc "$DATABASE_URL" > before-upgrade.dump                  # 2. back up
+morpholog audit checkpoint --database-url "$DATABASE_URL" > before-upgrade.json      # 2b. with the OLD binary; keep it away from the database
 morpholog migrate --check --database-url "$DATABASE_URL"           # 3. ask: exit 1 if behind or ahead
 morpholog migrate --database-url "$DATABASE_URL"                   # 4. bring the schema forward
-morpholog audit verify --database-url "$DATABASE_URL"              # 5. the record still agrees with itself
+morpholog audit verify --anchor-file before-upgrade.json --database-url "$DATABASE_URL"   # 5. the record agrees with itself, and its history is unchanged
 morpholog check --strict --database-url "$DATABASE_URL" glasshouse.morph             # 5b. the programme fits the stored claims
 morpholog provision indexes glasshouse.morph --database-url "$DATABASE_URL" --json   # 6. indexes and statistics
 morpholog provision indexes glasshouse.morph --database-url "$DATABASE_URL" --check  # 6b. nothing outstanding
@@ -138,6 +139,9 @@ Restoring onto Render itself (into the live database, or a new one swapped in by
 
 Only for releases a database may still have to cross. The demo is on v0.0.22, and notes for earlier releases are in this file's git history.
 
+- **v0.0.23 (migrations 036 to 038, rules `39f9f26e`)**: deploy it in the order for a [model change](#model-changes), because the rules changed too. No fact changed shape, so a kept ledger can also be upgraded in place: `provision` took a ledger seeded by the previous release forward in about 3 s, its 84 changes rehearse the same, and a checkpoint saved before still verifies.
+  - Before migrating a kept ledger, run `morpholog migrate --check`. It lists any claim held twice because one figure was written two ways (`1` and `1.0`), which migration 038 merges. If `audit verify` then says `respelt`, run `rehearse`: a decision made while both stood may have been wrong.
+  - The views of the facts the ledger works out change their columns. `provision` drops those five and the catalogue and creates them again in one transaction, with the permissions their owner had granted. It replaces every other view in place. It leaves every view as it was, and says why, in three cases. The ledger is already migrated by then and the app reads nothing through the old views, so rehearse on a copy first. The cases: a view of your own reads one of them (drop yours, run `provision`, create it again); one of them belongs to another login (run `provision` as that login); or someone other than the owner passed a permission on (revoke it, run `provision`, grant it from the owner).
 - **One limit rule for each side of the book (December 2026, rules `f29f6028`, no new Morpholog release)**: a change of rules only, so deploy it in the order for a [model change](#model-changes). No fact changed shape. A rehearsal over the demo's 84 recorded changes decides every one the same way.
 - **v0.0.22 (migrations 033 to 035)**: `provision` runs the migrations and reshapes the indexes, in 2.8 s on the demo's ledger. Arithmetic became exact, so run `rehearse` on a copy of any kept ledger first and read every row that is not `same`.
 

@@ -24,7 +24,7 @@ from typing import Annotated
 from fastapi import APIRouter, HTTPException, Query
 
 from glasshouse.api import asof, business_day, queries
-from glasshouse.api.deps import AS_OF_ERRORS, UNAVAILABLE, ClientDep, EngineDep, PastDep
+from glasshouse.api.deps import AS_OF_ERRORS, UNAVAILABLE, EngineDep, PastDep
 from glasshouse.api.schemas import (
     BlotterTrade,
     BookScope,
@@ -52,10 +52,10 @@ def list_orgs(engine: EngineDep) -> list[str]:
 
 
 @router.get("/overview", responses=UNAVAILABLE)
-def overview(org: str, engine: EngineDep, client: ClientDep) -> OverviewSummary:
+def overview(org: str, engine: EngineDep) -> OverviewSummary:
     summary = queries.overview(engine, org=org)
     try:
-        return business_day.onto(summary, client)
+        return business_day.onto(summary, engine)
     except MorphologError as unreadable:
         # The books are the read model's and still true; what the trades
         # are worth today is the ledger's, and is not guessed from

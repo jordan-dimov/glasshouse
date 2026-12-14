@@ -170,11 +170,7 @@ def value_trade(
     propose the result. Returns the ledger's verdict; raises
     `MarkingError` when the inputs do not admit an honest number."""
     captured = _one(
-        [
-            c
-            for c in morpholog.read(TradeCapturedClaim)
-            if c.org == org and c.book == book and c.trade == trade
-        ],
+        morpholog.read(TradeCapturedClaim, where={"org": org, "book": book, "trade": trade}),
         f"captured trade {trade!r} in {org}/{book}",
     )
     on = business_date_of(morpholog, org=org)
@@ -187,7 +183,7 @@ def value_trade(
         raise MarkingError(
             f"no official curve for {org}/{captured.market} on the business date {on}"
         )
-    versions = [t for t in morpholog.read(TradeTermsClaim) if t.org == org and t.trade == trade]
+    versions = morpholog.read(TradeTermsClaim, where={"org": org, "trade": trade})
     terms = _in_force(versions, trade=trade, as_of=official.as_of)
     curve = _anchored_curve(morpholog, store, org=org, version=official.version)
     return morpholog.submit(
@@ -238,11 +234,10 @@ def correct_and_remark(
     # today's marks where they are (and that day's marks as history).
     remark = business_date_of(morpholog, org=org) == as_of
     versions: dict[str, list[TradeTermsClaim]] = {}
-    for version in morpholog.read(TradeTermsClaim):
-        if version.org == org:
-            versions.setdefault(version.trade, []).append(version)
+    for version in morpholog.read(TradeTermsClaim, where={"org": org}):
+        versions.setdefault(version.trade, []).append(version)
     captured = sorted(
-        (c for c in morpholog.read(TradeCapturedClaim) if c.org == org and c.market == market),
+        morpholog.read(TradeCapturedClaim, where={"org": org, "market": market}),
         key=lambda c: c.trade,
     )
     if missing := [c.trade for c in captured if c.trade not in versions]:
@@ -332,7 +327,7 @@ def amend_and_remark(
         effective_from=effective_from,
     )
     captured = _one(
-        [c for c in morpholog.read(TradeCapturedClaim) if c.org == org and c.trade == trade],
+        morpholog.read(TradeCapturedClaim, where={"org": org, "trade": trade}),
         f"captured trade {trade!r} in {org}",
     )
     on = business_date_of(morpholog, org=org)
@@ -379,7 +374,7 @@ def _anchored_curve(
     read path where it is nearly free); a mismatch is a named refusal
     to compute from it."""
     registered = _one(
-        [r for r in morpholog.read(CurveRegisteredClaim) if r.org == org and r.version == version],
+        morpholog.read(CurveRegisteredClaim, where={"org": org, "version": version}),
         f"registration of curve version {version!r}",
     )
     curve = store.load(org=org, version=version)
@@ -406,9 +401,8 @@ def _mtm(captured: TradeCapturedClaim, terms: TradeTermsClaim, curve: HourlyCurv
 def business_date_of(morpholog: GlasshouseClient, *, org: str) -> dt.date | None:
     """The organisation's business date, the day its valuations are for,
     or `None` before the first roll. Read by the organisation's key."""
-    rows = morpholog.claims_named("BusinessDate", where={"org": org})
-    dates = [BusinessDateClaim.from_named(row.args).date for row in rows]
-    return dates[0] if dates else None
+    dates = morpholog.read(BusinessDateClaim, where={"org": org})
+    return dates[0].date if dates else None
 
 
 def _official_on(
@@ -416,10 +410,9 @@ def _official_on(
 ) -> OfficialCurveClaim | None:
     """The official curve for a market on a date: one at most, by the
     model's current pointer per (org, market, as-of date)."""
-    rows = morpholog.claims_named(
-        "OfficialCurve", where={"org": org, "market": market, "as_of": on.isoformat()}
+    officials = morpholog.read(
+        OfficialCurveClaim, where={"org": org, "market": market, "as_of": on.isoformat()}
     )
-    officials = [OfficialCurveClaim.from_named(row.args) for row in rows]
     return officials[0] if officials else None
 
 
