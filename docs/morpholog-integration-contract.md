@@ -35,7 +35,7 @@ Every week the substrate canary runs the live suite against Morpholog's main bra
 
 `src/glasshouse/commit/client.py` adds only four things to the generated client: finding the binary, switching on the first-use check, a typed `read`, and `write_checkpoint`.
 
-`src/glasshouse/commit/moment.py` reads the views. Several reads in one `one_moment` block describe the same moment, whatever is written meanwhile. It refuses to answer when the views were generated from other rules, when the ledger could not work out a row, or when the wait passes ten seconds.
+`src/glasshouse/commit/moment.py` reads the views. Several reads in one `one_moment` block describe the same moment, whatever is written meanwhile. It refuses to answer when the views were generated from other rules, when the ledger could not work out a row, when a stored value is of another kind than the rules declare, or when the wait or any one read passes ten seconds.
 
 ## Working rules
 

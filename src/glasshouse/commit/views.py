@@ -26,6 +26,7 @@ committed programme.
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from pathlib import Path
 from typing import NamedTuple
 
@@ -39,6 +40,10 @@ VIEWS_FILE = Path(__file__).parent / "morpholog_views.sql"
 
 # Where the generated script lands its views and catalogue.
 VIEWS_SCHEMA = "morpholog_views"
+
+
+#: How the generated script ends.
+_COMMIT = "COMMIT;\n"
 
 
 def apply_views(engine: sa.Engine) -> None:
@@ -65,8 +70,9 @@ def apply_views(engine: sa.Engine) -> None:
     which a change of a fact's shape brings, and so does a surface from
     before the derived views were live. Then the generated views are
     dropped and created again in one transaction, so no reader finds them
-    missing. A view of the operator's own that reads one of ours stops
-    that, named in the error: it is not ours to drop.
+    missing, and the permissions on each are put back as they were. A
+    view of the operator's own that reads one of ours stops that, named
+    in the error: it is not ours to drop.
     """
     script = VIEWS_FILE.read_text(encoding="utf-8")
     with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as connection:
@@ -75,13 +81,17 @@ def apply_views(engine: sa.Engine) -> None:
             try:
                 cursor.execute(script)
             except psycopg.errors.InvalidTableDefinition:
-                cursor.execute("ROLLBACK")
-                generated = ", ".join(
-                    f'"{VIEWS_SCHEMA}"."{name}"' for name in _generated_views(connection)
-                )
                 # The script's own BEGIN finds this transaction open and
-                # joins it; its COMMIT ends both.
-                cursor.execute(f"BEGIN; DROP VIEW {generated}; {script}")
+                # joins it; its COMMIT is held back until the permissions
+                # are as they were.
+                cursor.execute("ROLLBACK; BEGIN")
+                before = _generated_views(connection)
+                permitted = permissions(connection)
+                names = ", ".join(f'"{VIEWS_SCHEMA}"."{name}"' for name in before)
+                cursor.execute(f"DROP VIEW {names}; {script.removesuffix(_COMMIT)}")
+                for statement in _restoring(before, permitted, permissions(connection)):
+                    cursor.execute(statement)
+                cursor.execute("COMMIT")
         except BaseException:
             cursor.execute("ROLLBACK")
             raise
@@ -99,6 +109,44 @@ def _generated_views(connection: sa.Connection) -> list[str]:
         "ORDER BY c.relname"
     )
     return list(connection.execute(marked, {"schema": VIEWS_SCHEMA}).scalars())
+
+
+class Permission(NamedTuple):
+    """One privilege someone other than the owner holds on a view, or on
+    one column of it. The names are quoted, ready for a statement."""
+
+    view: str
+    column: str | None
+    privilege: str
+    grantee: str
+    grantable: bool
+
+
+def permissions(connection: sa.Connection) -> set[Permission]:
+    held = sa.text(
+        "SELECT c.relname, quote_ident(g.attname), a.privilege_type, "
+        "CASE a.grantee WHEN 0 THEN 'PUBLIC' ELSE quote_ident(pg_get_userbyid(a.grantee)) END, "
+        "a.is_grantable "
+        "FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
+        "CROSS JOIN LATERAL (SELECT NULL::name AS attname, c.relacl AS acl UNION ALL "
+        "SELECT attname, attacl FROM pg_attribute "
+        "WHERE attrelid = c.oid AND attnum > 0 AND NOT attisdropped) g "
+        "CROSS JOIN LATERAL aclexplode(g.acl) a "
+        "WHERE n.nspname = :schema AND c.relkind = 'v' AND a.grantee <> c.relowner"
+    )
+    return {Permission(*row) for row in connection.execute(held, {"schema": VIEWS_SCHEMA})}
+
+
+def _restoring(views: list[str], before: set[Permission], after: set[Permission]) -> Iterator[str]:
+    """What gives each of `views` the permissions of `before` again and no
+    others: PostgreSQL's default privileges may have added some when the
+    view was created again."""
+    for p in sorted({p._replace(column=None) for p in after if p.view in views}, key=str):
+        yield f'REVOKE {p.privilege} ON "{VIEWS_SCHEMA}"."{p.view}" FROM {p.grantee}'
+    for p in sorted((p for p in before if p.view in views), key=str):
+        column = f" ({p.column})" if p.column else ""
+        option = " WITH GRANT OPTION" if p.grantable else ""
+        yield (f'GRANT {p.privilege}{column} ON "{VIEWS_SCHEMA}"."{p.view}" TO {p.grantee}{option}')
 
 
 class CatalogueEntry(NamedTuple):

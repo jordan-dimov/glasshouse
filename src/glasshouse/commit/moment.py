@@ -12,11 +12,12 @@ themselves, and the facts the ledger works out from them, computed when
 they are read. Nothing is worked out here. Use the client for everything
 else: proposals, dry runs, the audit log, and a past moment.
 
-Three things are refused, never papered over: views that were not
+Four things are refused, never papered over: views that were not
 generated from this release's rules, a row the ledger could not work out
-(its view names the failure beside it), and a database that cannot answer
-in time. All are `LedgerUnreadableError`, a `MorphologError`, because to a
-caller they mean one thing: the ledger could not be read.
+(its view names the failure beside it), a fact with an empty field, and a
+database that cannot answer in time. All are `LedgerUnreadableError`, a
+`MorphologError`, because to a caller they mean one thing: the ledger
+could not be read.
 """
 
 from __future__ import annotations
@@ -62,7 +63,10 @@ class Moment:
     def read[C: NamedClaimModel](self, model: type[C], **where: str) -> list[C]:
         """Every claim of one predicate whose fields equal `where`, as the
         generated read model. One row the ledger could not work out fails
-        the whole read: a list or a total short by a row looks complete."""
+        the whole read: a list or a total short by a row looks complete.
+        So does an empty field. The ledger has no empty values: a view
+        shows one where the stored value is of another kind than the
+        rules declare."""
         names = [field.name for field in fields(model)]
         name, worked_out = self._views[model.PREDICATE]
         marked = [_ERROR] if worked_out else []
@@ -75,6 +79,12 @@ class Moment:
         if marked and (failures := sorted({row[-1] for row in rows if row[-1] is not None})):
             raise LedgerUnreadableError(
                 f"the ledger could not work out every {model.PREDICATE}: {', '.join(failures)}"
+            )
+        if empty := sorted(
+            {n for row in rows for n, v in zip(names, row, strict=False) if v is None}
+        ):
+            raise LedgerUnreadableError(
+                f"{model.PREDICATE} holds a value of another kind than declared: {', '.join(empty)}"
             )
         build = cast(Callable[..., C], model)
         return [build(**{n: _plain(v) for n, v in zip(names, row, strict=False)}) for row in rows]

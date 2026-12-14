@@ -1017,6 +1017,13 @@ def positions(
             "and are read as UTC instants.",
         }
         return templates.TemplateResponse(request, "error.html", context, status_code=422)
+    # Limits, open instructions and breaches are read from the ledger as
+    # it stands now; set beside a past moment's positions they would mix
+    # then and now on one screen. For a past moment they are left out
+    # until they can be read as of it. They are read before the positions:
+    # an instruction filled between the two reads then counts in both, and
+    # the room shown is too small for a moment, never too large.
+    now = None if past else _ledger_now(engine, org, book)
     # Every market's rows, read once: a cap is on the book's whole net in
     # an hour, so the limit summary needs them all; the table shows the
     # chosen market's.
@@ -1024,11 +1031,6 @@ def positions(
         engine, org=org, book=book, start=start_at, end=end_at, past=past
     )
     positions_now = [p for p in every_market if market is None or p.market == market]
-    # Limits, open instructions and breaches are read from the ledger as
-    # it stands now; set beside a past moment's positions they would mix
-    # then and now on one screen. For a past moment they are left out
-    # until they can be read as of it.
-    now = None if past else _ledger_now(engine, org, book)
     # The filter bar governs every section: the instructions listed are
     # those in the chosen book that deliver inside the chosen window.
     open_instructions = [

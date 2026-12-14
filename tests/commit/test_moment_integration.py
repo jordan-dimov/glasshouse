@@ -15,6 +15,7 @@ from typing import Any
 import psycopg.errors
 import pytest
 import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import JSONB
 
 from glasshouse.commit import (
     MODEL_FILE,
@@ -179,6 +180,61 @@ def test_one_organisations_bad_date_does_not_stop_anothers_business_day(
             )
 
 
+def test_a_stored_value_of_another_kind_is_refused_not_read_as_nothing(
+    book: tuple[GlasshouseClient, sa.Engine],
+) -> None:
+    # A plain fact's view has no error column: a cap that is no number
+    # reads as NULL there, and a book with no cap beside it looks free.
+    _, engine = book
+    with engine.begin() as connection:
+        connection.execute(
+            sa.text(
+                "INSERT INTO morpholog.claims (predicate_name, arguments, asserted_in) "
+                "SELECT predicate_name, jsonb_set(jsonb_set(arguments, '{1,value}', :book), "
+                "'{2}', :cap), asserted_in FROM morpholog.claims "
+                "WHERE predicate_name = 'PositionLimit' LIMIT 1"
+            ).bindparams(sa.bindparam("book", type_=JSONB), sa.bindparam("cap", type_=JSONB)),
+            {"book": "spoilt", "cap": {"type": "subject", "value": "lots"}},
+        )
+    try:
+        with (
+            pytest.raises(LedgerUnreadableError, match="another kind than declared: cap"),
+            one_moment(engine) as ledger,
+        ):
+            ledger.read(models.PositionLimitClaim, org=ORG)
+    finally:
+        with engine.begin() as connection:
+            connection.execute(
+                sa.text("DELETE FROM morpholog.claims WHERE arguments -> 1 ->> 'value' = 'spoilt'")
+            )
+
+
+def test_a_read_that_takes_too_long_is_refused(
+    book: tuple[GlasshouseClient, sa.Engine], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The wait for the moment is bounded, and so is each read after it.
+    _, engine = book
+    monkeypatch.setattr(moment, "TIMEOUT_SECONDS", 1)
+    with engine.begin() as connection:
+        connection.execute(
+            sa.text(
+                f'CREATE OR REPLACE VIEW "{VIEWS_SCHEMA}".unanswered_breach AS SELECT '
+                "''::text AS _morpholog_model_hash, pg_sleep(30)::text AS _morpholog_error, "
+                "'o'::text AS org, 'b'::text AS book, 't'::text AS trade, 'k'::text AS kind, "
+                "'e'::text AS execution"
+            )
+        )
+    try:
+        with one_moment(engine) as ledger:
+            with pytest.raises(LedgerUnreadableError) as refused:
+                ledger.read(models.UnansweredBreachClaim)
+            cause = refused.value.__cause__
+            assert isinstance(cause, sa.exc.OperationalError)
+            assert isinstance(cause.orig, psycopg.errors.QueryCanceled)
+    finally:
+        apply_views(engine)
+
+
 def test_views_of_other_rules_are_refused(
     book: tuple[GlasshouseClient, sa.Engine], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -244,6 +300,52 @@ def test_views_whose_columns_changed_are_replaced(
     assert verdict == envelopes.ViewsIntact(views_checked=45)
     with one_moment(engine) as ledger:
         assert ledger.read(models.UnansweredBreachClaim, org=ORG)
+
+
+def test_replaced_views_keep_their_permissions_and_gain_none(
+    book: tuple[GlasshouseClient, sa.Engine], tmp_path: Path
+) -> None:
+    _, engine = book
+    _earlier_surface(engine, tmp_path / "cached.sql")
+    schema = f'"{VIEWS_SCHEMA}"'
+
+    def permissions() -> set[views.Permission]:
+        with engine.connect() as connection:
+            return views.permissions(connection)
+
+    with engine.begin() as connection:
+        for statement in (
+            'CREATE ROLE "gh-auditor"',
+            "CREATE ROLE gh_partial",
+            "CREATE ROLE gh_stranger",
+            f'GRANT SELECT ON {schema}.unanswered_breach TO "gh-auditor" WITH GRANT OPTION',
+            f"GRANT SELECT (org, trade) ON {schema}.trade_captured TO gh_partial",
+            f"GRANT SELECT ON {schema}.mandate TO PUBLIC",
+            # Anything made from now on is the stranger's to read too.
+            f"ALTER DEFAULT PRIVILEGES IN SCHEMA {schema} GRANT SELECT ON TABLES TO gh_stranger",
+        ):
+            connection.execute(sa.text(statement))
+    before = permissions()
+    try:
+        assert before == {
+            views.Permission("unanswered_breach", None, "SELECT", '"gh-auditor"', True),
+            views.Permission("trade_captured", "org", "SELECT", "gh_partial", False),
+            views.Permission("trade_captured", "trade", "SELECT", "gh_partial", False),
+            views.Permission("mandate", None, "SELECT", "PUBLIC", False),
+        }
+        apply_views(engine)
+        with engine.connect() as connection:  # replaced, not left alone
+            assert views.catalogue(connection)
+            connection.execute(
+                sa.text(f"SELECT _morpholog_error FROM {schema}.unanswered_breach")
+            ).all()
+        assert permissions() == before
+    finally:
+        with engine.begin() as connection:
+            for role in ('"gh-auditor"', "gh_partial", "gh_stranger"):
+                connection.execute(sa.text(f"DROP OWNED BY {role}"))
+                connection.execute(sa.text(f"DROP ROLE {role}"))
+            connection.execute(sa.text(f"REVOKE ALL ON {schema}.mandate FROM PUBLIC"))
 
 
 def test_replacing_views_never_drops_an_operators_own(
