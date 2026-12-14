@@ -54,6 +54,7 @@ OFFERS = load(
     # An agent works in the one organisation its door is bound to.
     {"agents": {"org": "@org"}, "command": {}},
     {"agents": {"org", "model"}, "command": set()},
+    READERS,
 )
 
 

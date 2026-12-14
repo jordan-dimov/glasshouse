@@ -23,7 +23,6 @@ WRITTEN = {
     "decimal": "as decimal text",
     "date-time": "an instant with its offset from UTC",
     "date": "an ISO date",
-    "boolean": "true or false",
 }
 TODAY = "@today"
 _KEYS = {"doors", "ask", "help", "done", "fixed", "parameters", "choices"}
@@ -71,10 +70,14 @@ def load(
     described: Mapping[str, Any],
     doors: Mapping[str, Mapping[str, str]],
     holds: Mapping[str, Collection[str]],
+    readable: Collection[str],
 ) -> dict[str, list[Offer]]:
     """What each door offers. `doors` gives the values a door fixes in
-    every act, `holds` the names it can fill an `@name` from when called,
-    and `described["shared"]` the words many acts have in common."""
+    every act, which no description may fix again, and `holds` the names
+    it can fill an `@name` from when called. `readable` are the kinds the
+    application has a reader for, text aside: an act that asks for any
+    other is refused here. `described["shared"]` are the words many acts
+    have in common."""
     shared = described.get("shared", {})
     offers: dict[str, list[Offer]] = {door: [] for door in doors}
     for act, says in described.items():
@@ -86,8 +89,17 @@ def load(
         order = schema["transformations"][act]["x-morpholog-arg-order"]
         _refuse_strays(act, says, takes, doors)
         for door, name in says["doors"].items():
-            fixed = {k: v for k, v in doors[door].items() if k in takes} | says.get("fixed", {})
+            by_door = {k: v for k, v in doors[door].items() if k in takes}
+            by_act = says.get("fixed", {})
+            if both := by_door.keys() & by_act:
+                raise DescriptionError(f"{act} fixes what the door does: {', '.join(sorted(both))}")
+            fixed = by_door | by_act
             given = tuple(_parameter(n, takes[n], says, shared) for n in order if n not in fixed)
+            for p in given:
+                if p.kind != "string" and p.kind not in readable:
+                    raise DescriptionError(
+                        f"{act}.{p.name} is a {p.kind}, which nothing here reads"
+                    )
             for at, value in fixed.items():
                 where, names = f"{act}.{at}", {p.name for p in given}
                 _refuse_unfillable(where, _kind(takes[at]), value, names, holds[door])
@@ -117,7 +129,8 @@ def read(
             mistakes[name] = f"must be one of {', '.join(parameter.choices)}, got {text!r}"
         else:
             try:
-                values[name] = readers.get(parameter.kind, str)(text)
+                kind = parameter.kind
+                values[name] = text if kind == "string" else readers[kind](text)
             except ValueError as wrong:
                 mistakes[name] = str(wrong)
     if mistakes:

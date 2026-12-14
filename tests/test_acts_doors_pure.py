@@ -59,6 +59,7 @@ def test_an_act_nobody_described_is_offered_nowhere() -> None:
         {"described": {"doors": {"desk": "do"}}},
         {"desk": {}, "phone": {}},
         {"desk": (), "phone": ()},
+        (),
     )
     assert [offer.act for offer in offers["desk"]] == ["described"]
     assert offers["phone"] == []

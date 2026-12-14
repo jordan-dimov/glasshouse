@@ -32,7 +32,7 @@ HOLDS: dict[str, set[str]] = {"desk": {"library"}, "phone": set()}
 
 def lend(**says: Any) -> dict[str, list[Offer]]:
     described = {"doors": {"desk": "lend"}, "fixed": {"lent_on": "@today"}} | says
-    return load(SCHEMA, {"lend_book": described}, DOORS, HOLDS)
+    return load(SCHEMA, {"lend_book": described}, DOORS, HOLDS, READERS)
 
 
 def offered(door: str, act: str) -> Offer:
@@ -64,6 +64,9 @@ def test_a_description_with_only_a_door_is_enough() -> None:
         ({"fixed": {"weight": "1"}}, "weight is a decimal"),
         ({"fixed": {"lent_on": "{loan}"}}, "lent_on is a date"),
         ({"fixed": {"loan": "@today"}}, "loan is a string"),
+        # The door's own value stands: an act cannot point it elsewhere.
+        ({"fixed": {"library": "another"}}, "fixes what the door does: library"),
+        ({"fixed": {"library": "@library"}}, "fixes what the door does: library"),
         ({"fixed": {"loan": ""}}, "'' cannot fill it"),
         ({"fixed": {"loan": "@till"}}, "@till, which the door does not hold"),
         ({"fixed": {"loan": "{nobody}/1"}}, "what the caller does not give"),
@@ -73,7 +76,23 @@ def test_a_description_that_repeats_or_strays_is_refused(says: dict[str, Any], w
     with pytest.raises(DescriptionError, match=why):
         lend(**says)
     with pytest.raises(DescriptionError, match="not an act"):
-        load(SCHEMA, {"burn_book": {"doors": {}}}, DOORS, HOLDS)
+        load(SCHEMA, {"burn_book": {"doors": {}}}, DOORS, HOLDS, READERS)
+
+
+@pytest.mark.parametrize("declared", [{"type": "boolean"}, {"type": "string", "format": "time"}])
+def test_a_kind_nothing_reads_is_refused_at_the_start(declared: dict[str, str]) -> None:
+    # Never taken for text: a rulebook that moves to a new kind must stop
+    # the program, not change what a door sends.
+    rules = {
+        "transformations": {
+            "renew": {
+                "x-morpholog-arg-order": ["loan", "kept"],
+                "properties": {"loan": {"type": "string"}, "kept": declared},
+            }
+        }
+    }
+    with pytest.raises(DescriptionError, match=r"renew.kept is a \w+, which nothing here reads"):
+        load(rules, {"renew": {"doors": {"phone": "renew"}}}, DOORS, HOLDS, READERS)
 
 
 def test_every_mistake_is_said_at_once_and_by_name() -> None:
