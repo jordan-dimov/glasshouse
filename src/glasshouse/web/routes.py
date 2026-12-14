@@ -21,7 +21,6 @@ import datetime as dt
 import tempfile
 from collections.abc import Callable, Generator
 from dataclasses import dataclass
-from decimal import Decimal
 from pathlib import Path
 from typing import Annotated, Any
 from urllib.parse import quote
@@ -31,7 +30,16 @@ from fastapi import APIRouter, File, Form, Query, Request, Response, UploadFile
 from fastapi.responses import RedirectResponse, StreamingResponse
 from pydantic import BaseModel
 
-from glasshouse.api import asof, business_day, fills, health, instructions, queries, refusals
+from glasshouse.api import (
+    asof,
+    business_day,
+    fills,
+    health,
+    instructions,
+    limits,
+    queries,
+    refusals,
+)
 from glasshouse.api import audit as audit_queries
 from glasshouse.api import curves as curve_queries
 from glasshouse.api.auth import authenticated_actor
@@ -46,19 +54,18 @@ from glasshouse.api.deps import (
     ProjectorDep,
     StoreDep,
 )
+from glasshouse.api.limits import LimitLine
 from glasshouse.api.schemas import (
     BreachRow,
     CurveVersion,
     InstructionRow,
     OverviewSummary,
-    PositionHour,
 )
 from glasshouse.commit import (
     GlasshouseClient,
     LedgerUnreadableError,
     MorphologError,
     MorphologRequestError,
-    models,
     one_moment,
 )
 from glasshouse.compute.store import StoreError
@@ -240,78 +247,6 @@ def _filter_options(engine: sa.Engine, org: str) -> dict[str, Any]:
     return {"book_options": books, "market_options": markets}
 
 
-def limit_summary(
-    positions: list[PositionHour],
-    caps: dict[str, Decimal],
-    held: list[InstructionRow] | None = None,
-    *,
-    start: dt.datetime | None = None,
-    end: dt.datetime | None = None,
-) -> list[dict[str, Any]]:
-    """Each book against its cap, in one line a reader can take in: the
-    hour with the least room, the position there, what open instructions
-    hold there, the cap, and the room left.
-
-    Room is worked out as the ledger works it out. Open instructions are
-    never set against each other or against the other side: open buys
-    count as if they will all fill, towards the bought side, and open
-    sells the same towards the sold side. So the room used in an hour is
-    the larger of (position + open buys) and (open sells - position).
-    With no instructions that is simply how far the position is from
-    flat. A book with no cap has no room to report. Pure, from rows
-    already read.
-
-    `start` and `end` are the delivery window the positions were read
-    for. An instruction's hours outside it are left out, so the summary
-    is about the same hours as the rows beside it."""
-    # A book's cap is on its whole net in an hour, every market counted,
-    # as the ledger adds it up; positions arrive one row per market.
-    net: dict[tuple[str, dt.datetime], Decimal] = {}
-    for row in positions:
-        key = (row.book, row.period_start)
-        net[key] = net.get(key, Decimal(0)) + row.net_mw
-    bought: dict[tuple[str, dt.datetime], Decimal] = {}
-    sold: dict[tuple[str, dt.datetime], Decimal] = {}
-    for instruction in held or []:
-        side = bought if instruction.direction == "buy" else sold
-        hour = instruction.delivery_start
-        while hour < instruction.delivery_end:
-            if (start is None or hour >= start) and (end is None or hour < end):
-                key = (instruction.book, hour)
-                side[key] = side.get(key, Decimal(0)) + instruction.holding_mw
-            hour += dt.timedelta(hours=1)
-
-    summary = []
-    books = {book for book, _ in (*net, *bought, *sold)} | set(caps)
-    for book in sorted(books):
-        tightest: tuple[Decimal, dt.datetime, Decimal, Decimal] | None = None
-        for hour in sorted({hour for name, hour in (*net, *bought, *sold) if name == book}):
-            position = net.get((book, hour), Decimal(0))
-            long_side = position + bought.get((book, hour), Decimal(0))
-            short_side = sold.get((book, hour), Decimal(0)) - position
-            used = max(long_side, short_side)
-            holding = (
-                bought.get((book, hour), Decimal(0))
-                if long_side >= short_side
-                else sold.get((book, hour), Decimal(0))
-            )
-            if tightest is None or used > tightest[0]:
-                tightest = (used, hour, position, holding)
-        cap = caps.get(book)
-        used_mw = tightest[0] if tightest else Decimal(0)
-        summary.append(
-            {
-                "book": book,
-                "peak_hour": tightest[1] if tightest else None,
-                "peak_mw": tightest[2] if tightest else Decimal(0),
-                "held_mw": tightest[3] if tightest else Decimal(0),
-                "cap_mw": cap,
-                "room_mw": None if cap is None else cap - used_mw,
-            }
-        )
-    return summary
-
-
 def _overview(engine: sa.Engine, org: str) -> tuple[OverviewSummary, bool]:
     """The overview with the business date's valuations, and whether the
     ledger answered. When it did not, the books still show (they are the
@@ -331,18 +266,26 @@ class LedgerNow:
     an empty stand-in: an empty list says there are no breaches, and a
     failed read must never say that."""
 
-    caps: dict[str, Decimal] | None = None
+    limits: list[LimitLine] | None = None
     instructions: list[InstructionRow] | None = None
     breaches: list[BreachRow] | None = None
     # The marks that are the business date's: (trade, curve, terms).
     current_marks: set[tuple[str, str, str]] | None = None
 
 
-def _ledger_now(engine: sa.Engine, org: str, book: str | None) -> LedgerNow:
-    """The standing caps, the instructions holding room, the breaches
-    nobody has answered (in the chosen book) and which marks are today's.
-    The positions are worth showing without any of them, so a part that
-    cannot be read is left out alone."""
+def _ledger_now(
+    engine: sa.Engine,
+    org: str,
+    book: str | None,
+    *,
+    start: dt.datetime | None = None,
+    end: dt.datetime | None = None,
+) -> LedgerNow:
+    """The room under the limits (in the chosen delivery window), the
+    instructions holding room, the breaches nobody has answered and which
+    marks are today's; the first three for the chosen book. The positions
+    are worth showing without any of them, so a part that cannot be read
+    is left out alone."""
 
     def part[T](name: str, read: Callable[[], T]) -> T | None:
         try:
@@ -353,17 +296,20 @@ def _ledger_now(engine: sa.Engine, org: str, book: str | None) -> LedgerNow:
 
     def everything() -> LedgerNow:
         with one_moment(engine) as ledger:
+            held = part(
+                "instructions",
+                lambda: instructions.list_instructions(ledger, org=org, book=book, open_only=True),
+            )
             return LedgerNow(
-                caps=part(
-                    "caps",
-                    lambda: {
-                        c.book: c.cap for c in ledger.read(models.PositionLimitClaim, org=org)
-                    },
+                # Room needs both: without the instructions it would be
+                # shown larger than it is.
+                limits=None
+                if held is None
+                else part(
+                    "limits",
+                    lambda: limits.read(ledger, held, org=org, book=book, start=start, end=end),
                 ),
-                instructions=part(
-                    "instructions",
-                    lambda: instructions.list_instructions(ledger, org=org, open_only=True),
-                ),
+                instructions=held,
                 breaches=part("breaches", lambda: fills.list_breaches(ledger, org=org, book=book)),
                 current_marks=part("marks", lambda: business_day.read(ledger, org=org).current()),
             )
@@ -1020,24 +966,15 @@ def positions(
     # Limits, open instructions and breaches are read from the ledger as
     # it stands now; set beside a past moment's positions they would mix
     # then and now on one screen. For a past moment they are left out
-    # until they can be read as of it. They are read before the positions:
-    # an instruction filled between the two reads then counts in both, and
-    # the room shown is too small for a moment, never too large.
-    now = None if past else _ledger_now(engine, org, book)
-    # Every market's rows, read once: a cap is on the book's whole net in
-    # an hour, so the limit summary needs them all; the table shows the
-    # chosen market's.
-    every_market = queries.list_positions(
-        engine, org=org, book=book, start=start_at, end=end_at, past=past
-    )
-    positions_now = [p for p in every_market if market is None or p.market == market]
+    # until they can be read as of it. The room under the limits uses
+    # nothing of the positions below, which can be a moment behind.
+    now = None if past else _ledger_now(engine, org, book, start=start_at, end=end_at)
     # The filter bar governs every section: the instructions listed are
     # those in the chosen book that deliver inside the chosen window.
     open_instructions = [
         row
         for row in (now and now.instructions) or []
-        if (book is None or row.book == book)
-        and (start_at is None or row.delivery_end > start_at)
+        if (start_at is None or row.delivery_end > start_at)
         and (end_at is None or row.delivery_start < end_at)
     ]
     context = (
@@ -1049,14 +986,11 @@ def positions(
             "start": start or "",
             "end": end or "",
             "as_of": asof.canonical(past.at) if past else "",
-            "positions": positions_now,
-            "limits": (
-                limit_summary(every_market, now.caps, open_instructions, start=start_at, end=end_at)
-                # Room needs both: without the instructions it would be
-                # shown larger than it is.
-                if now and now.caps is not None and now.instructions is not None
-                else None
+            "positions": queries.list_positions(
+                engine, org=org, book=book, market=market, start=start_at, end=end_at, past=past
             ),
+            # `None` when the ledger could not be read: the page says so.
+            "limits": now.limits if now else [],
             "instructions": open_instructions,
             "breaches": now.breaches if now else [],
             # Which of the marks below are the business date's: a mark not

@@ -22,7 +22,6 @@ from glasshouse.api.schemas import (
     CurveDiff,
     CurveDiffPeriod,
     CurveVersion,
-    InstructionRow,
     OverviewSummary,
     PositionHour,
     ProjectionCursor,
@@ -40,7 +39,7 @@ from glasshouse.imports.curves import COLUMNS as CURVE_COLUMNS
 from glasshouse.imports.trades import COLUMNS as TRADE_COLUMNS
 from glasshouse.projections.runner import ProjectorProgress
 from glasshouse.verify import Leg, VerifyReport
-from glasshouse.web.routes import LedgerNow, _ledger_now, limit_summary
+from glasshouse.web.routes import LedgerNow, _ledger_now
 from glasshouse.web.templating import (
     ACTS_IN_PLAIN_WORDS,
     BREACH_KINDS_IN_PLAIN_WORDS,
@@ -616,60 +615,6 @@ def test_a_screen_that_cannot_answer_for_the_past_says_so() -> None:
     assert "The book as it stood at" not in html
 
 
-def test_each_book_is_summed_up_against_its_limit() -> None:
-    def hour(book: str, at: int, net: str) -> PositionHour:
-        return PositionHour(
-            org="acme",
-            book=book,
-            market="de-power",
-            period_start=T0 + dt.timedelta(hours=at),
-            net_mw=Decimal(net),
-            transition_id="txn",
-        )
-
-    rows = [
-        hour("spec", 0, "5"),
-        hour("spec", 1, "20"),
-        hour("hedge", 0, "-15"),
-        hour("free", 0, "3"),
-    ]
-    summary = {
-        line["book"]: line
-        for line in limit_summary(
-            rows, {"spec": Decimal("25"), "hedge": Decimal("20"), "idle": Decimal("10")}
-        )
-    }
-    # The hour furthest from flat, whichever side, against the cap.
-    assert (summary["spec"]["peak_mw"], summary["spec"]["room_mw"]) == (Decimal("20"), Decimal("5"))
-    assert summary["spec"]["peak_hour"] == T0 + dt.timedelta(hours=1)
-    assert (summary["hedge"]["peak_mw"], summary["hedge"]["room_mw"]) == (
-        Decimal("-15"),
-        Decimal("5"),
-    )
-    # No cap: nothing invented. A capped book with no trades: all its room.
-    assert (summary["free"]["cap_mw"], summary["free"]["room_mw"]) == (None, None)
-    assert (summary["idle"]["peak_mw"], summary["idle"]["room_mw"]) == (Decimal("0"), Decimal("10"))
-
-
-def test_a_book_trading_in_two_markets_is_summed_up_on_its_whole_net() -> None:
-    # The cap is on the book's net in an hour, every market counted. Two
-    # rows for one hour, one per market, add up: 12 + 10 is 22 MW, which
-    # leaves 3 MW under a 25 MW cap, not the 13 or 15 one market shows.
-    rows = [
-        PositionHour(
-            org="acme",
-            book="spec",
-            market=market,
-            period_start=T0,
-            net_mw=Decimal(net),
-            transition_id="txn",
-        )
-        for market, net in (("de-power", "12"), ("at-power", "10"))
-    ]
-    (line,) = limit_summary(rows, {"spec": Decimal("25")})
-    assert (line["peak_mw"], line["room_mw"]) == (Decimal("22"), Decimal("3"))
-
-
 LIMIT_GLOSS = "this would take the book further past its position limit on one side in that hour."
 
 
@@ -789,74 +734,6 @@ def test_refusals_sit_beside_the_record_and_say_what_they_are() -> None:
     assert "keeps the latest 20" in empty
 
 
-def test_room_left_allows_for_what_open_instructions_hold() -> None:
-    def hour(at: int, net: str) -> PositionHour:
-        return PositionHour(
-            org="acme",
-            book="spec",
-            market="de-power",
-            period_start=T0 + dt.timedelta(hours=at),
-            net_mw=Decimal(net),
-            transition_id="txn",
-        )
-
-    def held(direction: str, at: int, mw: str, hours: int = 1) -> InstructionRow:
-        return InstructionRow(
-            org="acme",
-            instruction=f"I-{direction}-{at}",
-            book="spec",
-            market="de-power",
-            direction=direction,
-            quantity=Decimal(mw),
-            holding_mw=Decimal(mw),
-            limit_price=Decimal("80"),
-            currency="EUR",
-            delivery_start=T0 + dt.timedelta(hours=at),
-            delivery_end=T0 + dt.timedelta(hours=at + hours),
-            placed_on=dt.date(2026, 6, 30),
-            valid_until=T0,
-            proposer="agent",
-            status="open",
-            approval="not required",
-        )
-
-    caps = {"spec": Decimal("25")}
-    positions = [hour(0, "20"), hour(1, "10")]
-    # A buy of 4 in hour 0: 20 + 4 = 24 used, 1 left, hour 0 the tightest.
-    (line,) = limit_summary(positions, caps, [held("buy", 0, "4")])
-    assert (line["peak_hour"], line["peak_mw"], line["held_mw"], line["room_mw"]) == (
-        T0,
-        Decimal("20"),
-        Decimal("4"),
-        Decimal("1"),
-    )
-    # An open sale is not set against the bought side: still 20 used in
-    # hour 0, 5 left, and the instruction holds nothing on that side.
-    (line,) = limit_summary(positions, caps, [held("sell", 0, "10")])
-    assert (line["held_mw"], line["room_mw"]) == (Decimal("0"), Decimal("5"))
-    # A large open sale makes the sold side the tight one: 40 - 10 = 30
-    # in hour 1, past the cap, and the room left says so.
-    (line,) = limit_summary(positions, caps, [held("sell", 1, "40")])
-    assert (line["peak_hour"], line["held_mw"], line["room_mw"]) == (
-        T0 + dt.timedelta(hours=1),
-        Decimal("40"),
-        Decimal("-5"),
-    )
-    # With a delivery window, an instruction's hours outside it are left
-    # out: the summary is about the hours the screen is showing.
-    window = {"start": T0, "end": T0 + dt.timedelta(hours=1)}
-    (line,) = limit_summary(positions[:1], caps, [held("sell", 1, "40")], **window)
-    assert (line["peak_hour"], line["held_mw"], line["room_mw"]) == (T0, Decimal("0"), Decimal("5"))
-    # An instruction over several hours holds room in each, and in an
-    # hour with no booked position at all.
-    (line,) = limit_summary([], caps, [held("buy", 5, "3", hours=2)])
-    assert (line["peak_mw"], line["held_mw"], line["room_mw"]) == (
-        Decimal("0"),
-        Decimal("3"),
-        Decimal("22"),
-    )
-
-
 def test_unreadable_breaches_are_unknown_never_none() -> None:
     # An empty list says there are no unanswered breaches; a ledger that
     # could not answer says nothing of the kind. The two must not meet.
@@ -874,9 +751,12 @@ def test_unreadable_breaches_are_unknown_never_none() -> None:
         positions=[],
         valuations=[],
         breaches=None,
+        limits=None,
     )
-    assert 'role="alert"' in html
+    assert html.count('role="alert"') == 2
     assert "cannot say there are none" in html
+    # No limits listed would read as no limits set.
+    assert "The room left under the limits is not known." in html
     quiet = _render(
         "positions.html",
         org="acme-energy",

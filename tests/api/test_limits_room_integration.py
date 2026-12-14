@@ -1,0 +1,196 @@
+"""The room shown under a position limit, against the real ledger: it is
+the room the ledger gives, and it is right while the projection is behind.
+
+`api/limits.py` states the cap rule a second time, for speed. These tests
+hold it to the first statement."""
+
+import datetime as dt
+import re
+from collections.abc import Iterator
+from decimal import Decimal
+
+import pytest
+import sqlalchemy as sa
+from fastapi.testclient import TestClient
+
+from glasshouse.api import instructions, limits, queries
+from glasshouse.api.app import create_app
+from glasshouse.commit import GlasshouseClient, Moment, models
+from glasshouse.projections import catch_up
+from glasshouse.seed import ORG
+from tests.support import BINARY, DB, committed, needs_live_stack, now, seeded_ledger
+
+pytestmark = needs_live_stack
+
+DAY = dt.datetime(2026, 7, 1, tzinfo=dt.UTC)
+HOUR = dt.timedelta(hours=1)
+TODAY = dt.datetime.now(dt.UTC).date()
+SMALLEST = Decimal("0.1")
+
+
+@pytest.fixture(scope="module")
+def desk() -> Iterator[tuple[GlasshouseClient, sa.Engine]]:
+    client, engine = seeded_ledger()
+    yield client, engine
+    engine.dispose()
+
+
+def place(
+    client: GlasshouseClient, name: str, book: str, side: str, mw: str, hour: int, hours: int = 1
+) -> None:
+    committed(
+        client,
+        models.PlaceInstructionRequest(
+            org=ORG,
+            book=book,
+            instruction=name,
+            market="de-power",
+            direction=side,
+            quantity=Decimal(mw),
+            limit_price=Decimal("80"),
+            delivery_start=DAY + hour * HOUR,
+            delivery_end=DAY + (hour + hours) * HOUR,
+            placed_on=TODAY,
+            valid_until=dt.datetime.now(dt.UTC) + HOUR,
+        ),
+        "alice",
+    )
+
+
+def room(book: str, hour: int) -> limits.LimitLine:
+    """The book's line for one delivery hour, as the Positions screen asks."""
+
+    def read(ledger: Moment) -> list[limits.LimitLine]:
+        held = instructions.list_instructions(ledger, org=ORG, book=book, open_only=True)
+        start = DAY + hour * HOUR
+        return limits.read(ledger, held, org=ORG, book=book, start=start, end=start + HOUR)
+
+    (line,) = now(read)
+    assert line.book == book
+    return line
+
+
+def figures(line: limits.LimitLine) -> tuple[str, str, str]:
+    return str(line.peak_mw), str(line.held_mw), str(line.room_mw)
+
+
+def test_a_fill_the_projection_has_not_seen_still_uses_its_room(
+    desk: tuple[GlasshouseClient, sa.Engine], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Nothing runs the projector here but this test. Once filled, the
+    # instruction holds nothing, and the projection does not know the
+    # trade yet: counting one from each would give its room back.
+    client, engine = desk
+    catch_up(client, engine)
+    place(client, "BEHIND-1", "spec-de", "buy", "4", 20)
+    before = room("spec-de", 20)
+    assert figures(before) == ("0", "4", "21")
+
+    committed(
+        client,
+        models.RecordFillRequest(
+            org=ORG,
+            instruction="BEHIND-1",
+            execution="EEX-BEHIND",
+            trade="BEHIND-T",
+            counterparty="nordkraft",
+            version="BEHIND-T/v1",
+            quantity=Decimal("4"),
+            price=Decimal("80"),
+            trade_date=TODAY,
+        ),
+        "reconciler",
+    )
+    start, end = DAY + 20 * HOUR, DAY + 21 * HOUR
+
+    def projected() -> list[Decimal]:
+        rows = queries.list_positions(engine, org=ORG, book="spec-de", start=start, end=end)
+        return [row.net_mw for row in rows]
+
+    assert projected() == []  # the projector is behind
+    after = room("spec-de", 20)
+    assert figures(after) == ("4", "0", "21")
+
+    monkeypatch.setenv("GLASSHOUSE_DATABASE_URL", DB)
+    monkeypatch.setenv("GLASSHOUSE_MORPHOLOG_BIN", str(BINARY))
+    monkeypatch.delenv("GLASSHOUSE_MCP_TOKEN", raising=False)
+    monkeypatch.delenv("GLASSHOUSE_DEMO_PASSWORD", raising=False)
+    asked = {"org": ORG, "book": "spec-de", "start": start.isoformat(), "end": end.isoformat()}
+    with TestClient(create_app()) as screen:
+        page = screen.get("/ui/positions", params=asked).text
+    assert projected() == []  # and still is
+    section = page[page.index("Against the limits") :]
+    cells = re.findall(r"<td[^>]*>([^<]*)</td>", section[: section.index("</tbody>")])
+    # One book asked for, one line: another book's cap beside positions
+    # left out of the page would look like a whole limit free.
+    assert [cell.strip() for cell in cells] == [
+        "spec-de",
+        "2026-07-01 20:00Z",
+        "4",
+        "0",
+        "25",
+        "21",
+    ]
+
+    catch_up(client, engine)
+    assert projected() == [Decimal("4")]
+    assert room("spec-de", 20) == after
+
+
+def test_the_ledger_admits_exactly_the_room_shown(
+    desk: tuple[GlasshouseClient, sa.Engine],
+) -> None:
+    client, _ = desk
+    place(client, "ROOM-B", "spec-de", "buy", "3", 9, 5)
+    place(client, "ROOM-S", "spec-de", "sell", "6.5", 10, 3)
+    place(client, "ROOM-H", "hedge-de", "sell", "2", 8, 4)
+    # Cut from 20 MW to 5 a month from now: until then it uses its room.
+    committed(
+        client,
+        models.AmendTradeRequest(
+            org=ORG,
+            trade="T-005",
+            prior_version="T-005/v1",
+            new_version="T-005/v2",
+            quantity=Decimal("5"),
+            price=Decimal("84"),
+            delivery_start=DAY + 12 * HOUR,
+            delivery_end=DAY + 18 * HOUR,
+            effective_from=TODAY + dt.timedelta(days=30),
+        ),
+        "alice",
+    )
+
+    def admits(book: str, hour: int, side: str, mw: Decimal) -> bool:
+        asked = models.CaptureTradeRequest(
+            org=ORG,
+            book=book,
+            trade="ASK",
+            counterparty="nordkraft",
+            market="de-power",
+            direction=side,
+            version="ASK/v1",
+            quantity=mw,
+            price=Decimal("80"),
+            delivery_start=DAY + hour * HOUR,
+            delivery_end=DAY + (hour + 1) * HOUR,
+            trade_date=TODAY,
+        )
+        answer = client.explain(asked.TRANSFORMATION, "alice", asked.to_args_named())
+        if not answer.admissible:
+            assert "hour_within_limit" in str(answer)
+        return answer.admissible
+
+    tighter = set()
+    for book in ("spec-de", "hedge-de"):
+        for hour in range(24):
+            line = room(book, hour)
+            assert line.room_mw is not None
+            assert line.room_mw > 0
+            more = line.room_mw + SMALLEST
+            assert all(admits(book, hour, side, line.room_mw) for side in ("buy", "sell")), line
+            refused = {side for side in ("buy", "sell") if not admits(book, hour, side, more)}
+            assert refused, line
+            tighter |= refused
+    assert tighter == {"buy", "sell"}
+    assert room("spec-de", 14).peak_mw == 20

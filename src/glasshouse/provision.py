@@ -40,6 +40,7 @@ from pathlib import Path
 
 import sqlalchemy as sa
 from alembic.config import Config
+from psycopg.errors import DependentObjectsStillExist
 
 from alembic import command
 from glasshouse.commit import MODEL_FILE, GlasshouseClient, apply_views
@@ -49,6 +50,7 @@ from glasshouse.commit.morpholog_client.envelopes import (
     ProvisionedIndex,
     ProvisionedStatistics,
 )
+from glasshouse.commit.views import ViewsNotReplaceableError
 from glasshouse.compute.store import engine_url
 
 # The migration bundle. Resolved as a constant so the preflight (and its
@@ -233,6 +235,8 @@ def run_provision(
     engine = sa.create_engine(engine_url(database_url))
     try:
         apply_views(engine)
+    except (ViewsNotReplaceableError, DependentObjectsStillExist) as refused:
+        raise ProvisionError(f"the ledger is migrated, but not its views: {refused}") from refused
     finally:
         engine.dispose()
     return ProvisionReport(

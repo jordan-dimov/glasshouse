@@ -32,8 +32,9 @@ from glasshouse.commit import (
     views_model_hash,
 )
 from glasshouse.commit.morpholog_client.adapter import MorphologError
+from glasshouse.provision import ProvisionError, run_provision
 from glasshouse.seed import ORG
-from tests.support import BINARY, needs_live_stack, seeded_ledger
+from tests.support import BINARY, DB, needs_live_stack, seeded_ledger
 
 pytestmark = needs_live_stack
 
@@ -302,50 +303,112 @@ def test_views_whose_columns_changed_are_replaced(
         assert ledger.read(models.UnansweredBreachClaim, org=ORG)
 
 
-def test_replaced_views_keep_their_permissions_and_gain_none(
-    book: tuple[GlasshouseClient, sa.Engine], tmp_path: Path
-) -> None:
+SCHEMA = f'"{VIEWS_SCHEMA}"'
+ROLES = ('"gh-auditor"', "gh_partial", "gh_stranger")
+
+
+@pytest.fixture
+def roles(book: tuple[GlasshouseClient, sa.Engine], tmp_path: Path) -> Iterator[sa.Engine]:
+    """Three readers of the surface an earlier release applied."""
     _, engine = book
     _earlier_surface(engine, tmp_path / "cached.sql")
-    schema = f'"{VIEWS_SCHEMA}"'
-
-    def permissions() -> set[views.Permission]:
-        with engine.connect() as connection:
-            return views.permissions(connection)
-
     with engine.begin() as connection:
-        for statement in (
-            'CREATE ROLE "gh-auditor"',
-            "CREATE ROLE gh_partial",
-            "CREATE ROLE gh_stranger",
-            f'GRANT SELECT ON {schema}.unanswered_breach TO "gh-auditor" WITH GRANT OPTION',
-            f"GRANT SELECT (org, trade) ON {schema}.trade_captured TO gh_partial",
-            f"GRANT SELECT ON {schema}.mandate TO PUBLIC",
-            # Anything made from now on is the stranger's to read too.
-            f"ALTER DEFAULT PRIVILEGES IN SCHEMA {schema} GRANT SELECT ON TABLES TO gh_stranger",
-        ):
+        for role in ROLES:
+            connection.execute(sa.text(f"CREATE ROLE {role}"))
+            connection.execute(sa.text(f"GRANT USAGE ON SCHEMA {SCHEMA} TO {role}"))
+    yield engine
+    with engine.begin() as connection:
+        connection.execute(sa.text(f"DROP SCHEMA {SCHEMA} CASCADE"))
+        for role in ROLES:
+            connection.execute(sa.text(f"DROP OWNED BY {role}"))
+            connection.execute(sa.text(f"DROP ROLE {role}"))
+    apply_views(engine)
+
+
+def _run(engine: sa.Engine, *statements: str) -> None:
+    with engine.begin() as connection:
+        for statement in statements:
             connection.execute(sa.text(statement))
-    before = permissions()
-    try:
-        assert before == {
-            views.Permission("unanswered_breach", None, "SELECT", '"gh-auditor"', True),
-            views.Permission("trade_captured", "org", "SELECT", "gh_partial", False),
-            views.Permission("trade_captured", "trade", "SELECT", "gh_partial", False),
-            views.Permission("mandate", None, "SELECT", "PUBLIC", False),
-        }
-        apply_views(engine)
-        with engine.connect() as connection:  # replaced, not left alone
-            assert views.catalogue(connection)
-            connection.execute(
-                sa.text(f"SELECT _morpholog_error FROM {schema}.unanswered_breach")
-            ).all()
-        assert permissions() == before
-    finally:
-        with engine.begin() as connection:
-            for role in ('"gh-auditor"', "gh_partial", "gh_stranger"):
-                connection.execute(sa.text(f"DROP OWNED BY {role}"))
-                connection.execute(sa.text(f"DROP ROLE {role}"))
-            connection.execute(sa.text(f"REVOKE ALL ON {schema}.mandate FROM PUBLIC"))
+
+
+def _oids(engine: sa.Engine) -> dict[str, int]:
+    with engine.connect() as connection:
+        rows = connection.execute(
+            sa.text(
+                "SELECT c.relname, c.oid FROM pg_class c JOIN pg_namespace n "
+                "ON n.oid = c.relnamespace WHERE n.nspname = :schema AND c.relkind = 'v'"
+            ),
+            {"schema": VIEWS_SCHEMA},
+        )
+        return {row.relname: row.oid for row in rows}
+
+
+def test_only_the_worked_out_views_are_made_again_and_permissions_stay_exact(
+    roles: sa.Engine,
+) -> None:
+    _run(
+        roles,
+        f'GRANT SELECT ON {SCHEMA}.unanswered_breach TO "gh-auditor" WITH GRANT OPTION',
+        f"GRANT SELECT (org, trade) ON {SCHEMA}.valuation_gap TO gh_partial",
+        f"GRANT SELECT (org, trade) ON {SCHEMA}.trade_captured TO gh_partial",
+        f"GRANT SELECT ON {SCHEMA}.mandate TO PUBLIC",
+        # Anything made from now on is the stranger's to read too.
+        f"ALTER DEFAULT PRIVILEGES IN SCHEMA {SCHEMA} GRANT SELECT ON TABLES TO gh_stranger",
+    )
+    surface = _oids(roles)
+    every = list(surface)
+    with roles.connect() as connection:
+        before = views.permissions(connection, every)
+        worked_out = {e.view for e in views.catalogue(connection) if e.kind == "derived"}
+    assert before == {
+        views.Permission("unanswered_breach", None, "SELECT", '"gh-auditor"', True, True),
+        views.Permission("valuation_gap", "org", "SELECT", "gh_partial", False, True),
+        views.Permission("valuation_gap", "trade", "SELECT", "gh_partial", False, True),
+        views.Permission("trade_captured", "org", "SELECT", "gh_partial", False, True),
+        views.Permission("trade_captured", "trade", "SELECT", "gh_partial", False, True),
+        views.Permission("mandate", None, "SELECT", "PUBLIC", False, True),
+    }
+    apply_views(roles)
+    after = _oids(roles)
+    assert {n for n in every if after[n] != surface[n]} == {*worked_out, views.CATALOGUE}
+    assert len(worked_out) == len(DERIVED)
+    with roles.connect() as connection:
+        assert views.permissions(connection, every) == before
+
+
+@pytest.mark.parametrize(
+    ("arrangement", "named"),
+    [
+        pytest.param(
+            (f"ALTER VIEW {SCHEMA}.unanswered_breach OWNER TO gh_partial",),
+            "unanswered_breach is owned by gh_partial",
+            id="another owner",
+        ),
+        pytest.param(
+            (
+                f"GRANT SELECT ON {SCHEMA}.valuation_gap TO gh_partial WITH GRANT OPTION",
+                "SET LOCAL ROLE gh_partial",
+                f"GRANT SELECT ON {SCHEMA}.valuation_gap TO gh_stranger",
+            ),
+            "SELECT on valuation_gap was passed on to gh_stranger",
+            id="passed on",
+        ),
+    ],
+)
+def test_what_cannot_be_put_back_is_refused_and_left_alone(
+    roles: sa.Engine, arrangement: tuple[str, ...], named: str
+) -> None:
+    _run(roles, *arrangement)
+    surface = _oids(roles)
+    with roles.connect() as connection:
+        before = views.permissions(connection, list(surface))
+    with pytest.raises(views.ViewsNotReplaceableError, match=named):
+        apply_views(roles)
+    with pytest.raises(ProvisionError, match=f"not its views: .*{named}"):
+        run_provision(DB)
+    assert _oids(roles) == surface
+    with roles.connect() as connection:
+        assert views.permissions(connection, list(surface)) == before
 
 
 def test_replacing_views_never_drops_an_operators_own(
@@ -363,6 +426,8 @@ def test_replacing_views_never_drops_an_operators_own(
     try:
         with pytest.raises(psycopg.errors.DependentObjectsStillExist, match="my_report"):
             apply_views(engine)
+        with pytest.raises(ProvisionError, match=r"not its views: (.|\n)*my_report"):
+            run_provision(DB)
         with engine.connect() as connection:  # and nothing was changed
             connection.execute(sa.text("SELECT * FROM public.my_report")).all()
         assert views_model_hash(engine) == MODEL_HASH

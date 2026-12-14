@@ -24,7 +24,7 @@
 {% if breaches is none %}
 <section role="alert">
   <h2>Breaches to answer</h2>
-  <p>{{ badge("quarantined", "could not be read") }} The ledger did not answer, so this screen cannot say there are none. Everything else here is current. Try again shortly; if it persists, check the service health.</p>
+  <p>{{ badge("quarantined", "could not be read") }} The ledger did not answer, so this screen cannot say there are none. Try again shortly; if it persists, check the service health.</p>
 </section>
 {% elif breaches %}
 <section>
@@ -55,7 +55,12 @@
 </section>
 {% endif %}
 
-{% if limits %}
+{% if limits is none %}
+<section role="alert">
+  <h2>Against the limits</h2>
+  <p>{{ badge("quarantined", "could not be read") }} The room left under the limits is not known. The ledger still checks every trade against them. Try again shortly; if it persists, check the service health.</p>
+</section>
+{% elif limits %}
 <section>
   <h2>Against the limits</h2>
   <div class="table-scroll">
@@ -89,7 +94,7 @@
       </tbody>
     </table>
   </div>
-  <p class="tile__note">A limit caps a book's net position in any hour. Open instructions hold their room until they fill or end.</p>
+  <p class="tile__note">A limit caps a book's net position in any hour. Open instructions hold their room until they fill or end. The room is for a trade dated today, and allows for changes already booked for later dates.</p>
 </section>
 {% endif %}
 
