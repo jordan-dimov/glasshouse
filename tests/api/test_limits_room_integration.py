@@ -8,6 +8,7 @@ import datetime as dt
 import re
 from collections.abc import Iterator
 from decimal import Decimal
+from fractions import Fraction
 
 import pytest
 import sqlalchemy as sa
@@ -15,7 +16,8 @@ from fastapi.testclient import TestClient
 
 from glasshouse.api import instructions, limits, queries
 from glasshouse.api.app import create_app
-from glasshouse.commit import GlasshouseClient, Moment, models
+from glasshouse.commit import GlasshouseClient, Moment, envelopes, models
+from glasshouse.commit.morpholog_client import values
 from glasshouse.projections import catch_up
 from glasshouse.seed import ORG
 from tests.support import BINARY, DB, committed, needs_live_stack, now, seeded_ledger
@@ -36,7 +38,14 @@ def desk() -> Iterator[tuple[GlasshouseClient, sa.Engine]]:
 
 
 def place(
-    client: GlasshouseClient, name: str, book: str, side: str, mw: str, hour: int, hours: int = 1
+    client: GlasshouseClient,
+    name: str,
+    book: str,
+    side: str,
+    mw: str,
+    hour: int,
+    hours: int = 1,
+    market: str = "de-power",
 ) -> None:
     committed(
         client,
@@ -44,7 +53,7 @@ def place(
             org=ORG,
             book=book,
             instruction=name,
-            market="de-power",
+            market=market,
             direction=side,
             quantity=Decimal(mw),
             limit_price=Decimal("80"),
@@ -194,3 +203,64 @@ def test_the_ledger_admits_exactly_the_room_shown(
             tighter |= refused
     assert tighter == {"buy", "sell"}
     assert room("spec-de", 14).peak_mw == 20
+
+
+def test_the_largest_and_smallest_quantities_add_up_as_the_ledger_adds_them(
+    desk: tuple[GlasshouseClient, sa.Engine],
+) -> None:
+    # The ledger takes 29 digits and 28 decimal places, so one book can
+    # hold figures 56 digits apart. Python keeps 28 unless told not to.
+    client, _ = desk
+    hour = 3
+
+    def capture(trade: str, side: str, mw: Decimal) -> models.CaptureTradeRequest:
+        return models.CaptureTradeRequest(
+            org=ORG,
+            book="spec-gb",
+            trade=trade,
+            counterparty="nordkraft",
+            market="gb-power",
+            direction=side,
+            version=f"{trade}/v1",
+            quantity=mw,
+            price=Decimal("80"),
+            delivery_start=DAY + hour * HOUR,
+            delivery_end=DAY + (hour + 1) * HOUR,
+            trade_date=TODAY,
+        )
+
+    tiny, huge = Decimal("1E-28"), Decimal("1" + "0" * 28)
+    for trade, side, mw in (
+        ("EDGE-1", "buy", huge),
+        ("EDGE-2", "buy", tiny),
+        ("EDGE-3", "sell", Decimal("12345678901234567890.123456789")),
+        ("EDGE-4", "sell", Decimal("0." + "9" * 28)),
+    ):
+        committed(client, capture(trade, side, mw), "demo")
+    cap = Decimal("7" * 29)
+    committed(
+        client, models.SetPositionLimitRequest(org=ORG, book="spec-gb", cap=cap), "risk-manager"
+    )
+    place(
+        client,
+        "EDGE-I",
+        "spec-gb",
+        "buy",
+        "0.0000000000000000000000000003",
+        hour,
+        market="gb-power",
+    )
+
+    line = room("spec-gb", hour)
+    request = capture("EDGE-ASK", "buy", cap)  # too much, so the refusal gives its figures
+    answer = client.explain(request.TRANSFORMATION, "demo", request.to_args_named())
+    assert isinstance(answer.rejection, envelopes.GateRejection)
+    compared = answer.rejection.compared
+    assert compared is not None
+    assert isinstance(compared.left, values.Exact)  # no decimal of the ledger's holds it
+    assert isinstance(compared.right, values.Quantity)
+    used = compared.left.value - Fraction(cap)
+    assert line.room_mw is not None
+    assert Fraction(line.peak_mw) + Fraction(line.held_mw) == used
+    assert Fraction(line.room_mw) == Fraction(compared.right.amount) - used
+    assert str(line.held_mw) == "3E-28"

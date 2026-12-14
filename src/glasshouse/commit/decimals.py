@@ -11,12 +11,27 @@ the wrong thing.
 
 from __future__ import annotations
 
-from decimal import Decimal, InvalidOperation
+from contextlib import AbstractContextManager
+from decimal import Context, Decimal, DivisionByZero, Inexact, InvalidOperation, localcontext
 
 from glasshouse.commit.morpholog_client import values
 
 #: What `exact_decimal` refuses, in the words a refusal shows a desk.
 EXACT_DECIMALS = "exact decimals (at most 28 decimal places and 29 digits)"
+
+
+#: Enough for any sum of the ledger's numbers. One has at most 29 digits
+#: and 28 decimal places, so it fits in 57 digits. The other 43 allow for
+#: more terms than a ledger could hold.
+_EXACT = Context(prec=100, traps=[InvalidOperation, DivisionByZero, Inexact])
+
+
+def exact_sums() -> AbstractContextManager[Context]:
+    """Inside this block, adding and subtracting the ledger's numbers
+    never rounds. Python's own setting keeps 28 digits and drops the rest
+    without a word, where the ledger adds exactly. Should a result ever
+    need more digits than there are here, it raises."""
+    return localcontext(_EXACT)
 
 
 def exact_decimal(text: str) -> Decimal:

@@ -24,6 +24,7 @@ from itertools import pairwise
 
 from glasshouse.api.schemas import InstructionRow
 from glasshouse.commit import Moment, models
+from glasshouse.commit.decimals import exact_sums
 
 _FLAT = Decimal(0)
 
@@ -93,7 +94,10 @@ def booked(ledger: Moment, *, org: str, book: str | None = None) -> list[BookedT
         BookedTerms(
             book=trades[terms.trade].book,
             trade=terms.trade,
-            mw=terms.quantity if trades[terms.trade].direction == "buy" else -terms.quantity,
+            # `copy_negate`, not `-`, which rounds to 28 digits.
+            mw=terms.quantity
+            if trades[terms.trade].direction == "buy"
+            else terms.quantity.copy_negate(),
             delivery_start=terms.delivery_start,
             delivery_end=terms.delivery_end,
             effective_from=terms.effective_from,
@@ -166,7 +170,20 @@ def against_limits(
     which the book changes. So does this, for an act dated `today`: a
     trade cut from next month still uses its room until then. `start` and
     `end` are the delivery window asked about; hours outside it are left
-    out."""
+    out. Added up exactly, as the ledger adds (`exact_sums`)."""
+    with exact_sums():
+        return _against_limits(versions, held, caps, today=today, start=start, end=end)
+
+
+def _against_limits(
+    versions: Iterable[BookedTerms],
+    held: Iterable[InstructionRow],
+    caps: dict[str, Decimal],
+    *,
+    today: dt.date,
+    start: dt.datetime | None,
+    end: dt.datetime | None,
+) -> list[LimitLine]:
     by_book: defaultdict[str, list[BookedTerms]] = defaultdict(list)
     for version in versions:
         by_book[version.book].append(version)

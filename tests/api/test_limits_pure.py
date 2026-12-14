@@ -3,10 +3,14 @@ room is left there. Pure; that the ledger agrees is proven in
 `test_limits_room_integration.py`."""
 
 import datetime as dt
-from decimal import Decimal
+from decimal import Decimal, Inexact, localcontext
+from fractions import Fraction
+
+import pytest
 
 from glasshouse.api.limits import BookedTerms, LimitLine, against_limits
 from glasshouse.api.schemas import InstructionRow
+from glasshouse.commit.decimals import exact_sums
 
 T0 = dt.datetime(2026, 7, 1, tzinfo=dt.UTC)
 TODAY = dt.date(2026, 6, 30)
@@ -149,3 +153,19 @@ def test_a_trade_that_has_ended_leaves_no_decimals_behind() -> None:
     spec, hedge = reversed(against_limits(book, [], CAPS, today=TODAY))
     assert (str(spec.peak_mw), str(spec.room_mw)) == ("20", "5")
     assert str(hedge.peak_mw) == "30"
+
+
+def test_nothing_is_rounded_whatever_the_reader_has_set() -> None:
+    # 57 digits: the ledger's largest figure and its smallest, together.
+    huge, tiny = "1" + "0" * 28, "0." + "0" * 27 + "1"
+    with localcontext(prec=5):
+        (spec,) = against_limits(
+            [terms(huge), terms(tiny)], [held("buy", 0, tiny)], {}, today=TODAY
+        )
+    assert Fraction(spec.peak_mw) == 10**28 + Fraction(1, 10**28)
+    assert Fraction(spec.held_mw) == Fraction(1, 10**28)
+
+
+def test_a_sum_that_would_round_raises_instead() -> None:
+    with exact_sums(), pytest.raises(Inexact):
+        Decimal("1E+100") + Decimal("1E-28")
