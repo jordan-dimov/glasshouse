@@ -242,12 +242,22 @@ def seed_command(
         typer.Option(
             "--reset",
             help="drop and re-provision the database first (destructive; refused in "
-            "production, and in dev refused for non-local databases)",
+            "production, in dev for non-local databases, and for a database a newer "
+            "release has written)",
+        ),
+    ] = False,
+    allow_downgrade: Annotated[
+        bool,
+        typer.Option(
+            "--allow-downgrade",
+            help="with --reset: rebuild a newer release's database at this older version. "
+            "For a deliberate rollback only; never put it in the nightly job",
         ),
     ] = False,
     database_url: DatabaseUrl = "",
 ) -> None:
-    print(run_seed(_db(database_url), reset=reset).render())
+    report = run_seed(_db(database_url), reset=reset, allow_downgrade=allow_downgrade)
+    print(report.render())
 
 
 @app.command(

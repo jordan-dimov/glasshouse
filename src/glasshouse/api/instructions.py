@@ -3,7 +3,7 @@
 An order sent to market and not yet filled is an instruction. Until one
 ends it holds room under its book's position limit, so a trade or
 another instruction cannot take that room (the rule file's
-`hour_has_room_for_instructions`). It ends by being cancelled, or by
+`keeps_each_side`). It ends by being cancelled, or by
 its lapse being recorded once `valid_until` has passed. This module is the read side: what
 was instructed, what each instruction still holds, and how each ended.
 

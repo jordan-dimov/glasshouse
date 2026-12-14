@@ -44,7 +44,9 @@ Every week the substrate canary runs the live suite against Morpholog's main bra
 
 ## Upgrading to a new release
 
-1. Read the release note, above all its "For embedders" list.
+Read the note of every release, above all its "For embedders" list, but upgrade only for a reason: something we need, or a fault that affects us, such as a wrong answer, a security problem or a risk to the record. An upgrade that skips releases reads the notes of every one it skips. The weekly canary still shows early what a later upgrade will cost.
+
+1. Write down the reason, and what the notes since our version say about anything we use.
 2. Change the version and all three checksums in `scripts/install-morpholog.sh`. Fetch the published `.sha256` files; do not retype them.
 3. Run `check --verbose` and `check --strict`. Every invariant must be on the compiled route. The only predicate read whole should be the one in `establish_ledger`, which runs once.
 4. Regenerate the client and the views, and read the differences.
@@ -60,6 +62,7 @@ If `MODEL_HASH` did not move, the deploy is the ordinary one. If it did, follow 
 - **A change to the shape of a fact** does not fit, and Morpholog has no way to convert stored facts. No ledger is being kept yet, so today that costs a reset. From the first kept ledger onwards it needs an upgrade path.
 - **`tests/commit/test_rule_changes_integration.py`** judges the rules against a recorded history and pins exactly which acts they refuse. `evaluate` scores invariants only; `rehearse` re-decides whole acts, gates included.
 - **`tests/commit/test_agent_controls_integration.py`** fails if a new act neither refuses agents nor is on a reviewed list.
+- **Every change to the rules appends its new hash** to `src/glasshouse/commit/rule_versions.py`. That list is how a release recognises a database written by a later one. A test fails until it is done.
 - **A rule keeps its name while its meaning holds.** If the meaning changes, the audit row's model hash says which version applied.
 
 ## Decisions in the rule file
@@ -70,11 +73,12 @@ If `MODEL_HASH` did not move, the deploy is the ordinary one. If it did, follow 
 
 **Power and energy.** There are no compound units. A mandate's energy is `(quantity / 1 MW) * hours * 1 MWh`.
 
-**Position limits.** [DESIGN.md](../DESIGN.md) section 14 says what the limit means and what it does not promise. Four points about how it is written:
+**Position limits.** [DESIGN.md](../DESIGN.md) section 14 says what the limit means and what it does not promise. Five points about how it is written:
+- One definition (`keeps_each_side`) judges each side of the book, for trades, amendments, agents' trades and instructions. The same one decides whether a fill records a limit breach.
 - It is checked where the book can change, at the starts and ends of trades and instructions, not hour by hour. Between two such points the position does not change, so this caps the MW at every instant, whatever the length of the delivery periods.
 - Terms are looked up by organisation (`org_terms_in_force_on`), not through the generated selector. The generated one reads every organisation's trades, which made unrelated organisations collide and retry about seven times as often.
-- Rules are written as single comparisons where they can be, so that a refusal reports its two figures.
-- `tests/commit/test_limit_differential_integration.py` compares the rules with a separate calculation that checks every hour.
+- Each side is one comparison, so that a refusal reports its two figures: how far the side would reach, and how far it may.
+- `tests/commit/test_limit_differential_integration.py` compares the rule with a separate calculation that checks every hour.
 
 **Time.** Only an act can read the clock (`decided_at`); a definition takes the time as an argument. An instruction past its `valid_until` therefore stops holding room by itself. Recording its lapse is bookkeeping.
 
@@ -95,14 +99,14 @@ If `MODEL_HASH` did not move, the deploy is the ordinary one. If it did, follow 
 
 ## What it costs
 
-Measured on one laptop on 06/12/2026, with v0.0.22, on a capped book of 100 month-long trades. These are for comparing one version with the next, not a promise.
+Measured on one laptop on 13/12/2026, with v0.0.22, on a capped book of 100 month-long trades. These are for comparing one version with the next, not a promise.
 
 | Operation | Time |
 |---|---|
-| Book the 106 rows that build the book | 4.8 s |
-| Dry run of a one-year trade | 0.2 s |
-| The same, dated before 100 trades that each have their own date | 4.5 s |
-| Dry run of amending a month's trade to a year, dated before the same 100 trades | 7 s |
+| Book the 106 rows that build the book | 3.2 s |
+| Dry run of a one-year trade | 0.1 s |
+| The same, dated before 100 trades that each have their own date | 2.8 s |
+| Dry run of amending a month's trade to a year, dated before the same 100 trades | 3.4 s |
 
 The last two are the cost of checking every later date. That is an import's case, not a desk's.
 

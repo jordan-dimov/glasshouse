@@ -15,6 +15,7 @@ from pathlib import Path
 
 from glasshouse.commit import MODEL_HASH, VIEWS_FILE
 from glasshouse.commit.morpholog_client import MORPHOLOG_VERSION
+from glasshouse.commit.rule_versions import RULE_VERSIONS
 
 INSTALLER = Path(__file__).resolve().parents[2] / "scripts" / "install-morpholog.sh"
 
@@ -37,3 +38,10 @@ def test_the_view_surface_and_the_client_name_the_same_programme() -> None:
     # of rules it was not generated from - which the live leg catches
     # only once a database has had the script applied to it.
     assert MODEL_HASH in VIEWS_FILE.read_text()
+
+
+def test_the_rules_are_on_the_list_of_versions() -> None:
+    # `seed --reset` refuses a database whose rules are not on the list,
+    # so a release missing its own would refuse its own database.
+    assert MODEL_HASH in RULE_VERSIONS, "append the new MODEL_HASH to commit/rule_versions.py"
+    assert len(set(RULE_VERSIONS)) == len(RULE_VERSIONS)

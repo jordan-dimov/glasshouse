@@ -35,7 +35,7 @@ from glasshouse.commit import (
     models,
 )
 from glasshouse.compute.terms import terms_version_id
-from glasshouse.imports.report import wire_text
+from glasshouse.imports.report import why, wire_text
 from glasshouse.sweep import overdue_books, sweep_once
 from tests.support import BINARY, DB, committed, login_role, needs_live_stack, refused
 
@@ -55,6 +55,9 @@ BOOKS = (
     "swept",
     "quiet",
     "raced",
+    "sided",
+    "lowered",
+    "expired",
 )
 
 
@@ -215,9 +218,11 @@ def test_an_unapproved_fill_in_a_book_that_requires_approval_is_a_breach(
     assert breaches_of(ledger, "T-A1") == {"unapproved"}
 
 
-def test_a_book_over_its_cap_trades_only_towards_flat(ledger: GlasshouseClient) -> None:
-    # etrmbiz's cases: cap 100, booked +120 after an oversized fill, an
-    # open buy still holding 10 MW of room.
+def test_a_book_over_its_cap_goes_no_further_past_it_on_either_side(
+    ledger: GlasshouseClient,
+) -> None:
+    # Cap 100, booked +120 after an oversized fill, an open buy still
+    # holding 10 MW of room: the bought side reaches 130.
     committed(ledger, instruct("breached", "B-1", "buy", "90"), "trader")
     committed(ledger, instruct("breached", "B-2", "buy", "10"), "trader")
     committed(ledger, fill("B-1", "B1", "120"), "recon")
@@ -230,40 +235,77 @@ def test_a_book_over_its_cap_trades_only_towards_flat(ledger: GlasshouseClient) 
         return "admissible" if answer.admissible else str(answer.rejection.rule)  # type: ignore[union-attr]
 
     # Further out: refused, by trade or by instruction.
-    assert (
-        refused(ledger, capture("breached", "B-UP", "buy", "1"), "trader").rule
-        == "hour_within_limit"
+    further = refused(ledger, capture("breached", "B-UP", "buy", "1"), "trader")
+    assert further.rule == "hour_within_limit"
+    assert further.compared is not None
+    assert (wire_text(further.compared.left), wire_text(further.compared.right)) == (
+        "131 MW",
+        "130 MW",
     )
     assert refused(ledger, instruct("breached", "B-3", "buy", "1"), "trader").rule == (
-        "breach_must_shrink"
+        "instruction_fits_under_limit"
     )
-    # Flipped to the same size on the other side, +120 to -120: as far
-    # out as before, so refused, by trade or by an instruction to sell
-    # judged as if it filled.
-    assert asked(capture("breached", "B-FLIP", "sell", "240")) == "breach_must_shrink"
+    # The sold side is within the cap and may not go past it, however far
+    # the bought side comes back: +120 to -120 and +120 to -110 are both
+    # refused, by trade or by an instruction to sell counted as if it
+    # filled. +120 to -100 reaches the cap exactly.
+    assert asked(capture("breached", "B-FLIP", "sell", "240")) == "hour_within_limit"
+    assert asked(capture("breached", "B-CROSS", "sell", "230")) == "hour_within_limit"
+    assert asked(capture("breached", "B-CAP", "sell", "220")) == "admissible"
     # (An instruction cannot be asked about: placing one reads the clock,
     # and `explain` has none. A refusal records nothing either.)
     flip = refused(ledger, instruct("breached", "B-FLIP", "sell", "240"), "trader")
-    assert flip.rule == "breach_must_shrink"
-    # The rule is an `or` of three comparisons, and from v0.0.21 the
-    # refusal names each, in the rule's order: within the cap, smaller
-    # than before, or the hour left as it stands. None held.
-    assert flip.compared is None
-    assert [(b.op, wire_text(b.left), wire_text(b.right)) for b in flip.compared_branches] == [
-        ("<=", "120 MW", "100 MW"),
-        ("<", "120 MW", "120 MW"),
-        ("=", "-120 MW", "120 MW"),
-    ]
-    # Across flat but smaller, +120 to -110: admissible.
-    assert asked(capture("breached", "B-CROSS", "sell", "230")) == "admissible"
-    # Towards flat: an instruction to sell, judged as if it filled, and a
-    # sale from +120 to +70, both admitted.
+    assert flip.rule == "instruction_fits_under_limit"
+    assert flip.compared is not None
+    assert (wire_text(flip.compared.left), wire_text(flip.compared.right)) == ("120 MW", "100 MW")
+    # Towards flat: an instruction to sell, and a sale from +120 to +70,
+    # both admitted.
     committed(ledger, instruct("breached", "B-4", "sell", "30"), "trader")
     committed(ledger, capture("breached", "B-DOWN", "sell", "50"), "trader")
     # Past flat and out the other side: -150 against the cap of 100.
     assert refused(ledger, capture("breached", "B-OVER", "sell", "220"), "trader").rule == (
         "hour_within_limit"
     )
+
+
+def test_an_instruction_is_judged_on_its_own_side(ledger: GlasshouseClient) -> None:
+    # 10 MW bought, then the cap lowered to 4. A sell instruction takes
+    # the bought side nowhere, so it is judged on the sold side alone:
+    # 14 MW would leave the book 4 MW sold, at the cap. One more does not
+    # fit, and neither does a buy.
+    committed(ledger, capture("sided", "SD-1", "buy", "10"), "trader")
+    lowered = models.SetPositionLimitRequest(org=ORG, book="sided", cap=Decimal("4"))
+    committed(ledger, lowered, "risk")
+    committed(ledger, instruct("sided", "SD-S", "sell", "14"), "trader")
+    for direction, reach in (("sell", "5 MW <= 4 MW"), ("buy", "11 MW <= 10 MW")):
+        more = refused(ledger, instruct("sided", f"SD-{direction}", direction, "1"), "trader")
+        assert why(more.explanation).startswith(f"instruction_fits_under_limit: {reach} ")
+
+
+def test_a_fill_within_room_already_held_is_no_limit_breach(ledger: GlasshouseClient) -> None:
+    # 4 MW bought and 6 MW instructed reach 10, the cap. The cap then
+    # falls to 5. The fill books what was already counted, so it takes
+    # the book no further. A megawatt more, after the instruction has
+    # filled, does.
+    committed(ledger, capture("lowered", "LW-1", "buy", "4"), "trader")
+    committed(ledger, instruct("lowered", "LW-I", "buy", "6"), "trader")
+    lowered = models.SetPositionLimitRequest(org=ORG, book="lowered", cap=Decimal("5"))
+    committed(ledger, lowered, "risk")
+    committed(ledger, fill("LW-I", "LW1", "6"), "recon")
+    assert breaches_of(ledger, "T-LW1") == set()
+    committed(ledger, fill("LW-I", "LW2", "1"), "recon")
+    assert breaches_of(ledger, "T-LW2") == {"after_end", "limit"}
+
+
+def test_a_fill_after_its_instruction_ran_out_has_no_room_held(ledger: GlasshouseClient) -> None:
+    # An instruction past its time holds nothing, so a trade may take the
+    # room, and a fill reported afterwards takes the book past its cap.
+    # No sweep has recorded the lapse, so the instruction is still open.
+    committed(ledger, instruct("expired", "EX-1", "buy", "10", valid_for=1.5), "trader")
+    time.sleep(2)
+    committed(ledger, capture("expired", "EX-T", "buy", "10"), "trader")
+    committed(ledger, fill("EX-1", "EX1", "10"), "recon")
+    assert breaches_of(ledger, "T-EX1") == {"limit"}
 
 
 def test_a_breach_is_answered_once_by_risk_and_never_by_its_trader(

@@ -8,8 +8,8 @@ same answers as the rule itself, not just a faster one. Here random books
 are built (caps, trades, open instructions, some taken past their cap by
 an oversized fill or by a cap set after the trades), random captures and
 amendments are put to the ledger through `explain`, and each verdict is
-compared with the rules written plainly in Python: the same rule
-refuses, or both admit.
+compared with the rule written plainly in Python: both refuse by it,
+or both admit.
 
 The oracle does not share the ledger's idea of where to look. It builds
 the book as it stands before the act and as it would stand after it,
@@ -56,8 +56,8 @@ DAYS = 4
 # trade, fill or amendment in the test carries (an amendment takes
 # effect up to two days after a trade dated DAYS - 1).
 HORIZON = DAYS + 3
-CASES = 72
-KINDS = 6
+CASES = 84
+KINDS = 7
 
 
 @dataclass(frozen=True)
@@ -109,37 +109,32 @@ def expected(
     day: int,
     hours: set[int] | None = None,
     one_day: bool = False,
+    larger: bool = False,
 ) -> str:
-    """The three limit rules in their plain per-hour form, in the order
-    the act checks them: the first that fails in any hour on any day
+    """The limit rule in its plain per-hour form: `hour_within_limit` if
+    the act takes either side further past the cap in any hour on any day
     from the act's `day` on, or `admissible`. `before` and `after` are the
     whole book without and with the act. `hours` checks a subset of the
-    hours instead, and `one_day` the act's own day alone, which the test
-    uses to measure its own reach, never as the oracle."""
+    hours instead, `one_day` the act's own day alone, and `larger` bounds
+    each side by the larger side before instead of its own, which the
+    test uses to measure its own reach, never as the oracle."""
     points = [
         (d, h)
         for d in ([day] if one_day else range(day, HORIZON))
         for h in range(HOURS)
         if hours is None or h in hours
     ]
-
-    def figures(point: tuple[int, int]) -> tuple[Decimal, Decimal]:
-        d, h = point
-        return _net(after, h, d), _net(before, h, d)
-
-    # Within the cap, or no further out than the hour stands.
-    if not all(abs(a) <= max(cap, abs(b)) for a, b in map(figures, points)):
-        return "hour_within_limit"
-    # An hour over its cap that the act changes must come back towards it.
-    if not all(a == b or abs(b) <= cap or abs(a) < abs(b) for a, b in map(figures, points)):
-        return "breach_must_shrink"
-    # Open instructions count as if they fill, each side on its own.
     for d, h in points:
-        a, b = figures((d, h))
+        a, b = _net(after, h, d), _net(before, h, d)
         bought, sold = _held(open_, "buy", h), _held(open_, "sell", h)
-        exposure = max(bought + b, sold - b)
-        if not (bought <= max(cap, exposure) - a and sold <= max(cap, exposure) + a):
-            return "room_not_held_by_instructions"
+        # Each side as far as it would reach if every open instruction on
+        # it filled: it may stay or come back, never go further past the
+        # cap, whatever the other side does.
+        long_bound, short_bound = max(cap, b + bought), max(cap, sold - b)
+        if larger:
+            long_bound = short_bound = max(long_bound, short_bound)
+        if not (a + bought <= long_bound and sold - a <= short_bound):
+            return "hour_within_limit"
     return "admissible"
 
 
@@ -355,6 +350,50 @@ def _held_book(
     return cap, [], (side, candidate, start, end, rng.randrange(DAYS))
 
 
+def _sided_book(
+    client: GlasshouseClient, rng: random.Random, book: str
+) -> tuple[Decimal, list[Booked], tuple[str, Decimal, int, int, int]]:
+    """A book whose answer turns on judging each side on its own: a
+    trade past the cap on one side (booked before the cap was set), an
+    open instruction on the other side, and a candidate on that other
+    side. It brings the first side back, and may take the other past
+    the cap."""
+    for grant in (
+        models.GrantCaptureAuthorityRequest(principal="t", org=ORG, book=book),
+        models.GrantInstructAuthorityRequest(principal="t", org=ORG, book=book),
+    ):
+        committed(client, grant, "bootstrap")
+    side, other = rng.choice((("buy", "sell"), ("sell", "buy")))
+    sign = Decimal(1) if side == "buy" else Decimal(-1)
+    cap = Decimal(rng.choice(("4", "6", "10")))
+    past = cap + rng.randrange(1, 4)
+    held = Decimal(rng.randrange(1, int(cap) + 1))
+    committed(client, _capture(book, f"{book}-P", side, past, 0, HOURS), "t")
+    committed(
+        client,
+        models.PlaceInstructionRequest(
+            org=ORG,
+            book=book,
+            instruction=f"{book}-H",
+            market=MARKET,
+            direction=other,
+            quantity=held,
+            limit_price=Decimal("90"),
+            delivery_start=_at(0),
+            delivery_end=_at(HOURS),
+            placed_on=ON,
+            valid_until=dt.datetime.now(dt.UTC) + dt.timedelta(days=1),
+        ),
+        "t",
+    )
+    committed(client, models.SetPositionLimitRequest(org=ORG, book=book, cap=cap), "risk")
+    # Around where the other side reaches the cap: at or just under it
+    # admitted, over it refused, though the first side still comes back.
+    reaches = past + cap - held
+    candidate = reaches + rng.randrange(-1, int(past - cap) + 1)
+    return cap, [Booked(f"{book}-P", sign * past, 0, HOURS)], (other, candidate, 0, HOURS, 0)
+
+
 def _moved_book(
     client: GlasshouseClient, rng: random.Random, book: str
 ) -> tuple[Decimal, list[Booked], tuple[Booked, Decimal, int, int, int]]:
@@ -438,6 +477,7 @@ def test_the_gates_decide_as_every_hour_checked_one_by_one(ledger: GlasshouseCli
     needs_ends = 0
     needs_later_days = 0
     needs_left_hours = 0
+    needs_each_side = 0
     for case in range(CASES):
         book = f"book-{case}"
         day = 0
@@ -452,6 +492,8 @@ def test_the_gates_decide_as_every_hour_checked_one_by_one(ledger: GlasshouseCli
             cap, booked, (side, quantity, start, end, day) = _held_book(ledger, rng, book)
         elif kind == 3:
             cap, booked, (target, quantity, start, end, day) = _moved_book(ledger, rng, book)
+        elif kind == 4:
+            cap, booked, (side, quantity, start, end, day) = _sided_book(ledger, rng, book)
         else:
             cap, booked = _book(ledger, rng, book)
             side = rng.choice(("buy", "sell"))
@@ -500,19 +542,18 @@ def test_the_gates_decide_as_every_hour_checked_one_by_one(ledger: GlasshouseCli
         # answered differently? Then it turns on hours an amendment leaves.
         if rules(hours=set(range(start, end))) != want:
             needs_left_hours += 1
+        # Would bounding each side by the larger one have answered
+        # differently? Then it turns on judging each side on its own.
+        if rules(larger=True) != want:
+            needs_each_side += 1
         if got != want:
             disagreements.append((case, want, got, cap, booked, open_, request))
     assert disagreements == []
     # The cases reached every outcome, so agreement means something.
-    assert seen == {
-        "admissible",
-        "hour_within_limit",
-        "breach_must_shrink",
-        "room_not_held_by_instructions",
-    }
+    assert seen == {"admissible", "hour_within_limit"}
     # And enough of them turn on an end point that a gate checking only
     # starts would be caught here (checked by deleting the end checks
-    # from `keeps_to_cap`: this test then fails).
+    # from `keeps_each_side_at_breakpoints`: this test then fails).
     assert needs_ends >= 3
     # And enough turn on a later-dated trade that a gate reading the book
     # on the act's own date alone would be caught here too (it was the
@@ -522,3 +563,6 @@ def test_the_gates_decide_as_every_hour_checked_one_by_one(ledger: GlasshouseCli
     # checking only the new window would be caught (it was the rule
     # before 06/12/2026: this test fails against it).
     assert needs_left_hours >= CASES // KINDS // 2
+    # And enough turn on judging each side on its own that a gate letting
+    # one side's standing set the other's bound would be caught.
+    assert needs_each_side >= CASES // KINDS // 2

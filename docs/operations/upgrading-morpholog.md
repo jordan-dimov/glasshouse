@@ -6,7 +6,9 @@ How a new Morpholog release reaches each database Glasshouse uses. The code half
 
 **A binary and the governed schema it writes must move together.** Migrations only go forward and are embedded in the binary (`morpholog migrate`). `init` provisions a missing schema and never alters an existing one. A binary refuses a schema that is behind it or ahead of it by name, before its first query, on every command that opens the database. A proposal reports the refusal as `not_committed`.
 
-**`seed --reset` is the exception, and nothing stops it.** It drops the schema before any version is compared, then rebuilds it at its own version. Rehearsed on 13/12/2026: against a database on migration 35, the v0.0.20 release's `provision` was refused by name, but its `seed --reset` succeeded, reported `consistent`, and left migration 31, which the new release cannot use. So an old cron is not held back by the checks that hold back an old web service. See [If only one service deploys](#if-only-one-service-deploys).
+**`seed --reset` has its own check, because it drops the schema instead of opening it.** It refuses a database that a newer release has written: one whose Morpholog migration, app schema revision or rules it does not know. Every release lists the rule versions before it (`src/glasshouse/commit/rule_versions.py`), which is how it can tell. Nothing is changed, and the job exits 1. A deliberate rollback says so with `--allow-downgrade` (see [Rollback](#rollback)).
+
+Releases from before this check (any commit without `--allow-downgrade`) are not held back. Their reset succeeds, reports `consistent` and leaves a database the newer release cannot use. Rehearsed on 13/12/2026 with the v0.0.20 release against migration 35.
 
 Both directions stop **governed operations**: writes and every ledger read (the audit tail, `verify`, the curves and audit screens). They do not stop the whole service. Projection-backed screens (overview, blotter, positions) keep serving from the tables as they last stood, which is stale data rather than an error, so `/readyz` is the signal to trust, not whether pages load. No process may run an older binary against a database a newer one has migrated, and a window in which one does is an outage to declare, not a detail to hide.
 
@@ -50,7 +52,7 @@ Render's deploy history for both services shows no GitHub commit trigger ever fi
    ```sh
    morpholog migrate --check --database-url "$DATABASE_URL"   # exit 1 lists what is pending
    ```
-3. **Back up**, and know the restore works (see [Restore](#restore)): `pg_dump -Fc "$DATABASE_URL" > demo-$(date -u +%F).dump`.
+3. **Back up, and prove the backup** by following [Restore](#restore) to the end: the restored copy matches the live tables row for row, and the release that is live now runs on it. **Nothing on the live services changes until both have passed.** A fault found after the deploy is found too late, because by then the backup is the only copy.
 4. **Open the window**, well clear of 02:30 UTC. Leave enough time to finish step 6 before the reset. Do not suspend the cron at this point: a suspended Render service refuses deploys, and step 6 has to deploy it.
 5. **Deploy web**, pinned to the exact commit: `render deploys create <web-id> --commit "$(git rev-parse origin/main)" --wait --confirm`. The pre-deploy `provision` runs `migrate`; check its log for `migrated (...)`. **The one skew this procedure accepts**: on Render the migration runs while the old web instance still serves, so for the length of the deploy an old binary and its projector sit on the migrated schema. Governed writes and ledger reads fail and projection screens go stale. For the demo that is the declared outage. A deployment that cannot accept it must stop the old web before migrating and run the migration as its own step from the new image, then start the new consumers.
 6. **Deploy the cron**: `render deploys create <cron-id> --wait --confirm`. Cron services refuse `--commit` (HTTP 400) and build the branch head, so confirm the head is the commit web took. That check is a **manual L0 guard**, not a guarantee that both services run the same image. The production shape is build once and deploy the identical image digest to every consumer, which matters more than any migration tooling. If this deploy fails, go to [If only one service deploys](#if-only-one-service-deploys).
@@ -61,12 +63,12 @@ Render's deploy history for both services shows no GitHub commit trigger ever fi
 
 ## If only one service deploys
 
-Do not close the window until `render deploys list <service-id>` shows both services live on the same commit. Until then the next 02:30 UTC reset is the deadline.
+Do not close the window until `render deploys list <service-id>` shows both services live on the same commit. Until then the next 02:30 UTC reset is the deadline: an old cron with the version check refuses to run, so the demo goes without its nightly reset, and one from before the check rebuilds the database at its own version.
 
-| What happened | What the reset would do | What to do |
+| What happened | What a reset without the check would do | What to do |
 |---|---|---|
 | Web is new, the cron is still old | Rebuild the database at the old version. The new web service then fails until it is redeployed. | Fix the cron deploy and retry. If it cannot be done before 02:30 UTC, **suspend the cron**. |
-| Web's deploy failed after `provision` had migrated, and the cron is still old | Rebuild the database at the old version, which is the one the old web service needs. | Fix and retry, or run the reset now to go back. |
+| Web's deploy failed after `provision` had migrated, and the cron is still old | Rebuild the database at the old version, which is the one the old web service needs. | Fix and retry, or go back by running the reset now with `--allow-downgrade` (an older release does not know the option: leave it out). |
 | The cron is new, web is still old (the order for a model change) | Rebuild the database at the new version. The old web service keeps failing. | Fix the web deploy and retry, or follow [Rollback](#rollback). |
 
 To suspend the cron, use the Render dashboard or the API (`POST /v1/services/<cron-id>/suspend`). Check that no reset is already running, because suspending may not stop one. When the fix is ready, resume the cron well clear of 02:30 UTC and deploy it at once. Suspending and resuming have not been tried on this project yet, so confirm each on the dashboard.
@@ -78,29 +80,69 @@ If an old reset has already run under a new web service, nothing is lost on the 
 Migrations are forward-only, so rolling back rebuilds the schema at the old version, never downgrades it. It keeps the same no-skew rule as the upgrade, in reverse: take consumers off the new schema, rebuild the schema compatible with the old binary, then start the old consumers. It is also forced by the platform: the old web's pre-deploy `provision` runs the old binary's `migrate`, which refuses a migrated schema by name, so Render aborts an old web deploy while the schema is still new.
 
 1. **Accept the web outage** from here on (the new web is about to lose its schema).
-2. **Rebuild the schema with the old version.** Either restore the step-3 dump (see [Restore](#restore)), or deploy the previous commit to the cron (it builds the branch head, so revert on main first) and run its reset job: the old binary drops the governed schema, re-`init`s it at its own version, seeds and verifies. For the demo the reset is the simpler path, because nothing in it is irreplaceable.
+2. **Rebuild the schema with the old version.** Either restore the step-3 dump (see [Restore](#restore)), or deploy the previous commit to the cron (it builds the branch head, so revert on main first) and run its reset job with the override: `render jobs create <cron-id> --start-command "uv run python -m glasshouse.cli seed --reset --allow-downgrade"`. If the previous commit is from before the version check, leave `--allow-downgrade` out: it does not know the option and needs no permission. Never add the option to the nightly job in `render.yaml`. The old binary drops the governed schema, re-`init`s it at its own version, seeds and verifies. For the demo the reset is the simpler path, because nothing in it is irreplaceable.
 3. **Deploy the previous commit to web.** Its `provision` now meets a schema it knows.
 4. **Verify** as in step 7 above, with the cron on the same commit.
 
 ## Restore
 
-A backup counts only if the restore has been run. This one was rehearsed locally on 23/09/2026 against a v0.0.10 ledger (30 transitions): the dump was taken with `pg_dump -Fc` and restored into a fresh database with
+A backup counts only once it has been restored, compared and run. All of this happens **before** any live service changes.
+
+**A plain `pg_restore` of the whole dump is not enough.** The dump carries TimescaleDB's own catalogue, which fits only the version that wrote it. On 13/12/2026 a dump from Render (TimescaleDB 2.23.0) restored into 2.30.1 printed errors, brought the ledger back whole and left `position_hour`, the one hypertable, empty. Compare the two versions first, with `SELECT installed_version, default_version FROM pg_available_extensions WHERE name = 'timescaledb'` on each side (an empty database has only the second). The steps below do not need them to match: they bring back only what cannot be rebuilt (the ledger and the curve prices) and let Glasshouse rebuild the rest. Followed as written on 14/12/2026 between those same two versions: 144 rows in six tables, none different.
+
+**1. Take the dump and the rows to compare it with**, while nobody is writing:
 
 ```sh
-createdb restored
-pg_restore --no-owner -d restored demo-YYYY-MM-DD.dump
+export PGTZ=UTC
+rows() {  # rows <database url> <directory>
+  mkdir -p "$2"
+  for t in blotter_trade trade_terms_version position_hour trade_valuation market_currency curve_payload_period; do
+    psql "$1" -v ON_ERROR_STOP=1 -qc "COPY (SELECT * FROM $t ORDER BY $t::text) TO STDOUT" > "$2/$t" || return 1
+  done
+}
+pg_dump -Fc "$DATABASE_URL" > demo.dump
+rows "$DATABASE_URL" live
 ```
 
-It came back with all 30 audit rows, and the v0.0.11 binary refused to `propose` against it by name until `migrate` ran. `pg_dump` warns about circular foreign keys in TimescaleDB's own catalogue (`continuous_agg`). That warning concerns data-only dumps and did not affect this full-format restore. What has **not** been rehearsed is restoring onto Render itself (into the live database, or a new one swapped in by URL). Until it has, the reset job is the rollback path for the demo, and the dump is the safety net for anything the reset cannot rebuild.
+**2. Restore into a new, empty database** on a server with TimescaleDB. Work in a checkout of the release that is **live now**, not the one about to be deployed, with `GLASSHOUSE_MORPHOLOG_BIN` naming that release's binary and `GLASSHOUSE_DATABASE_URL` naming the new database:
+
+```sh
+# the app tables, made by the release itself
+uv run python -c "
+import os
+from alembic import command
+from glasshouse.provision import alembic_config
+command.upgrade(alembic_config(os.environ['GLASSHOUSE_DATABASE_URL']), 'head')"
+# the ledger, whole, then the curve prices
+psql "$GLASSHOUSE_DATABASE_URL" -c 'CREATE SCHEMA morpholog' -c 'CREATE SCHEMA morpholog_read'
+pg_restore --no-owner --no-acl --exit-on-error -n morpholog -n morpholog_read -d "$GLASSHOUSE_DATABASE_URL" demo.dump
+pg_restore --no-owner --no-acl --exit-on-error --data-only -n public -t curve_payload_period -d "$GLASSHOUSE_DATABASE_URL" demo.dump
+# everything else is rebuilt from those two
+uv run python -m glasshouse.cli provision
+uv run python -m glasshouse.cli project
+uv run python -m glasshouse.cli verify
+```
+
+**3. Compare every row.** `verify` shows that the copy agrees with itself. Only this shows that it is what the live database held:
+
+```sh
+rows "$GLASSHOUSE_DATABASE_URL" restored
+diff -r live restored && wc -l live/*     # no differences, and the counts you expect
+```
+
+**4. Run that release on the copy**: start the application against it, check that every verdict on `/readyz` is `ok` (the demo has a fourth, `projector`, which a local run does not start), and open Overview, Trades, Positions and Curves.
+
+Restoring onto Render itself (into the live database, or a new one swapped in by URL) has **not** been rehearsed. Until it has, the reset job is the rollback path for the demo, and the dump is the safety net for anything the reset cannot rebuild.
 
 ## Release-specific notes
 
 Only for releases a database may still have to cross. The demo is on v0.0.22, and notes for earlier releases are in this file's git history.
 
+- **One limit rule for each side of the book (December 2026, rules `f29f6028`, no new Morpholog release)**: a change of rules only, so deploy it in the order for a [model change](#model-changes). No fact changed shape. A rehearsal over the demo's 84 recorded changes decides every one the same way.
 - **v0.0.22 (migrations 033 to 035)**: `provision` runs the migrations and reshapes the indexes, in 2.8 s on the demo's ledger. Arithmetic became exact, so run `rehearse` on a copy of any kept ledger first and read every row that is not `same`.
 
 ## Model changes
 
 A change to a predicate's shape is not a migration: morpholog has no claim migration, so rows admitted under the old declaration are skew to the new binary (the named decode refuses them, the arity guard counts them). Every Glasshouse database today is fresh-`init` and the demo's nightly reset re-provisions, so a reshape costs nothing yet, but the usual order above is wrong for it: web's pre-deploy `provision` would run the app-schema migration (wiping the projections) while the running web instance's projector meets old-shaped rows and refuses (`projector` red on `/readyz` inside about fifteen seconds).
 
-**Order for a model change**: deploy the cron, run the one-off `seed --reset` (the governed schema is dropped and re-initialised at the new shape, then seeded and verified), then deploy web. Declare the window; there is no zero-downtime path across a reshape until upstream has a claim migration story.
+**Order for a model change**: [back up and prove the backup](#restore), deploy the cron, run the one-off `seed --reset` (the governed schema is dropped and re-initialised at the new shape, then seeded and verified), then deploy web. Declare the window; there is no zero-downtime path across a reshape until upstream has a claim migration story.

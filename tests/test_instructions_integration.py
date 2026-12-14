@@ -101,8 +101,8 @@ def call(at: Desk, tool: str, arguments: dict[str, Any] | None = None) -> Any:
 def test_the_walk_through_place_refuse_cancel_fit(desk: Desk) -> None:
     # 12:00 holds 20 MW of 25. An instruction for 4 MW takes 4 of the 5
     # left. A 2 MW trade would fit on the booked trades alone (22), and
-    # is refused because the room is held: by its own rule, with the
-    # instructed quantity against the room the trades leave.
+    # is refused because the room is held: with the 4 MW counted as if
+    # they filled, the bought side would reach 26.
     placed = call(desk, "place_instruction", instruction("WALK-1", 12, "4"))
     assert placed["accepted"], placed
     assert placed["actor"] == TRADER
@@ -110,13 +110,13 @@ def test_the_walk_through_place_refuse_cancel_fit(desk: Desk) -> None:
     refused = call(desk, "propose_trade", trade("WALK-T", 12, "2"))
     assert refused["accepted"] is False
     refusal = refused["refusal"]
-    assert refusal["rule"] == "room_not_held_by_instructions"  # not hour_within_limit
-    assert refusal["compared"] == {"op": "<=", "left": "4 MW", "right": "3 MW"}
+    assert refusal["rule"] == "hour_within_limit"
+    assert refusal["compared"] == {"op": "<=", "left": "26 MW", "right": "25 MW"}
     assert {b["var"]: b["value"] for b in refusal["witness"]}["h"] == hour(12).isoformat()
     # Asking first gives the same answer, and records nothing.
     would = call(desk, "explain_trade", trade("WALK-T", 12, "2"))
     assert would["admissible"] is False
-    assert would["refusal"]["rule"] == "room_not_held_by_instructions"
+    assert would["refusal"]["rule"] == "hour_within_limit"
 
     cancelled = call(desk, "cancel_instruction", {"instruction": "WALK-1"})
     assert cancelled["accepted"], cancelled
@@ -135,9 +135,9 @@ def test_the_walk_through_place_refuse_cancel_fit(desk: Desk) -> None:
     assert again["accepted"] is False
 
 
-def test_a_refusal_by_booked_trades_keeps_its_own_name(desk: Desk) -> None:
-    # 13:00 holds 20 MW. Six more is past the cap on trades alone: the
-    # older rule refuses, so a caller can tell the two causes apart.
+def test_a_trade_past_the_cap_with_nothing_held_shows_the_booked_figures(desk: Desk) -> None:
+    # 13:00 holds 20 MW and no instruction. Six more is past the cap on
+    # the booked trades alone, so the figures are theirs.
     refused = call(desk, "propose_trade", trade("NAME-T", 13, "6"))
     assert refused["refusal"]["rule"] == "hour_within_limit"
     assert refused["refusal"]["compared"]["left"] == "26 MW"
@@ -145,12 +145,12 @@ def test_a_refusal_by_booked_trades_keeps_its_own_name(desk: Desk) -> None:
 
 def test_an_instruction_that_does_not_fit_is_refused(desk: Desk) -> None:
     # 14:00 holds 20 MW: 5 MW of room. Three is held, then three more
-    # would make six instructed against five.
+    # would take the bought side to 26.
     assert call(desk, "place_instruction", instruction("FIT-1", 14, "3"))["accepted"]
     over = call(desk, "place_instruction", instruction("FIT-2", 14, "3"))
     assert over["accepted"] is False
     assert over["refusal"]["rule"] == "instruction_fits_under_limit"
-    assert over["refusal"]["compared"] == {"op": "<=", "left": "6 MW", "right": "5 MW"}
+    assert over["refusal"]["compared"] == {"op": "<=", "left": "26 MW", "right": "25 MW"}
     # The same id twice is refused as a duplicate, not as a limit.
     twice = call(desk, "place_instruction", instruction("FIT-1", 15, "1"))
     assert twice["refusal"]["rule"] == "instruction_is_new"
@@ -167,10 +167,11 @@ def test_open_instructions_are_never_set_against_the_other_side(desk: Desk) -> N
     assert call(desk, "place_instruction", instruction("NET-B", 15, "5"))["accepted"]
     one_more = call(desk, "place_instruction", instruction("NET-B2", 15, "1"))
     assert one_more["refusal"]["rule"] == "instruction_fits_under_limit"
-    # The sold side has its own room: 25 + 20 bought = 45 MW of sales.
+    # The sold side has its own room: 45 MW of sales would leave the book
+    # 25 MW sold, at the cap.
     assert call(desk, "place_instruction", instruction("NET-S2", 15, "35", "sell"))["accepted"]
     past_it = call(desk, "place_instruction", instruction("NET-S3", 15, "1", "sell"))
-    assert past_it["refusal"]["compared"] == {"op": "<=", "left": "46 MW", "right": "45 MW"}
+    assert past_it["refusal"]["compared"] == {"op": "<=", "left": "26 MW", "right": "25 MW"}
 
 
 def test_an_agent_may_not_instruct_even_with_the_right(desk: Desk) -> None:
@@ -214,9 +215,9 @@ def test_an_overdue_instruction_frees_its_room_when_its_time_passes(desk: Desk) 
     brief = instruction("LAPSE-1", 16, "5", valid_until=soon(4))
     assert call(desk, "place_instruction", brief)["accepted"]
     asked = call(desk, "explain_trade", trade("LAPSE-T", 16, "1"))
-    assert asked["refusal"]["rule"] == "room_not_held_by_instructions"
+    assert asked["refusal"]["rule"] == "hour_within_limit"
     held = call(desk, "propose_trade", trade("LAPSE-T", 16, "1"))
-    assert held["refusal"]["rule"] == "room_not_held_by_instructions"
+    assert held["refusal"]["rule"] == "hour_within_limit"
     time.sleep(4.5)
     (overdue,) = [r for r in call(desk, "list_instructions") if r["instruction"] == "LAPSE-1"]
     assert (overdue["status"], overdue["holding_mw"]) == ("overdue", "0")
