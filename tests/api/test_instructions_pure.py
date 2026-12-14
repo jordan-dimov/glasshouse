@@ -1,13 +1,9 @@
-"""The instruction read and request builder without a ledger: status and
-what is held from one fake read, and the mistakes a caller can make
-refused in words before anything is proposed.
-"""
+"""The instruction read without a ledger: status and what is held, from
+one fake read."""
 
 import datetime as dt
 from decimal import Decimal
 from typing import Any, override
-
-import pytest
 
 from glasshouse.api import instructions
 from glasshouse.commit import Moment, models
@@ -103,44 +99,3 @@ def test_a_book_is_narrowed_by_the_database_too() -> None:
     ledger = FakeMoment()
     instructions.list_instructions(ledger, org="acme-energy", book="hedge-de", now=NOW)
     assert ledger.asked == [("InstructionStanding", {"org": "acme-energy", "book": "hedge-de"})]
-
-
-FIELDS = {
-    "book": "spec-de",
-    "instruction": "I-1",
-    "market": "de-power",
-    "direction": "buy",
-    "quantity": "4",
-    "limit_price": "80",
-    "delivery_start": "2026-07-02T00:00:00+00:00",
-    "delivery_end": "2026-07-02T02:00:00+00:00",
-    "valid_until": "2026-07-01T18:00:00+00:00",
-}
-
-
-def test_a_well_formed_instruction_becomes_one_typed_request() -> None:
-    request = instructions.place_request(FIELDS, org="acme-energy", placed_on=NOW.date())
-    assert (request.org, request.quantity, request.placed_on) == (
-        "acme-energy",
-        Decimal("4"),
-        dt.date(2026, 7, 1),
-    )
-    assert request.valid_until == dt.datetime(2026, 7, 1, 18, tzinfo=dt.UTC)
-    assert request.TRANSFORMATION == "place_instruction"
-
-
-@pytest.mark.parametrize(
-    ("field", "bad", "says"),
-    [
-        ("quantity", "lots", "exact decimals"),
-        ("limit_price", "cheap", "exact decimals"),
-        ("quantity", "NaN", "exact decimals"),
-        ("limit_price", "86." + "1" * 29, "28 decimal places"),  # held as written, or refused
-        ("valid_until", "tomorrow", "RFC 3339"),
-        ("delivery_start", "2026-07-02T00:00:00", "offset from UTC"),  # naive: never guessed
-        ("valid_until", "2026-07-01T18:00:00", "offset from UTC"),
-    ],
-)
-def test_a_mistake_is_refused_in_words(field: str, bad: str, says: str) -> None:
-    with pytest.raises(ValueError, match=says):
-        instructions.place_request(FIELDS | {field: bad}, org="acme-energy", placed_on=NOW.date())

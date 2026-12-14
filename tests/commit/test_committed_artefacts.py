@@ -11,9 +11,10 @@ same discipline as the pinned checkpoint argv: a fact worth relying on is
 worth a test that does not need a database.
 """
 
+import json
 from pathlib import Path
 
-from glasshouse.commit import MODEL_HASH, VIEWS_FILE
+from glasshouse.commit import MODEL_FILE, MODEL_HASH, VIEWS_FILE
 from glasshouse.commit.morpholog_client import MORPHOLOG_VERSION
 from glasshouse.commit.rule_versions import RULE_VERSIONS
 
@@ -45,3 +46,8 @@ def test_the_rules_are_on_the_list_of_versions() -> None:
     # so a release missing its own would refuse its own database.
     assert MODEL_HASH in RULE_VERSIONS, "append the new MODEL_HASH to commit/rule_versions.py"
     assert len(set(RULE_VERSIONS)) == len(RULE_VERSIONS)
+
+
+def test_the_schema_the_doors_are_made_from_is_of_the_same_rules() -> None:
+    schema = json.loads(MODEL_FILE.with_name("morpholog_schema.json").read_text())
+    assert schema["hash"] == MODEL_HASH

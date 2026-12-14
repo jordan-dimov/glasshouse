@@ -29,6 +29,8 @@ ROOT = Path(__file__).resolve().parents[1] / "src" / "glasshouse"
 # new the trial adds must be listed in ADDED, whole.
 COUNTED = {
     "agents.py": [
+        "_Given",
+        "_tools",
         "ProposalOutcome",
         "WouldBe",
         "_capture",
@@ -51,6 +53,9 @@ COUNTED = {
         "reject_instruction",
     ],
     "cli.py": [
+        "_already_recorded",
+        "_facts",
+        "_offer_act",
         "_committed_or_exit",
         "_readable",
         "_iso_date",
@@ -69,7 +74,7 @@ COUNTED = {
     "api/fills.py": ["fill_request"],
     "api/instructions.py": ["place_request"],
 }
-ADDED: list[str] = []
+ADDED = ["acts/__init__.py"]
 
 
 def written(lines: list[str]) -> int:

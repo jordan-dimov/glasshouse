@@ -1,0 +1,196 @@
+# What the rulebook cannot say about an act: the words, the values a
+# caller may not choose, and the doors that offer it. What an act takes,
+# and in which unit, is the rulebook's: the loader refuses a repeat.
+
+[shared.parameters]
+org = "the organisation"
+book = "the book"
+market = "the market"
+mandate = "the mandate's id"
+agent = "the agent"
+model = "the model with its version, such as claude-opus-5-5"
+instruction = "the instruction's id, unique in the organisation"
+trade = "your identifier for the trade, unique in the organisation"
+counterparty = "who the trade is with"
+price = "per MWh, in the currency of the market"
+delivery_start = "when delivery starts, on the hour"
+delivery_end = "when delivery ends, on the hour, not included"
+
+[shared.choices]
+direction = ["buy", "sell"]
+side = ["buy", "sell", "both"]
+
+[capture_trade]
+doors = { agents = "propose_trade" }
+ask = { agents = "explain_trade" }
+fixed = { version = "{trade}/v1" }
+help = """
+Propose one fixed-price power trade. The rules accept it or refuse it; a
+refusal is a normal answer and names the rule. A refusal by
+`hour_within_limit` means the trade would take the book further past its
+limit on one side in some hour, counting what open instructions hold as
+if they filled. The trade takes the currency of the market (see
+list_markets); you do not state one. A market that has not been declared
+is refused."""
+parameters.trade_date = "the date the trade was struck, on or before delivery starts"
+
+[trade_under_mandate]
+doors = { agents = "trade_under_mandate" }
+ask = { agents = "explain_trade_under_mandate" }
+fixed = { version = "{trade}/v1", trade_date = "@today", model = "@model" }
+help = """
+Book one trade under a mandate you hold, with no person in the loop. The
+book and market are the mandate's. It is refused if the mandate is not
+approved, is suspended or has ended, if the model you run on is not the
+approved one, or if the trade falls outside any bound: side, largest
+order (MW), total energy in MWh (this trade's MW times its hours, added
+to every trade already booked under it), price band, delivery window. The
+book's position limit applies as for any trade. The trade date is today
+(UTC) and the model is the one your door reports: you state neither."""
+
+[propose_mandate]
+doors = { agents = "propose_mandate", command = "propose-mandate" }
+done = "mandate {mandate} proposed for {agent}"
+help = """
+Propose a standing mandate for an agent: one book and market, a side, the
+largest order, the most energy in all, a price band, a delivery window
+and an end. A person's act: it is refused for an agent, and for anyone
+who may not give mandates. It admits no trade until a different person
+approves it."""
+[propose_mandate.parameters]
+max_order = "the largest single order"
+max_volume = "the most energy it may trade in all"
+price_floor = "the lowest price per MWh"
+price_ceiling = "the highest price per MWh"
+deliver_from = "delivery no earlier than"
+deliver_until = "delivery no later than"
+valid_until = "when the mandate ends"
+
+[approve_mandate]
+doors = { agents = "approve_mandate", command = "approve-mandate" }
+done = "mandate {mandate} approved by {actor}"
+help = """
+Approve a proposed mandate as a second person. Refused if you proposed
+it, if you are an agent, or if it is already approved or suspended."""
+
+[suspend_mandate]
+doors = { agents = "suspend_mandate", command = "suspend-mandate" }
+done = "mandate {mandate} suspended by {actor}"
+help = """
+Suspend a mandate at once and for good: the next trade under it is
+refused. Anyone who may give mandates may do it, and so may the agent
+that holds it."""
+
+[record_agent_model]
+doors = { agents = "record_agent_model", command = "record-agent-model" }
+done = "{agent} runs on {model}, awaiting approval"
+help = """
+Record the model an agent runs on. It replaces the agent's last record
+and drops that approval, so the agent's mandates admit nothing until a
+different person approves the new one. Refused for an agent."""
+
+[approve_agent_model]
+doors = { agents = "approve_agent_model", command = "approve-agent-model" }
+done = "{agent} on {model} approved by {actor}"
+help = "Approve an agent's model record. Refused if you recorded it, or if you are an agent."
+
+[place_instruction]
+doors = { agents = "place_instruction" }
+fixed = { placed_on = "@today" }
+help = """
+Record an intention to buy or sell that has not happened yet, such as an
+order you are about to send to market. From now until it ends it holds
+room under the book's position limit, so no trade or other instruction
+can use that room. It is refused if it would not fit.
+
+Some books require approval by a second person: check the instruction's
+approval in list_instructions before acting on it. When the order fills
+in the market, the fill is recorded by the firm's reconciling service,
+not by you: it books the trade and frees the room the instruction held.
+Do not book the result with propose_trade, or it is counted twice."""
+[place_instruction.parameters]
+limit_price = "the worst price you accept, per MWh, in the currency of the market"
+valid_until = """when it expires: after that it is overdue and holds no room, \
+though it stays on the record as open until it is cancelled or its lapse is recorded"""
+
+[cancel_instruction]
+doors = { agents = "cancel_instruction" }
+help = """
+Cancel an instruction that has not ended (open or overdue). The room it
+held under the book's position limit is free again at once. Refused if it
+has already ended or you may not instruct in its book."""
+
+[lapse_overdue_instructions]
+doors = { agents = "lapse_overdue_instructions", command = "lapse-instructions" }
+done = "{lapsed} instruction(s) lapsed in {book}"
+help = """
+Record the lapse of every instruction in a book whose valid_until has
+passed, in one decision, and free the room each held. Instructions still
+valid are left alone. Refused when none has passed, or if you may not
+instruct in the book."""
+
+[approve_instruction]
+doors = { agents = "approve_instruction" }
+help = """
+Approve an open instruction as a second person. Refused if you do not
+hold the right to approve in its book, if you are the one who placed it,
+or if it is already approved or has ended."""
+
+[reject_instruction]
+doors = { agents = "reject_instruction" }
+help = """
+Turn an open instruction down as a second person. It ends and its room
+under the limit is free again. The same conditions as approving. (Whoever
+placed it withdraws it with cancel_instruction.)"""
+
+[set_position_limit]
+doors = { command = "set-limit" }
+done = "position limit for {book} in {org}: {cap} MW{was}"
+help = """
+Set a book's per-hour position limit (the cap on its net position in any
+delivery hour), or change the standing one; enforced by the ledger at
+capture and amendment."""
+parameters.cap = "the cap"
+
+[declare_agent]
+doors = { command = "declare-agent" }
+done = "{agent} is an agent in {org}"
+help = """
+Declare that an actor is an agent (an AI model or an algorithm). From
+then on it books nothing through the acts people use, only under a
+mandate."""
+
+[roll_business_date]
+doors = { command = "roll-business-date" }
+done = "business date for {org}: {date}"
+help = """
+Roll an organisation's business date forward. From then on its valuations
+use that day's official curves; the days before keep their curves and
+marks."""
+parameters.date = "the new business date, later than the current one"
+
+[record_fill]
+doors = { command = "record-fill" }
+fixed = { version = "{trade}/v1" }
+done = "fill {execution} booked as {trade}; {breaches}"
+help = """
+Record a fill the market reported against an instruction, and book its
+trade. A fill is booked even when it breaks a rule; the ledger records
+the breach with it."""
+[record_fill.parameters]
+execution = "the outside firm's identifier for the fill"
+quantity = "how much filled"
+trade_date = "the trade date"
+
+[answer_breach]
+doors = { command = "answer-breach" }
+done = "breach {kind} on {trade} answered: {decision}"
+help = """
+Answer a breach: what was decided and why. Needs the right to answer
+breaches, and is refused for the trader who placed the instruction behind
+it. An answer records the decision, not that it has been carried out."""
+[answer_breach.parameters]
+trade = "the trade the breach is on"
+kind = "limit, unapproved, after_end, price or overfill"
+decision = "accepted, unwind, cap_raised or disputed"
+note = "why, in words"

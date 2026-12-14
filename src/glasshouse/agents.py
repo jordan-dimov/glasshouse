@@ -45,15 +45,18 @@ log and says so with every answer.
 from __future__ import annotations
 
 import datetime as dt
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
-from typing import Literal
+from typing import Any, Literal
 
 import sqlalchemy as sa
 from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
-from pydantic import BaseModel, Field
+from mcp.server.mcpserver.tools.base import Tool
+from mcp.server.mcpserver.utilities.func_metadata import ArgModelBase, FuncMetadata
+from pydantic import BaseModel, Field, create_model
 
+from glasshouse.acts import OFFERS, Offer, UnreadableError, arguments
 from glasshouse.api import asof, business_day, instructions, mandates, queries, refusals
 from glasshouse.api import audit as audit_queries
 from glasshouse.api.routers.explain import flatten_rejection
@@ -68,10 +71,8 @@ from glasshouse.api.schemas import (
     Rejection,
 )
 from glasshouse.commit import GlasshouseClient, models, one_moment
-from glasshouse.commit.morpholog_client import envelopes, values
-from glasshouse.compute.terms import terms_version_id
+from glasshouse.commit.morpholog_client import envelopes
 from glasshouse.imports.report import why
-from glasshouse.imports.trades import capture_request
 from glasshouse.projections import catch_up
 
 INSTRUCTIONS = (
@@ -208,77 +209,6 @@ def _window(raw: str | None, name: str) -> dt.datetime | None:
         raise ToolError(f"{name}: {refused}") from refused
 
 
-def _capture(
-    desk: Desk,
-    book: str,
-    trade: str,
-    counterparty: str,
-    market: str,
-    direction: str,
-    quantity: str,
-    price: str,
-    delivery_start: str,
-    delivery_end: str,
-    trade_date: str,
-) -> models.CaptureTradeRequest:
-    """A trade tool's arguments as the one typed request a CSV row also
-    becomes. `explain_trade` and `propose_trade` both come through here,
-    so asking and proposing can never read a trade differently."""
-    fields = {
-        "book": book,
-        "trade": trade,
-        "counterparty": counterparty,
-        "market": market,
-        "direction": direction,
-        "quantity": quantity,
-        "price": price,
-        "delivery_start": delivery_start,
-        "delivery_end": delivery_end,
-        "trade_date": trade_date,
-    }
-    try:
-        return capture_request(fields, desk.org)
-    except ValueError as malformed:
-        # Not a refusal by the rules: the proposal could not be written
-        # down honestly (a quantity that is not a decimal, a time with no
-        # offset), so nothing was put to them.
-        raise ToolError(f"the trade could not be read: {malformed}") from malformed
-
-
-def _mandated(
-    at: Desk,
-    mandate: str,
-    trade: str,
-    counterparty: str,
-    direction: str,
-    quantity: str,
-    price: str,
-    delivery_start: str,
-    delivery_end: str,
-) -> models.TradeUnderMandateRequest:
-    """A mandated trade's arguments as its typed request. The trade date
-    is today and the model is the door's: neither is the agent's to say.
-    `explain_trade_under_mandate` and `trade_under_mandate` both come
-    through here."""
-    try:
-        return models.TradeUnderMandateRequest(
-            org=at.org,
-            mandate=mandate,
-            trade=trade,
-            counterparty=counterparty,
-            version=terms_version_id(trade, 1),
-            direction=direction,
-            quantity=values.parse_decimal(quantity),
-            price=values.parse_decimal(price),
-            delivery_start=offset_instant("delivery_start", delivery_start),
-            delivery_end=offset_instant("delivery_end", delivery_end),
-            trade_date=dt.datetime.now(dt.UTC).date(),
-            model=at.model or UNSTATED_MODEL,
-        )
-    except ValueError as malformed:
-        raise ToolError(f"the trade could not be read: {malformed}") from malformed
-
-
 class NotAnAgentError(ValueError):
     """The actor a door was asked to serve is not a declared agent."""
 
@@ -298,21 +228,6 @@ def require_declared_agent(client: GlasshouseClient, *, org: str, actor: str) ->
         )
 
 
-def offset_instant(name: str, raw: str) -> dt.datetime:
-    """An instant that carries its offset from UTC, as every governed
-    instant must (law 9). A time with no offset is the caller's mistake,
-    said in words, never read as UTC."""
-    try:
-        at = dt.datetime.fromisoformat(raw)
-    except ValueError:
-        raise ValueError(f"{name} is not an ISO 8601 instant: {raw!r}") from None
-    if at.tzinfo is None:
-        raise ValueError(
-            f"{name} must carry an offset from UTC, like 2026-12-01T00:00:00+00:00, got {raw!r}"
-        )
-    return at
-
-
 def _outcome(at: Desk, outcome: envelopes.Committed | envelopes.Rejected) -> ProposalOutcome:
     """The rules' answer to a proposal, as the data a tool returns: a
     refusal with its rule and figures, or the place in the audit history."""
@@ -328,11 +243,76 @@ def _outcome(at: Desk, outcome: envelopes.Committed | envelopes.Rejected) -> Pro
     return ProposalOutcome(accepted=True, actor=at.actor, transition_id=outcome.transition_id)
 
 
+class _Given(ArgModelBase, extra="forbid"):
+    """What an agent gives a tool. An argument the tool does not ask for
+    (an organisation, a model) is refused, never ignored."""
+
+
+def _tools(desk: Callable[[], Desk], offer: Offer) -> Iterator[Tool]:
+    """The tool that proposes an act and, where the act has one, the tool
+    that asks whether it would be accepted. Both read the arguments here,
+    so asking and proposing can never read a trade differently."""
+    asked: dict[str, Any] = {
+        p.name: (Literal[p.choices] if p.choices else str, Field(description=p.help))
+        for p in offer.given
+    }
+    given_model = create_model(offer.name, __base__=_Given, **asked)
+
+    def arguments_for(at: Desk, given: dict[str, str]) -> dict[str, object]:
+        try:
+            return arguments(offer, given, org=at.org, model=at.model or UNSTATED_MODEL)
+        except UnreadableError as malformed:
+            # Not a refusal by the rules: nothing was put to them.
+            raise ToolError(f"{offer.name} could not be read: {malformed}") from malformed
+
+    def propose(**given: str) -> ProposalOutcome:
+        at = desk()
+        args = arguments_for(at, given)
+        outcome = at.client.propose(offer.act, at.actor, args, explain_on_reject=True)
+        if isinstance(outcome, envelopes.Committed):
+            # The read tools answer from the projections: the agent's next
+            # read sees its own act whichever process runs the projector.
+            catch_up(at.client, at.engine)
+        return _outcome(at, outcome)
+
+    def ask(**given: str) -> WouldBe:
+        at = desk()
+        result = at.client.explain(offer.act, at.actor, arguments_for(at, given))
+        return WouldBe(
+            admissible=result.admissible,
+            actor=at.actor,
+            summary=None if result.admissible else why(result),
+            refusal=flatten_rejection(result.rejection),
+        )
+
+    def tool(name: str, words: str, fn: Callable[..., Any], answer: type[BaseModel]) -> Tool:
+        return Tool(
+            fn=fn,
+            name=name,
+            title=None,
+            description=words,
+            context_kwarg=None,
+            annotations=None,
+            parameters=given_model.model_json_schema(),
+            fn_metadata=FuncMetadata(arg_model=given_model, output_model=answer),
+            is_async=False,
+        )
+
+    yield tool(offer.name, offer.help, propose, ProposalOutcome)
+    if offer.ask:
+        words = (
+            f"Ask whether {offer.name} would be accepted now, and if not which rule would "
+            f"refuse it. Nothing is recorded. Arguments as for {offer.name}."
+        )
+        yield tool(offer.ask, words, ask, WouldBe)
+
+
 def build_server(desk: Callable[[], Desk]) -> MCPServer:
     """The server and its tools. `desk` is asked on every call, so the
     HTTP mount can hand over the client and engine the app's lifespan
     built after this server was constructed."""
-    server = MCPServer("glasshouse", instructions=INSTRUCTIONS)
+    acts = [tool for offer in OFFERS["agents"] for tool in _tools(desk, offer)]
+    server = MCPServer("glasshouse", instructions=INSTRUCTIONS, tools=acts)
 
     @server.tool()
     def list_trades(
@@ -422,94 +402,6 @@ def build_server(desk: Callable[[], Desk]) -> MCPServer:
         )
 
     @server.tool()
-    def explain_trade(
-        book: str,
-        trade: str,
-        counterparty: str,
-        market: str,
-        direction: Literal["buy", "sell"],
-        quantity: str,
-        price: str,
-        delivery_start: str,
-        delivery_end: str,
-        trade_date: str,
-    ) -> WouldBe:
-        """Ask whether a trade would be accepted, without proposing it.
-        Nothing is recorded. Arguments are as for propose_trade."""
-        at = desk()
-        request = _capture(
-            at,
-            book,
-            trade,
-            counterparty,
-            market,
-            direction,
-            quantity,
-            price,
-            delivery_start,
-            delivery_end,
-            trade_date,
-        )
-        result = at.client.explain(request.TRANSFORMATION, at.actor, request.to_args_named())
-        return WouldBe(
-            admissible=result.admissible,
-            actor=at.actor,
-            summary=None if result.admissible else why(result),
-            refusal=flatten_rejection(result.rejection),
-        )
-
-    @server.tool()
-    def propose_trade(
-        book: str,
-        trade: str,
-        counterparty: str,
-        market: str,
-        direction: Literal["buy", "sell"],
-        quantity: str,
-        price: str,
-        delivery_start: str,
-        delivery_end: str,
-        trade_date: str,
-    ) -> ProposalOutcome:
-        """Propose one fixed-price power trade. The rules accept it or
-        refuse it; a refusal is a normal answer and names the rule. A
-        refusal by `hour_within_limit` means the trade would take the
-        book further past its limit on one side in some hour, counting
-        what open instructions hold as if they filled.
-
-        trade: your identifier for it, unique in the organisation.
-        quantity: MW as decimal text ("2.5"). price: per MWh, as decimal
-        text, in the currency of the market (see list_markets); the
-        trade takes that currency, you do not state one. A market that
-        has not been declared is refused. delivery_start, delivery_end:
-        UTC instants on the hour with an offset
-        ("2026-07-01T12:00:00+00:00"); the end is exclusive.
-        trade_date: the ISO date the trade was struck, on or before
-        delivery starts."""
-        at = desk()
-        request = _capture(
-            at,
-            book,
-            trade,
-            counterparty,
-            market,
-            direction,
-            quantity,
-            price,
-            delivery_start,
-            delivery_end,
-            trade_date,
-        )
-        outcome = at.client.submit(request, actor=at.actor, explain_on_reject=True)
-        if isinstance(outcome, envelopes.Committed):
-            # The read tools answer from the projections: bring them up
-            # to this transition before returning, so the agent's next
-            # read sees its own trade whichever process runs the
-            # projector.
-            catch_up(at.client, at.engine)
-        return _outcome(at, outcome)
-
-    @server.tool()
     def list_mandates(mine_only: bool = False) -> list[Mandate]:
         """Agents' mandates: each one's book, market, side, largest
         order (MW), total energy (MWh) and how much of it is used, price band,
@@ -545,255 +437,6 @@ def build_server(desk: Callable[[], Desk]) -> MCPServer:
             )
             for row in rows
         ]
-
-    @server.tool()
-    def trade_under_mandate(
-        mandate: str,
-        trade: str,
-        counterparty: str,
-        direction: Literal["buy", "sell"],
-        quantity: str,
-        price: str,
-        delivery_start: str,
-        delivery_end: str,
-    ) -> ProposalOutcome:
-        """Book one trade under a mandate you hold, with no person in
-        the loop. The book and market are the mandate's. It is refused
-        if the mandate is not approved, is suspended or has ended, if the
-        model you run on is not the approved one, or if the trade falls
-        outside any bound: side, largest order (MW), total energy in MWh
-        (this trade's MW times its hours, added to every trade already
-        booked under it), price band, delivery window. The book's
-        position limit applies as for any trade.
-        The trade date is today (UTC) and the model is the one your
-        door reports: you state neither.
-
-        trade: your identifier, unique in the organisation. quantity: MW
-        as decimal text. price: per MWh as decimal text in the market's
-        currency. delivery_start, delivery_end: UTC instants on the hour
-        with an offset; the end is exclusive."""
-        at = desk()
-        request = _mandated(
-            at,
-            mandate,
-            trade,
-            counterparty,
-            direction,
-            quantity,
-            price,
-            delivery_start,
-            delivery_end,
-        )
-        outcome = at.client.submit(request, actor=at.actor, explain_on_reject=True)
-        if isinstance(outcome, envelopes.Committed):
-            catch_up(at.client, at.engine)
-        return _outcome(at, outcome)
-
-    @server.tool()
-    def explain_trade_under_mandate(
-        mandate: str,
-        trade: str,
-        counterparty: str,
-        direction: Literal["buy", "sell"],
-        quantity: str,
-        price: str,
-        delivery_start: str,
-        delivery_end: str,
-    ) -> WouldBe:
-        """Ask whether trade_under_mandate would accept this trade, now,
-        and if not which rule would refuse it. Nothing is recorded. The
-        answer holds for this moment only. Arguments as for
-        trade_under_mandate."""
-        at = desk()
-        request = _mandated(
-            at,
-            mandate,
-            trade,
-            counterparty,
-            direction,
-            quantity,
-            price,
-            delivery_start,
-            delivery_end,
-        )
-        result = at.client.explain(request.TRANSFORMATION, at.actor, request.to_args_named())
-        return WouldBe(
-            admissible=result.admissible,
-            actor=at.actor,
-            summary=None if result.admissible else why(result),
-            refusal=flatten_rejection(result.rejection),
-        )
-
-    @server.tool()
-    def propose_mandate(
-        mandate: str,
-        agent: str,
-        book: str,
-        market: str,
-        side: Literal["buy", "sell", "both"],
-        max_order: str,
-        max_volume: str,
-        price_floor: str,
-        price_ceiling: str,
-        deliver_from: str,
-        deliver_until: str,
-        valid_until: str,
-    ) -> ProposalOutcome:
-        """Propose a mandate for an agent: a person's act. It admits no
-        trade until a different person approves it. Refused if you are
-        an agent, or may not give mandates. max_order: the largest order,
-        MW as decimal text. max_volume: the most energy in all, MWh as
-        decimal text. price_floor, price_ceiling: per MWh. deliver_from,
-        deliver_until, valid_until: UTC instants with an offset."""
-        at = desk()
-        try:
-            request = models.ProposeMandateRequest(
-                org=at.org,
-                mandate=mandate,
-                agent=agent,
-                book=book,
-                market=market,
-                side=side,
-                max_order=values.parse_decimal(max_order),
-                max_volume=values.parse_decimal(max_volume),
-                price_floor=values.parse_decimal(price_floor),
-                price_ceiling=values.parse_decimal(price_ceiling),
-                deliver_from=offset_instant("deliver_from", deliver_from),
-                deliver_until=offset_instant("deliver_until", deliver_until),
-                valid_until=offset_instant("valid_until", valid_until),
-            )
-        except ValueError as malformed:
-            raise ToolError(f"the mandate could not be read: {malformed}") from malformed
-        return _outcome(at, at.client.submit(request, actor=at.actor, explain_on_reject=True))
-
-    @server.tool()
-    def approve_mandate(mandate: str) -> ProposalOutcome:
-        """Approve a proposed mandate as a second person. Refused if you
-        proposed it, if you are an agent, or if it is already approved
-        or suspended."""
-        at = desk()
-        request = models.ApproveMandateRequest(org=at.org, mandate=mandate)
-        return _outcome(at, at.client.submit(request, actor=at.actor, explain_on_reject=True))
-
-    @server.tool()
-    def suspend_mandate(mandate: str) -> ProposalOutcome:
-        """Suspend a mandate at once and for good: the next trade under
-        it is refused. Anyone who may give mandates may do it, and so may
-        the agent that holds it."""
-        at = desk()
-        request = models.SuspendMandateRequest(org=at.org, mandate=mandate)
-        return _outcome(at, at.client.submit(request, actor=at.actor, explain_on_reject=True))
-
-    @server.tool()
-    def record_agent_model(agent: str, model: str) -> ProposalOutcome:
-        """Record the model an agent runs on (name with version, such as
-        claude-opus-5-5). It replaces the agent's last record and drops
-        that approval, so the agent's mandates admit nothing until a
-        different person approves the new one. Refused for an agent."""
-        at = desk()
-        request = models.RecordAgentModelRequest(org=at.org, agent=agent, model=model)
-        return _outcome(at, at.client.submit(request, actor=at.actor, explain_on_reject=True))
-
-    @server.tool()
-    def approve_agent_model(agent: str, model: str) -> ProposalOutcome:
-        """Approve an agent's model record. Refused if you recorded it,
-        or if you are an agent."""
-        at = desk()
-        request = models.ApproveAgentModelRequest(org=at.org, agent=agent, model=model)
-        return _outcome(at, at.client.submit(request, actor=at.actor, explain_on_reject=True))
-
-    @server.tool()
-    def place_instruction(
-        book: str,
-        instruction: str,
-        market: str,
-        direction: Literal["buy", "sell"],
-        quantity: str,
-        limit_price: str,
-        delivery_start: str,
-        delivery_end: str,
-        valid_until: str,
-    ) -> ProposalOutcome:
-        """Record an intention to buy or sell that has not happened yet,
-        such as an order you are about to send to market. From now until
-        it ends it holds room under the book's position limit, so no
-        trade or other instruction can use that room. It is refused if
-        it would not fit.
-
-        instruction: your identifier for it, unique in the organisation.
-        quantity: MW as decimal text. limit_price: per MWh as decimal
-        text, in the currency of the market. delivery_start,
-        delivery_end: UTC instants on the hour with an offset; the end is
-        exclusive. valid_until: a UTC instant with an offset; after it
-        the instruction is overdue and holds no room, though it stays on
-        the record as open until it is cancelled or its lapse is
-        recorded.
-
-        Some books require approval by a second person: check the
-        instruction's approval in list_instructions before acting on it.
-        When the order fills in the market, the fill is recorded by the
-        firm's reconciling service, not by you: it books the trade and
-        frees the room the instruction held. Do not book the result with
-        propose_trade, or it is counted twice."""
-        at = desk()
-        try:
-            request = instructions.place_request(
-                {
-                    "book": book,
-                    "instruction": instruction,
-                    "market": market,
-                    "direction": direction,
-                    "quantity": quantity,
-                    "limit_price": limit_price,
-                    "delivery_start": delivery_start,
-                    "delivery_end": delivery_end,
-                    "valid_until": valid_until,
-                },
-                org=at.org,
-                placed_on=dt.datetime.now(dt.UTC).date(),
-            )
-        except ValueError as malformed:
-            raise ToolError(f"the instruction could not be read: {malformed}") from malformed
-        return _outcome(at, at.client.submit(request, actor=at.actor, explain_on_reject=True))
-
-    @server.tool()
-    def cancel_instruction(instruction: str) -> ProposalOutcome:
-        """Cancel an instruction that has not ended (open or overdue).
-        The room it held under the book's position limit is free again
-        at once. Refused if it has already ended or you may not instruct
-        in its book."""
-        at = desk()
-        request = models.CancelInstructionRequest(org=at.org, instruction=instruction)
-        return _outcome(at, at.client.submit(request, actor=at.actor, explain_on_reject=True))
-
-    @server.tool()
-    def lapse_overdue_instructions(book: str) -> ProposalOutcome:
-        """Record the lapse of every instruction in a book whose
-        valid_until has passed, in one decision, and free the room each
-        held. Instructions still valid are left alone. Refused when
-        none has passed, or if you may not instruct in the book."""
-        at = desk()
-        request = models.LapseOverdueInstructionsRequest(org=at.org, book=book)
-        return _outcome(at, at.client.submit(request, actor=at.actor, explain_on_reject=True))
-
-    @server.tool()
-    def approve_instruction(instruction: str) -> ProposalOutcome:
-        """Approve an open instruction as a second person. Refused if you
-        do not hold the right to approve in its book, if you are the one
-        who placed it, or if it is already approved or has ended."""
-        at = desk()
-        request = models.ApproveInstructionRequest(org=at.org, instruction=instruction)
-        return _outcome(at, at.client.submit(request, actor=at.actor, explain_on_reject=True))
-
-    @server.tool()
-    def reject_instruction(instruction: str) -> ProposalOutcome:
-        """Turn an open instruction down as a second person. It ends and
-        its room under the limit is free again. The same conditions as
-        approving. (Whoever placed it withdraws it with
-        cancel_instruction.)"""
-        at = desk()
-        request = models.RejectInstructionRequest(org=at.org, instruction=instruction)
-        return _outcome(at, at.client.submit(request, actor=at.actor, explain_on_reject=True))
 
     @server.tool()
     def list_instructions(book: str | None = None, open_only: bool = False) -> list[InstructionRow]:
