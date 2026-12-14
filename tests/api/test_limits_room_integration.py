@@ -18,7 +18,7 @@ from glasshouse.api import instructions, limits, queries
 from glasshouse.api.app import create_app
 from glasshouse.commit import GlasshouseClient, Moment, envelopes, models
 from glasshouse.commit.morpholog_client import values
-from glasshouse.projections import catch_up
+from glasshouse.projections import accumulate, catch_up
 from glasshouse.seed import ORG
 from tests.support import BINARY, DB, committed, needs_live_stack, now, seeded_ledger
 
@@ -210,7 +210,7 @@ def test_the_largest_and_smallest_quantities_add_up_as_the_ledger_adds_them(
 ) -> None:
     # The ledger takes 29 digits and 28 decimal places, so one book can
     # hold figures 56 digits apart. Python keeps 28 unless told not to.
-    client, _ = desk
+    client, engine = desk
     hour = 3
 
     def capture(trade: str, side: str, mw: Decimal) -> models.CaptureTradeRequest:
@@ -264,3 +264,13 @@ def test_the_largest_and_smallest_quantities_add_up_as_the_ledger_adds_them(
     assert Fraction(line.peak_mw) + Fraction(line.held_mw) == used
     assert Fraction(line.room_mw) == Fraction(compared.right.amount) - used
     assert str(line.held_mw) == "3E-28"
+
+    # The positions table adds up the same trades, and so does the replay
+    # that `glasshouse verify` compares it with.
+    catch_up(client, engine)
+    start = DAY + hour * HOUR
+    (row,) = queries.list_positions(engine, org=ORG, book="spec-gb", start=start, end=start + HOUR)
+    assert Fraction(row.net_mw) == Fraction(line.peak_mw)
+    key = (ORG, "spec-gb", "gb-power", start)
+    (replayed,) = [r for r in accumulate(client)["position_hour"] if r[:4] == key]
+    assert replayed[4] == row.net_mw

@@ -49,6 +49,7 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from glasshouse.commit import GlasshouseClient, envelopes, models
+from glasshouse.commit.decimals import exact_sums
 from glasshouse.logging import get_logger
 from glasshouse.projections.tables import (
     blotter_trade,
@@ -321,11 +322,12 @@ def terms_delta(
     Pure, and the one place position arithmetic lives."""
     sign = SIGNS[identity.direction]
     by_hour: dict[dt.datetime, Decimal] = {}
-    for hour in _hours(new.delivery_start, new.delivery_end):
-        by_hour[hour] = by_hour.get(hour, Decimal(0)) + sign * new.quantity
-    if prior is not None:
-        for hour in _hours(prior.delivery_start, prior.delivery_end):
-            by_hour[hour] = by_hour.get(hour, Decimal(0)) - sign * prior.quantity
+    with exact_sums():
+        for hour in _hours(new.delivery_start, new.delivery_end):
+            by_hour[hour] = by_hour.get(hour, Decimal(0)) + sign * new.quantity
+        if prior is not None:
+            for hour in _hours(prior.delivery_start, prior.delivery_end):
+                by_hour[hour] = by_hour.get(hour, Decimal(0)) - sign * prior.quantity
     return tuple(
         PositionDelta(identity.org, identity.book, identity.market, hour, delta)
         for hour, delta in sorted(by_hour.items())
@@ -433,9 +435,10 @@ def _merged(deltas: Iterable[PositionDelta]) -> list[PositionDelta]:
     same hour twice (a capture and an amendment of one trade in one
     `transact`) must reach the upsert as one row."""
     by_key: dict[tuple[str, str, str, dt.datetime], Decimal] = {}
-    for delta in deltas:
-        key = (delta.org, delta.book, delta.market, delta.period_start)
-        by_key[key] = by_key.get(key, Decimal(0)) + delta.delta_mw
+    with exact_sums():
+        for delta in deltas:
+            key = (delta.org, delta.book, delta.market, delta.period_start)
+            by_key[key] = by_key.get(key, Decimal(0)) + delta.delta_mw
     return [PositionDelta(*key, mw) for key, mw in sorted(by_key.items()) if mw != 0]
 
 
@@ -676,10 +679,11 @@ def replay(
                 terms, amendment.prior_version, at, tid, actor
             )
             deltas.extend(moved)
-        for delta in _merged(deltas):
-            key = (delta.org, delta.book, delta.market, delta.period_start)
-            net = positions[key][0] if key in positions else Decimal(0)
-            positions[key] = (net + delta.delta_mw, tid)
+        with exact_sums():
+            for delta in _merged(deltas):
+                key = (delta.org, delta.book, delta.market, delta.period_start)
+                net = positions[key][0] if key in positions else Decimal(0)
+                positions[key] = (net + delta.delta_mw, tid)
         for valuation in fold.valuations:
             valuations[
                 valuation.org, valuation.trade, valuation.curve_version, valuation.terms_version

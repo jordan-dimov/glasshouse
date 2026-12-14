@@ -6,6 +6,7 @@ import datetime as dt
 import re
 from collections import defaultdict
 from decimal import Decimal
+from fractions import Fraction
 
 import pytest
 from hypothesis import given
@@ -455,3 +456,24 @@ def test_every_predicate_the_rules_declare_is_projected_or_deliberately_ignored(
     derived = set(re.findall(r"^derived (\w+)\(", text, re.MULTILINE))
     assert PROJECTED.isdisjoint(IGNORED)
     assert declared - derived == PROJECTED | IGNORED
+
+
+def test_an_amendment_of_extreme_quantities_loses_no_digit() -> None:
+    # 10^28 MW cut to 10^-28: 57 digits apart, and the ledger takes both.
+    start = dt.datetime(2026, 7, 1, tzinfo=dt.UTC)
+    identity = models.TradeCapturedClaim("acme", "spec-de", "T-1", "cp", "de-power", "buy")
+
+    def version(number: int, mw: str) -> models.TradeTermsClaim:
+        return models.TradeTermsClaim(
+            "acme",
+            "T-1",
+            f"T-1/v{number}",
+            Decimal(mw),
+            Decimal("90"),
+            start,
+            start + dt.timedelta(hours=1),
+            dt.date(2026, 1, number),
+        )
+
+    (delta,) = terms_delta(identity, version(1, "1E+28"), version(2, "1E-28"))
+    assert Fraction(delta.delta_mw) == Fraction(1, 10**28) - 10**28
