@@ -130,7 +130,8 @@ AMENDMENT_EFFECTIVE = AS_OF
 # The official German curve: 24 hourly prices, 70 EUR/MWh at midnight
 # rising by one each hour - dull on purpose, so every mark is checkable by eye.
 CURVE = PriceCurve(
-    tuple((DAY + dt.timedelta(hours=hour), Decimal(str(70 + hour))) for hour in range(24))
+    tuple((DAY + dt.timedelta(hours=hour), Decimal(str(70 + hour))) for hour in range(24)),
+    minutes=60,
 )
 
 # The Tuesday correction: hours 08-11 revised up by 3 EUR, every other
@@ -141,7 +142,8 @@ CORRECTED_CURVE = PriceCurve(
     tuple(
         (DAY + dt.timedelta(hours=hour), Decimal(str(70 + hour + (3 if 8 <= hour < 12 else 0))))
         for hour in range(24)
-    )
+    ),
+    minutes=60,
 )
 
 # The British curve: 48 half-hourly prices, 60 GBP/MWh at midnight rising

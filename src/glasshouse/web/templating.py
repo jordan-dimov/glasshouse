@@ -99,7 +99,7 @@ RULES_IN_PLAIN_WORDS = {
     "may_capture_trade": "This name is not allowed to enter trades in that book.",
     "may_amend_trade": "This name is not allowed to change trades in that book.",
     "may_register_curve": "This name is not allowed to enter prices for that market.",
-    "market_has_a_currency": "That market has not been set up yet.",
+    "market_is_declared": "That market has not been set up yet.",
     "trade_is_new": "A trade with this id is already in the book.",
     "terms_version_is_new": "This version of the trade's terms already exists.",
     "curve_version_is_new": "A curve version with this name already exists.",

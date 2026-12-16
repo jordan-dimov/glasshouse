@@ -68,7 +68,8 @@ def _day_curve(day: dt.datetime, base: int = 80) -> PriceCurve:
     later day's curve still prices the trade (and prices it differently)."""
     shift = (day - DAY_ONE).days * 5
     return PriceCurve(
-        tuple((DAY_ONE + dt.timedelta(hours=h), Decimal(str(base + shift + h))) for h in range(48))
+        tuple((DAY_ONE + dt.timedelta(hours=h), Decimal(str(base + shift + h))) for h in range(48)),
+        minutes=60,
     )
 
 

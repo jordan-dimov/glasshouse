@@ -24,7 +24,7 @@ from __future__ import annotations
 import datetime as dt
 from decimal import Decimal
 
-from glasshouse.compute.curves import CurveError, PriceCurve, starts_a_period
+from glasshouse.compute.curves import CurveError, PriceCurve, delivery_periods, starts_a_period
 
 
 class ValuationError(ValueError):
@@ -58,18 +58,17 @@ def mark_to_market(
                 f"delivery {name} is not where a {curve.minutes}-minute period starts: "
                 f"{at.isoformat()}"
             )
+    delivery_start, delivery_end = (at.astimezone(dt.UTC) for at in (delivery_start, delivery_end))
     if delivery_end <= delivery_start:
         raise ValuationError("delivery end must follow delivery start")
 
     total = Decimal(0)
-    period = delivery_start
-    while period < delivery_end:
+    for period in delivery_periods(delivery_start, delivery_end, curve.step):
         try:
             curve_price = curve.price_at(period)
         except CurveError as exc:
             raise ValuationError(f"curve does not cover the delivery period: {exc}") from exc
         total += curve_price - price
-        period += curve.step
     # Exact for 60, 30 and 15 minutes: 1, 0.5 and 0.25.
     hours_per_period = Decimal(curve.minutes) / 60
     return DIRECTION_SIGN[direction] * quantity_mw * hours_per_period * total

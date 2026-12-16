@@ -28,8 +28,7 @@ _PREDICATES = (
     "OfficialCurve",
     "CurveSupersedes",
     "TradeValued",
-    "MarketCurrency",
-    "MarketPeriod",
+    "Market",
 )
 
 
@@ -52,7 +51,7 @@ class CurveIntegrityError(RuntimeError):
 
 
 class _Snapshot:
-    """The six curve-relevant predicates decoded from ONE named read -
+    """The five curve-relevant predicates decoded from ONE named read -
     one ledger snapshot, whatever commits mid-render."""
 
     def __init__(self, client: GlasshouseClient) -> None:
@@ -72,20 +71,10 @@ class _Snapshot:
             for row in rows
             if row.predicate == "CurveSupersedes"
         ]
-        self.currencies = {
-            (claim.org, claim.market): claim.currency
+        self.markets = {
+            (claim.org, claim.market): claim
             for claim in (
-                models.MarketCurrencyClaim.from_named(row.args)
-                for row in rows
-                if row.predicate == "MarketCurrency"
-            )
-        }
-        self.minutes = {
-            (claim.org, claim.market): int(claim.minutes)
-            for claim in (
-                models.MarketPeriodClaim.from_named(row.args)
-                for row in rows
-                if row.predicate == "MarketPeriod"
+                models.MarketClaim.from_named(row.args) for row in rows if row.predicate == "Market"
             )
         }
         self.valued = [
@@ -120,8 +109,11 @@ def list_curve_versions(
     superseded_by = {e.prior_version: e.new_version for e in edges}
     marks = [m for m in snapshot.valued if m.org == org]
 
+    if not registered:
+        return []
+    declared = snapshot.markets[org, market]  # or no curve could be registered
+    minutes = int(declared.minutes)
     versions = []
-    minutes = snapshot.minutes[org, market] if registered else 0
     for claim in sorted(registered, key=lambda c: c.version):
         verdict: Literal["ok", "mismatch", "missing"]
         try:
@@ -143,7 +135,7 @@ def list_curve_versions(
             CurveVersion(
                 version=claim.version,
                 as_of=claim.as_of,
-                currency=snapshot.currencies[org, market],
+                currency=declared.currency,
                 delivery_minutes=minutes,
                 status=status,
                 payload_hash=claim.payload_hash,
@@ -211,9 +203,11 @@ def curve_diff(
             f"{compare!r} (as of {by_version[compare].as_of.isoformat()}) describe "
             "different business dates; a correction comparison needs one date"
         )
+    declared = snapshot.markets[org, market]
+    minutes = int(declared.minutes)
     try:
-        base_curve = store.load(org=org, version=base, minutes=snapshot.minutes[org, market])
-        compare_curve = store.load(org=org, version=compare, minutes=snapshot.minutes[org, market])
+        base_curve = store.load(org=org, version=base, minutes=minutes)
+        compare_curve = store.load(org=org, version=compare, minutes=minutes)
     except StoreError as absent:
         raise CurveIntegrityError(
             f"a registered payload is missing for {org}/{market}: {absent}. "
@@ -230,7 +224,7 @@ def curve_diff(
         market=market,
         base=base,
         compare=compare,
-        currency=snapshot.currencies[org, market],
+        currency=declared.currency,
         periods=_diff_periods(base_curve, compare_curve),
         base_marks=sorted(
             (

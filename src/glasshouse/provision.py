@@ -43,7 +43,7 @@ from alembic.config import Config
 from psycopg.errors import DependentObjectsStillExist
 
 from alembic import command
-from glasshouse.commit import MODEL_FILE, GlasshouseClient, apply_views, models
+from glasshouse.commit import MODEL_FILE, GlasshouseClient, apply_views
 from glasshouse.commit.morpholog_client import envelopes
 from glasshouse.commit.morpholog_client.envelopes import (
     LeastPrivilege,
@@ -158,25 +158,6 @@ def fit_check(client: GlasshouseClient) -> envelopes.CheckReport:
     return report
 
 
-def check_markets_have_periods(client: GlasshouseClient) -> None:
-    """Refuse a ledger from before markets declared a delivery period
-    (#116). Its facts still fit the rules one by one, so `fit_check`
-    passes it, but nothing in it says how long a period is: positions and
-    values could not be worked out from it."""
-    periods = {(claim.org, claim.market) for claim in client.read(models.MarketPeriodClaim)}
-    without = sorted(
-        f"{claim.market} ({claim.org})"
-        for claim in client.read(models.MarketCurrencyClaim)
-        if (claim.org, claim.market) not in periods
-    )
-    if without:
-        raise ProvisionError(
-            "this ledger was written before markets declared the length of their delivery "
-            f"periods, and these have none: {', '.join(without)}. There is no upgrade path; "
-            "re-seed with `seed --reset`, which wipes it (docs/development.md, Upgrading)"
-        )
-
-
 def alembic_config(database_url: str, *, ini: Path = ALEMBIC_INI) -> Config:
     """The Alembic configuration, refused loudly when the bundle is
     absent: provisioning runs from the source checkout or the Docker
@@ -247,7 +228,6 @@ def run_provision(
     # The schema is current; now the programme must fit what the ledger
     # holds, before any index is planned for it or any write resumes.
     fit_check(client)
-    check_markets_have_periods(client)
     command.upgrade(bundle, "head")
     # `init` lays down the schema but not the managed indexes, and a
     # migration can rekey every one of them (v0.0.12's 017 did), so the

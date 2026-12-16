@@ -111,7 +111,8 @@ def history(morpholog: GlasshouseClient, engine: sa.Engine) -> tuple[int, str]:
         tuple(
             (T0 + dt.timedelta(hours=i), p)
             for i, p in enumerate(map(Decimal, ["90", "88", "86.25"]))
-        )
+        ),
+        minutes=60,
     )
     assert isinstance(
         register_curve_version(
@@ -142,7 +143,7 @@ def history(morpholog: GlasshouseClient, engine: sa.Engine) -> tuple[int, str]:
             as_of=AS_OF,
             prior_version="crv-v1",
             new_version="crv-v2",
-            curve=PriceCurve(tuple((start, price + 1) for start, price in v1.periods)),
+            curve=PriceCurve(tuple((start, price + 1) for start, price in v1.periods), minutes=60),
         ),
         Committed,
     )

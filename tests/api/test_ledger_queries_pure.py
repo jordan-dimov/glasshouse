@@ -24,7 +24,8 @@ T0 = dt.datetime(2026, 7, 1, tzinfo=dt.UTC)
 
 def _curve(start_hour: int, prices: list[str]) -> PriceCurve:
     return PriceCurve(
-        tuple((T0 + dt.timedelta(hours=start_hour + i), Decimal(p)) for i, p in enumerate(prices))
+        tuple((T0 + dt.timedelta(hours=start_hour + i), Decimal(p)) for i, p in enumerate(prices)),
+        minutes=60,
     )
 
 

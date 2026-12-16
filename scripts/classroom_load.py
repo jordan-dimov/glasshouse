@@ -401,10 +401,9 @@ def _binary_version(client: GlasshouseClient) -> str:
 
 
 # One grant of grant authority to the organisation's delegate (admitted
-# by establish_organisation), a market (its currency and its delivery
-# period), one capture grant, and ten captures (TradeCaptured plus
-# TradeTerms each) per filler organisation.
-CLAIMS_PER_FILLER = 1 + 2 + 1 + 10 * 2
+# by establish_organisation), a market, one capture grant, and ten
+# captures (TradeCaptured plus TradeTerms each) per filler organisation.
+CLAIMS_PER_FILLER = 1 + 1 + 1 + 10 * 2
 
 
 def _warm(_: int) -> None:

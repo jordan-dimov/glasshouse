@@ -20,7 +20,9 @@ from glasshouse.compute.store import CurveStore
 from tests.support import fake_binary
 
 START = dt.datetime(2026, 7, 1, tzinfo=dt.UTC)
-CURVE = PriceCurve(tuple((START + dt.timedelta(hours=h), Decimal("70")) for h in range(24)))
+CURVE = PriceCurve(
+    tuple((START + dt.timedelta(hours=h), Decimal("70")) for h in range(24)), minutes=60
+)
 
 
 @dataclass

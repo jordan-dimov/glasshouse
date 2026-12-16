@@ -20,6 +20,7 @@ the Balancing and Settlement Code.
 """
 
 import datetime as dt
+from dataclasses import replace
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 
@@ -206,3 +207,69 @@ def test_british_energy_agrees_with_the_code_on_the_short_and_the_long_day() -> 
         )
         # One pound a MWh under the curve, so the value is the energy.
         assert value == gb.mw_to_mwh(Decimal("10"), gb.period_count(day))
+
+
+# The two British days with a clock change. Every price is different, so
+# a period skipped, counted twice or given another's price shows.
+CLOCK_CHANGES = pytest.mark.parametrize(
+    ("day", "periods"), [(dt.date(2026, 3, 29), 46), (dt.date(2026, 10, 25), 50)]
+)
+
+
+def _in_london(at: dt.datetime) -> dt.datetime:
+    """The same instant, as a British desk writes it."""
+    return at.astimezone(LONDON)
+
+
+def _worth(start: dt.datetime, end: dt.datetime, curve: PriceCurve) -> Decimal:
+    return mark_to_market(
+        direction="buy",
+        quantity_mw=Decimal("10"),
+        price=Decimal("80"),
+        delivery_start=start,
+        delivery_end=end,
+        curve=curve,
+    )
+
+
+@CLOCK_CHANGES
+def test_times_in_a_named_zone_mean_the_instants_they_name(day: dt.date, periods: int) -> None:
+    starts = [period.start for period in gb.settlement_periods(day)]
+    assert len(starts) == periods
+    prices = [Decimal(80 + n) for n in range(periods)]
+    in_utc = PriceCurve(tuple(zip(starts, prices, strict=True)), 30)
+    local = PriceCurve(tuple((_in_london(s), p) for s, p in zip(starts, prices, strict=True)), 30)
+    assert (local, local.end) == (in_utc, in_utc.end)
+    assert local.payload_hash() == in_utc.payload_hash()
+
+    midnight, next_midnight = (
+        dt.datetime.combine(d, dt.time(), LONDON) for d in (day, day + dt.timedelta(days=1))
+    )
+    # 10 MW for half an hour each, 0, 1, 2 ... above the strike.
+    by_hand = Decimal(10) * Decimal("0.5") * sum(range(periods))
+    assert _worth(midnight, next_midnight, local) == by_hand
+    assert _worth(midnight, next_midnight, in_utc) == by_hand
+    assert _worth(starts[0], in_utc.end, local) == by_hand
+    # Each half-hour on its own, the repeated ones included.
+    for n, start in enumerate(starts):
+        end = start + dt.timedelta(minutes=30)
+        assert local.price_at(_in_london(start)) == prices[n]
+        assert _worth(_in_london(start), _in_london(end), local) == Decimal(5) * n
+
+
+@CLOCK_CHANGES
+def test_a_position_read_back_in_local_time_keeps_its_periods(day: dt.date, periods: int) -> None:
+    # What the projector does with terms the database returned in the
+    # session's own time zone.
+    identity = models.TradeCapturedClaim("acme", "spec-gb", "G-1", "cp", "gb-power", "buy")
+    terms = _british_trade(day)
+    local = replace(
+        terms,
+        delivery_start=_in_london(terms.delivery_start),
+        delivery_end=_in_london(terms.delivery_end),
+    )
+    opened = terms_delta(identity, None, local, minutes=30)
+    assert opened == terms_delta(identity, None, terms, minutes=30)
+    assert len(opened) == periods
+    # The same terms against themselves move nothing, in either spelling.
+    assert terms_delta(identity, local, terms, minutes=30) == ()

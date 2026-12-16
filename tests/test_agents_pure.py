@@ -195,22 +195,14 @@ def test_the_markets_come_with_their_currency_and_delivery_period(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     markets = [
-        models.MarketCurrencyClaim(org=org, market=market, currency=currency)
-        for org, market, currency in (
-            ("acme-energy", "gb-power", "GBP"),
-            ("acme-energy", "de-power", "EUR"),
-            ("someone-else", "pl-power", "PLN"),
+        models.MarketClaim(org=org, market=market, currency=currency, minutes=Decimal(minutes))
+        for org, market, currency, minutes in (
+            ("acme-energy", "gb-power", "GBP", 30),
+            ("acme-energy", "de-power", "EUR", 60),
+            ("someone-else", "pl-power", "PLN", 15),
         )
     ]
-    periods = [
-        models.MarketPeriodClaim(org=org, market=market, minutes=Decimal(minutes))
-        for org, market, minutes in (
-            ("acme-energy", "gb-power", 30),
-            ("acme-energy", "de-power", 60),
-            ("someone-else", "de-power", 15),
-        )
-    ]
-    monkeypatch.setattr(agents, "one_moment", ledger_holding(*markets, *periods))
+    monkeypatch.setattr(agents, "one_moment", ledger_holding(*markets))
     assert call(desk(), "list_markets").structured_content == {
         "result": [
             {"market": "de-power", "currency": "EUR", "delivery_minutes": 60},

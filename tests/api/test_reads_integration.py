@@ -80,7 +80,8 @@ def seeded() -> sa.Engine:
         tuple(
             (T0 + dt.timedelta(hours=i), p)
             for i, p in enumerate(map(Decimal, ["90", "88", "86.25"]))
-        )
+        ),
+        minutes=60,
     )
     assert isinstance(
         register_curve_version(
@@ -106,7 +107,8 @@ def seeded() -> sa.Engine:
         tuple(
             (T0 + dt.timedelta(hours=i), p)
             for i, p in enumerate(map(Decimal, ["89", "87", "86.25"]))
-        )
+        ),
+        minutes=60,
     )
     assert isinstance(
         correct_curve_version(
@@ -143,7 +145,8 @@ def seeded() -> sa.Engine:
                 tuple(
                     (T0 + dt.timedelta(hours=i), p)
                     for i, p in enumerate(map(Decimal, ["88", "86.5", "86.25"]))
-                )
+                ),
+                minutes=60,
             ),
         ),
         Committed,

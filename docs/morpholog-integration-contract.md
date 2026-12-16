@@ -75,7 +75,7 @@ If `MODEL_HASH` did not move, the deploy is the ordinary one. If it did, follow 
 
 **Currency is a fact, not a unit.** A Morpholog unit is fixed where a field is declared, so one field cannot be euros on one row and pounds on the next. A market declares its currency once, and `admit_valuation` looks it up.
 
-**The length of a delivery period is a fact.** A market declares it once, in minutes (`MarketPeriod`: 60, 30 or 15). It is a number rather than a duration, because an invariant that does arithmetic on time leaves the compiled route, and it is its own fact so that each claim says one thing. Whether an instant starts a period is arithmetic (`starts_a_period`: minutes since 1970, remainder nought). It is not a lookup in a grid of periods: `periods(...)` takes a step written in the rule file, so it would need one branch per length, and a year of half-hours is 17,568 points, past the size the strict check allows.
+**So is the length of a delivery period**, in minutes (60, 30 or 15). It is a number rather than a duration, because an invariant that does arithmetic on time leaves the compiled route. It sits in the same claim as the currency (`Market`): the two are declared together and never change, so one claim is what makes a market with only half of them impossible. Whether an instant starts a period is arithmetic (`starts_a_period`: minutes since 1970, remainder nought). It is not a lookup in a grid of periods: `periods(...)` takes a step written in the rule file, so it would need one branch per length, and a year of half-hours is 17,568 points, past the size the strict check allows.
 
 **Power and energy.** There are no compound units. A mandate's energy is `(quantity / 1 MW) * hours * 1 MWh`.
 

@@ -14,14 +14,14 @@ from alembic import command
 from glasshouse import cli
 from glasshouse.api import health
 from glasshouse.api.deps import build_client, build_engine
-from glasshouse.commit import MODEL_FILE, Committed
+from glasshouse.commit import Committed
 from glasshouse.commit.morpholog_client import Morpholog
 from glasshouse.compute.store import engine_url
 from glasshouse.compute.store import metadata as payload_metadata
 from glasshouse.config import get_settings
 from glasshouse.projections.tables import metadata as projection_metadata
 from glasshouse.provision import alembic_config
-from tests.support import BINARY, DB, login_role, needs_live_stack
+from tests.support import BINARY, DB, needs_live_stack
 
 pytestmark = needs_live_stack
 
@@ -75,34 +75,28 @@ def test_a_ledger_from_before_delivery_periods_is_refused_and_left_alone(
     monkeypatch.setenv("GLASSHOUSE_DATABASE_URL", DB)
     _bare_database()
     # The read tables as the release before #116 left them, and a market
-    # declared by rules that recorded no delivery period.
+    # declared as that release did: a currency and no delivery period.
     command.upgrade(alembic_config(DB), "0006")
-    rules = MODEL_FILE.read_text()
-    for now, then in (
-        (
-            "declare_market(org, market, currency, minutes):",
-            "declare_market(org, market, currency):",
-        ),
-        ("    admit MarketPeriod(org, market, minutes)\n", ""),
-    ):
-        assert rules.count(now) == 1
-        rules = rules.replace(now, then)
     earlier = tmp_path / "earlier.morph"
-    earlier.write_text(rules)
+    earlier.write_text(
+        "program earlier\n\n"
+        "predicate MarketCurrency(org: Subject, market: Subject, currency: Subject)\n"
+        "    unique by (org, market)\n"
+        "    append only\n\n"
+        "transformation declare_market(org, market, currency):\n"
+        "    admit MarketCurrency(org, market, currency)\n"
+    )
     ledger = Morpholog(str(earlier), DB, str(BINARY))
     ledger.init()
-    for act, args in (
-        ("establish_ledger", {"login_role": login_role()}),
-        ("establish_organisation", {"org": "acme"}),
-        ("declare_market", {"org": "acme", "market": "de-power", "currency": "EUR"}),
-    ):
-        outcome = ledger.propose(act, "root", dict(args))
-        assert isinstance(outcome, Committed), outcome
+    declared = ledger.propose(
+        "declare_market", "root", {"org": "acme", "market": "de-power", "currency": "EUR"}
+    )
+    assert isinstance(declared, Committed), declared
 
     assert cli.main(["provision", "--database-url", DB]) == 1
     refusal = capsys.readouterr().err
-    assert "these have none: de-power (acme)" in refusal
-    assert "seed --reset" in refusal
+    assert "does not fit this ledger" in refusal
+    assert "MarketCurrency" in refusal
     # The release that can serve this ledger still has its read tables.
     engine = sa.create_engine(engine_url(DB))
     try:

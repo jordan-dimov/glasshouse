@@ -124,7 +124,7 @@ def test_a_trade_cannot_be_marked_against_another_markets_curve(
 
 def test_nothing_trades_or_is_priced_in_an_undeclared_market(ledger: GlasshouseClient) -> None:
     trade = refused(ledger, capture("F-1", "de", "fr"), "alice")
-    assert trade.rule == "market_has_a_currency"
+    assert trade.rule == "market_is_declared"
     curve = refused(
         ledger,
         models.RegisterCurveRequest(
@@ -132,7 +132,7 @@ def test_nothing_trades_or_is_priced_in_an_undeclared_market(ledger: GlasshouseC
         ),
         "carol",
     )
-    assert curve.rule == "market_has_a_currency"
+    assert curve.rule == "market_is_declared"
 
 
 def test_a_market_is_declared_once_by_whoever_may_grant_and_in_a_listed_currency(
@@ -158,5 +158,5 @@ def test_a_market_is_declared_once_by_whoever_may_grant_and_in_a_listed_currency
         "bootstrap",
     )
     assert typo.rule == "currency_is_one_power_is_priced_in"
-    declared = {m.market: m.currency for m in ledger.read(models.MarketCurrencyClaim)}
+    declared = {m.market: m.currency for m in ledger.read(models.MarketClaim)}
     assert declared == {DE: "EUR", GB: "GBP"}

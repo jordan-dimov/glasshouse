@@ -92,7 +92,7 @@ def _curve(rows: list[dict[str, str]], minutes: int | None) -> tuple[dt.date, Pr
 def declared_periods(client: GlasshouseClient, *, org: str) -> dict[str, int]:
     """The length of a delivery period in each market the organisation has
     declared, in minutes."""
-    claims = client.read(models.MarketPeriodClaim, where={"org": org})
+    claims = client.read(models.MarketClaim, where={"org": org})
     return {claim.market: int(claim.minutes) for claim in claims}
 
 

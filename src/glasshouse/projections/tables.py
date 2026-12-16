@@ -111,11 +111,10 @@ trade_valuation = sa.Table(
 )
 
 # Each declared market: the currency it is priced in and the length of
-# one delivery period, from its `MarketCurrency` and `MarketPeriod`
-# claims. The one place a price's currency is read from: `blotter_trade`
-# and `trade_terms_version` carry a price and a market (or a trade whose
-# row has one), and every read joins here rather than keeping its own
-# copy to disagree with.
+# one delivery period, from its `Market` claim. The one place a price's
+# currency is read from: `blotter_trade` and `trade_terms_version` carry
+# a price and a market (or a trade whose row has one), and every read
+# joins here rather than keeping its own copy to disagree with.
 declared_market = sa.Table(
     "declared_market",
     metadata,

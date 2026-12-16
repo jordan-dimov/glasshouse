@@ -205,23 +205,16 @@ def test_a_valuation_becomes_one_row() -> None:
     assert valuation.currency == "GBP"
 
 
-PRICED = envelopes.NamedClaim(
-    "MarketCurrency", {"org": "acme", "market": "gb-power", "currency": "GBP"}
+MARKET = envelopes.NamedClaim(
+    "Market", {"org": "acme", "market": "gb-power", "currency": "GBP", "minutes": "30"}
 )
-TIMED = envelopes.NamedClaim("MarketPeriod", {"org": "acme", "market": "gb-power", "minutes": "30"})
 
 
 def test_a_declared_market_becomes_one_row() -> None:
-    fold = fold_transition([PRICED, TIMED], [])
+    fold = fold_transition([MARKET], [])
     (market,) = fold.markets
     assert market_row(market, "tid-9") == ("acme", "gb-power", "GBP", 30, "tid-9")
     assert (fold.captures, fold.amendments, fold.valuations) == ((), (), ())
-
-
-@pytest.mark.parametrize("half", [PRICED, TIMED])
-def test_a_market_declared_by_half_stops_the_projector(half: envelopes.NamedClaim) -> None:
-    with pytest.raises(ProjectionError, match="both a currency and a delivery period"):
-        fold_transition([half], [])
 
 
 @pytest.mark.parametrize("minutes", [60, 30, 15])
@@ -234,17 +227,9 @@ def test_a_trade_is_one_row_per_delivery_period_of_its_market(minutes: int) -> N
     assert {d.delta_mw for d in deltas} == {Decimal("10")}
 
 
-def test_a_market_currency_is_never_withdrawn() -> None:
-    # Append only in the rule file: a retraction means the model changed.
-    with pytest.raises(ProjectionError, match="MarketCurrency"):
-        fold_transition(
-            [],
-            [
-                envelopes.NamedClaim(
-                    "MarketCurrency", {"org": "acme", "market": "gb-power", "currency": "GBP"}
-                )
-            ],
-        )
+def test_a_declared_market_is_never_withdrawn() -> None:
+    with pytest.raises(ProjectionError, match="Market"):
+        fold_transition([], [MARKET])
 
 
 def test_the_deliberately_ignored_predicates_fold_to_nothing() -> None:

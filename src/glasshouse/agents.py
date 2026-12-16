@@ -368,14 +368,10 @@ def build_server(desk: Callable[[], Desk]) -> MCPServer:
         ends where a period does."""
         at = desk()
         with one_moment(at.engine) as ledger:
-            declared = ledger.read(models.MarketCurrencyClaim, org=at.org)
-            lengths = {
-                claim.market: int(claim.minutes)
-                for claim in ledger.read(models.MarketPeriodClaim, org=at.org)
-            }
+            declared = ledger.read(models.MarketClaim, org=at.org)
         return sorted(
             (
-                Market(market=d.market, currency=d.currency, delivery_minutes=lengths[d.market])
+                Market(market=d.market, currency=d.currency, delivery_minutes=int(d.minutes))
                 for d in declared
             ),
             key=lambda market: market.market,

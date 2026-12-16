@@ -16,7 +16,7 @@ operational, never an internal error.
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import sqlalchemy as sa
@@ -161,9 +161,11 @@ def list_trade_terms(engine: sa.Engine, *, org: str, trade: str) -> list[TradeTe
 
 def _position(row: dict[str, Any]) -> PositionPeriod:
     """A position with the instant its delivery period ends: the length is
-    the market's, so a reader needs no table of markets to add it up."""
-    length = timedelta(minutes=row["delivery_minutes"])
-    return PositionPeriod.model_validate(row | {"period_end": row["period_start"] + length})
+    the market's, so a reader needs no table of markets to add it up. In
+    UTC before adding: the database gives times in its session's zone."""
+    start = row["period_start"].astimezone(UTC)
+    end = start + timedelta(minutes=row["delivery_minutes"])
+    return PositionPeriod.model_validate(row | {"period_start": start, "period_end": end})
 
 
 def list_positions(

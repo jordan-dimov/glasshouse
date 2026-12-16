@@ -1015,42 +1015,24 @@ class BusinessDateClaim:
 
 
 @dataclass(frozen=True)
-class MarketCurrencyClaim:
-    """One admitted `MarketCurrency` claim, decoded by declared kind."""
+class MarketClaim:
+    """One admitted `Market` claim, decoded by declared kind."""
 
-    PREDICATE: ClassVar[str] = "MarketCurrency"
+    PREDICATE: ClassVar[str] = "Market"
 
     org: str
     market: str
     currency: str
-
-    @classmethod
-    def from_named(cls, args: dict[str, object]) -> MarketCurrencyClaim:
-        values.named_fields("MarketCurrency", args, ("org", "market", "currency"))
-        return cls(
-            org=values.named_text("MarketCurrency.org", args["org"]),
-            market=values.named_text("MarketCurrency.market", args["market"]),
-            currency=values.named_text("MarketCurrency.currency", args["currency"]),
-        )
-
-
-@dataclass(frozen=True)
-class MarketPeriodClaim:
-    """One admitted `MarketPeriod` claim, decoded by declared kind."""
-
-    PREDICATE: ClassVar[str] = "MarketPeriod"
-
-    org: str
-    market: str
     minutes: Decimal
 
     @classmethod
-    def from_named(cls, args: dict[str, object]) -> MarketPeriodClaim:
-        values.named_fields("MarketPeriod", args, ("org", "market", "minutes"))
+    def from_named(cls, args: dict[str, object]) -> MarketClaim:
+        values.named_fields("Market", args, ("org", "market", "currency", "minutes"))
         return cls(
-            org=values.named_text("MarketPeriod.org", args["org"]),
-            market=values.named_text("MarketPeriod.market", args["market"]),
-            minutes=values.named_decimal("MarketPeriod.minutes", args["minutes"]),
+            org=values.named_text("Market.org", args["org"]),
+            market=values.named_text("Market.market", args["market"]),
+            currency=values.named_text("Market.currency", args["currency"]),
+            minutes=values.named_decimal("Market.minutes", args["minutes"]),
         )
 
 

@@ -176,7 +176,7 @@ def test_a_refused_curve_commit_does_not_consume_the_version_id(
     # The proper correction path now reuses the id with corrected bytes.
     day = dt.datetime(2026, 7, 1, tzinfo=dt.UTC)
     corrected = PriceCurve(
-        tuple((day + dt.timedelta(hours=h), Decimal(str(90 + h))) for h in range(24))
+        tuple((day + dt.timedelta(hours=h), Decimal(str(90 + h))) for h in range(24)), minutes=60
     )
     client_direct = GlasshouseClient(str(MODEL_FILE), DB, binary=str(BINARY))
     outcome = correct_curve_version(

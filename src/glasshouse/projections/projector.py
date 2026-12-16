@@ -50,6 +50,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from glasshouse.commit import GlasshouseClient, envelopes, models
 from glasshouse.commit.decimals import exact_sums
+from glasshouse.compute.curves import delivery_periods
 from glasshouse.logging import get_logger
 from glasshouse.projections.tables import (
     blotter_trade,
@@ -72,8 +73,7 @@ CURSOR = "needle"
 # seeing it happen means the model changed and the folds must too.
 PROJECTED = frozenset(
     {
-        "MarketCurrency",
-        "MarketPeriod",
+        "Market",
         "TradeCaptured",
         "TradeTerms",
         "TradeTermsSupersedes",
@@ -173,24 +173,13 @@ class Amendment:
 
 
 @dataclass(frozen=True)
-class DeclaredMarket:
-    """A market as declared: what it is priced in, and how many minutes
-    one of its delivery periods lasts."""
-
-    org: str
-    market: str
-    currency: str
-    minutes: int
-
-
-@dataclass(frozen=True)
 class Fold:
     """One transition's projection effects, classified."""
 
     captures: tuple[Capture, ...] = ()
     amendments: tuple[Amendment, ...] = ()
     valuations: tuple[models.TradeValuedClaim, ...] = ()
-    markets: tuple[DeclaredMarket, ...] = ()
+    markets: tuple[models.MarketClaim, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -241,16 +230,6 @@ class BlotterRow:
         )
 
 
-def _periods(start: dt.datetime, end: dt.datetime, minutes: int) -> list[dt.datetime]:
-    step = dt.timedelta(minutes=minutes)
-    periods = []
-    cursor = start
-    while cursor < end:
-        periods.append(cursor)
-        cursor += step
-    return periods
-
-
 def fold_transition(
     asserted: list[envelopes.NamedClaim], retracted: list[envelopes.NamedClaim]
 ) -> Fold:
@@ -275,16 +254,11 @@ def fold_transition(
     terms: list[models.TradeTermsClaim] = []
     supersedes: dict[str, str] = {}
     valuations: list[models.TradeValuedClaim] = []
-    currencies: dict[tuple[str, str], str] = {}
-    lengths: dict[tuple[str, str], int] = {}
+    markets: list[models.MarketClaim] = []
     for claim in asserted:
         match claim.predicate:
-            case "MarketCurrency":
-                priced = models.MarketCurrencyClaim.from_named(claim.args)
-                currencies[priced.org, priced.market] = priced.currency
-            case "MarketPeriod":
-                timed = models.MarketPeriodClaim.from_named(claim.args)
-                lengths[timed.org, timed.market] = int(timed.minutes)
+            case "Market":
+                markets.append(models.MarketClaim.from_named(claim.args))
             case "TradeCaptured":
                 identity = models.TradeCapturedClaim.from_named(claim.args)
                 captured[identity.trade] = identity
@@ -299,12 +273,6 @@ def fold_transition(
                 pass
             case name:
                 raise ProjectionError(f"no fold covers asserted predicate {name!r}")
-
-    if half := sorted(currencies.keys() ^ lengths.keys()):
-        raise ProjectionError(
-            f"market {half[0][1]!r} was declared without both a currency and a delivery period; "
-            "the folds must be revisited"
-        )
 
     # A terms version is a capture's first version when its trade was
     # captured in this transition and no lineage names it; an amendment
@@ -339,7 +307,7 @@ def fold_transition(
         tuple(captures.values()),
         tuple(sorted(amendments, key=lambda a: (a.terms.trade, a.terms.effective_from))),
         tuple(valuations),
-        tuple(DeclaredMarket(*key, currency, lengths[key]) for key, currency in currencies.items()),
+        tuple(markets),
     )
 
 
@@ -356,12 +324,13 @@ def terms_delta(
     taken away, only the periods that change. Pure, and the one place
     position arithmetic lives."""
     sign = SIGNS[identity.direction]
+    step = dt.timedelta(minutes=minutes)
     by_period: dict[dt.datetime, Decimal] = {}
     with exact_sums():
-        for at in _periods(new.delivery_start, new.delivery_end, minutes):
+        for at in delivery_periods(new.delivery_start, new.delivery_end, step):
             by_period[at] = by_period.get(at, Decimal(0)) + sign * new.quantity
         if prior is not None:
-            for at in _periods(prior.delivery_start, prior.delivery_end, minutes):
+            for at in delivery_periods(prior.delivery_start, prior.delivery_end, step):
                 by_period[at] = by_period.get(at, Decimal(0)) - sign * prior.quantity
     return tuple(
         PositionDelta(identity.org, identity.book, identity.market, at, delta)
@@ -584,9 +553,9 @@ def _apply(
         )
 
 
-def market_row(declared: DeclaredMarket, tid: str) -> tuple[object, ...]:
+def market_row(declared: models.MarketClaim, tid: str) -> tuple[object, ...]:
     """A `declared_market` row, in the table's column order."""
-    return (declared.org, declared.market, declared.currency, declared.minutes, tid)
+    return (declared.org, declared.market, declared.currency, int(declared.minutes), tid)
 
 
 def _undeclared(org: str, name: str) -> ProjectionError:
@@ -709,12 +678,12 @@ def replay(
     history: dict[tuple[str, str, str], tuple[object, ...]] = {}
     positions: dict[tuple[str, str, str, dt.datetime], tuple[Decimal, str]] = {}
     valuations: dict[tuple[str, str, str, str], tuple[object, ...]] = {}
-    markets: dict[tuple[str, str], tuple[DeclaredMarket, str]] = {}
+    markets: dict[tuple[str, str], tuple[models.MarketClaim, str]] = {}
 
     def minutes_of(org: str, name: str) -> int:
         if (org, name) not in markets:
             raise _undeclared(org, name)
-        return markets[org, name][0].minutes
+        return int(markets[org, name][0].minutes)
 
     cursor: tuple[object, ...] | None = None
     folded = 0

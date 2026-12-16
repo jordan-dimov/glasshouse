@@ -115,7 +115,7 @@ Operational logs go to stderr, leaving stdout as the command line's data channel
 
 ## Provisioning
 
-`glasshouse provision` is the whole sequence and is idempotent; the deployed service runs it as its pre-deploy step. By hand the order is: `morpholog init` then `morpholog migrate` (the ledger's schema), `morpholog check --strict --database-url` (the rules fit the claims the ledger holds), the Alembic migration (the app schema), `morpholog provision indexes` (the indexes and planner statistics the ledger's reads use; `init` does not build them), then `glasshouse apply-views`.
+`glasshouse provision` is the whole sequence and is idempotent; the deployed service runs it as its pre-deploy step. Use it rather than running the steps by hand: their order is part of what keeps a database safe. It brings the ledger's schema up to date, checks that the rules fit what the ledger holds, and only then touches the app schema, the indexes and the inspection views. A ledger these rules cannot serve is refused while the running release still has its read tables.
 
 `glasshouse verify`'s `views` check fails until the views step has run, by design: the inspection views are part of what it checks. The app needs them too: it reads limits, instructions, breaches, mandates and the business date through them, and says the ledger cannot be read until they are there.
 
@@ -123,11 +123,11 @@ Operational logs go to stderr, leaving stdout as the command line's data channel
 
 Pull, then run `glasshouse provision`. It applies any schema change and is safe to run every time.
 
-A change to the rule file is different. If it changes the shape of a fact the ledger already holds, or needs a new fact beside an old one, an existing ledger no longer fits the rules and `provision` refuses it by name. The first kind is caught by the general check; the second needs a check of its own in `provision.py`. Two such changes have been made so far, as clean breaks, because no ledger was being kept anywhere: the only one was the demo's, which is re-seeded every night.
+A change to the rule file is different. If it changes the shape of a fact the ledger already holds, an existing ledger no longer fits the rules and `provision` refuses it by name. A change that needs a new fact beside an old one is not caught: the old ledger still fits, and the missing fact shows only later. Add a field to the old fact instead, so that the check sees it. Two such changes have been made so far, as clean breaks, because no ledger was being kept anywhere: the only one was the demo's, which is re-seeded every night.
 
 - **Currencies (November 2026).** A valuation gained a `currency` field and every market must now be declared with its currency. A database from before this has no upgrade path. Re-seed it: `uv run python -m glasshouse.cli seed --reset`.
 
-- **Delivery periods (December 2026).** Every market must now be declared with the length of its delivery periods. The read tables changed with it: `position_hour` became `position_period` and `market_currency` became `declared_market`. A database from before this has no upgrade path: `provision` refuses it, names the markets, and leaves its read tables as they were. Re-seed it the same way.
+- **Delivery periods (December 2026).** Every market must now be declared with the length of its delivery periods: one fact, `Market`, in place of `MarketCurrency`. The read tables changed with it: `position_hour` became `position_period` and `market_currency` became `declared_market`. A database from before this has no upgrade path: `provision` refuses it, names the old fact, and leaves its read tables as they were. Re-seed it the same way.
 
 - **Instructions (November 2026).** New facts only; nothing existing changed shape, so an older database still fits. But the right to place instructions is granted by the seed, so re-seed to try them.
 
@@ -141,7 +141,7 @@ A market is declared once, with its currency (below) and the length of its deliv
 - A curve has one price for each period, with no gaps. A curve in periods of another length is refused before it is stored, and a curve in a CSV is quarantined with the reason.
 - A position is in MW per period. A valuation multiplies MW by the length of the period in hours, because prices are per MWh.
 - A position limit is in MW at every instant, so it means the same in every market. A trade that breaks it in one half-hour is refused, and the refusal names that half-hour.
-- The days the clocks change are longer or shorter by themselves: a British day has 46, 48 or 50 half-hours. `tests/test_dst.py` checks every half-hour of two years against the settlement periods in the [`commodities`](https://pypi.org/project/commodities/) library.
+- The days the clocks change are longer or shorter by themselves: a British day has 46, 48 or 50 half-hours. Times may be given in any zone; they are turned into UTC before any arithmetic. `tests/test_dst.py` checks every half-hour of two years against the settlement periods in the [`commodities`](https://pypi.org/project/commodities/) library.
 
 What it costs, measured on 15/12/2026 on a laptop, before and after the change (one capped book of 100 one-month trades; the median of three runs of each):
 

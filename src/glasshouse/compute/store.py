@@ -16,7 +16,6 @@ queries and by Alembic autogenerate alike.
 
 from __future__ import annotations
 
-import datetime as dt
 from dataclasses import dataclass
 
 import sqlalchemy as sa
@@ -117,6 +116,4 @@ class CurveStore:
             ).all()
         if not rows:
             raise StoreError(f"no payload stored for curve version {version!r} in org {org!r}")
-        return PriceCurve(
-            tuple((row.period_start.astimezone(dt.UTC), row.price) for row in rows), minutes
-        )
+        return PriceCurve(tuple((row.period_start, row.price) for row in rows), minutes)

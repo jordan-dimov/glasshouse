@@ -347,8 +347,8 @@ def _projection_leg(
 def _payload_leg(client: GlasshouseClient, store: CurveStore) -> Leg:
     claims = client.read(models.CurveRegisteredClaim)
     minutes = {
-        (period.org, period.market): int(period.minutes)
-        for period in client.read(models.MarketPeriodClaim)
+        (market.org, market.market): int(market.minutes)
+        for market in client.read(models.MarketClaim)
     }
     mismatched: list[str] = []
     missing: list[str] = []

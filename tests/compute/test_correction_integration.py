@@ -38,7 +38,9 @@ TRADE_DATE = dt.date(2026, 6, 1)
 
 
 def _curve(*prices: str) -> PriceCurve:
-    return PriceCurve(tuple((T0 + dt.timedelta(hours=i), Decimal(p)) for i, p in enumerate(prices)))
+    return PriceCurve(
+        tuple((T0 + dt.timedelta(hours=i), Decimal(p)) for i, p in enumerate(prices)), minutes=60
+    )
 
 
 @pytest.fixture(scope="module")

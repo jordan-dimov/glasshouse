@@ -22,7 +22,9 @@ quantities = st.decimals(
 
 
 def curve_of(price_list: list[Decimal], start: dt.datetime = T0) -> PriceCurve:
-    return PriceCurve(tuple((start + dt.timedelta(hours=i), p) for i, p in enumerate(price_list)))
+    return PriceCurve(
+        tuple((start + dt.timedelta(hours=i), p) for i, p in enumerate(price_list)), minutes=60
+    )
 
 
 def test_a_worked_example_by_hand() -> None:

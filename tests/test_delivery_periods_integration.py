@@ -8,17 +8,23 @@ quarter-hourly one in the same ledger.
 import datetime as dt
 from collections.abc import Iterator
 from decimal import Decimal
+from zoneinfo import ZoneInfo
 
 import pytest
 import sqlalchemy as sa
 
-from glasshouse.api import queries
+from glasshouse.api import fills, queries
 from glasshouse.commit import MODEL_FILE, GlasshouseClient, models, values
-from glasshouse.commit.morpholog_client.envelopes import GateRejection
+from glasshouse.commit.morpholog_client.envelopes import AtomicCommitted, GateRejection
 from glasshouse.commit.views import apply_views
 from glasshouse.compute.curves import PriceCurve
-from glasshouse.compute.marking import MarkingError, register_curve_version, value_trade
-from glasshouse.compute.store import CurveStore
+from glasshouse.compute.marking import (
+    MarkingError,
+    amend_and_remark,
+    register_curve_version,
+    value_trade,
+)
+from glasshouse.compute.store import CurveStore, engine_url
 from glasshouse.compute.terms import terms_version_id
 from glasshouse.imports.report import why
 from glasshouse.projections import accumulate, catch_up, position_period, rebuild
@@ -44,8 +50,7 @@ BOOK = {"gb-power": "gb", "de-power": "de", "de-quarters": "qh"}
 
 
 def at(clock: str) -> dt.datetime:
-    hours, minutes = clock.split(":")
-    return DAY + dt.timedelta(hours=int(hours), minutes=int(minutes))
+    return dt.datetime.combine(DAY, dt.time.fromisoformat(clock), dt.UTC)
 
 
 def capture(
@@ -97,7 +102,17 @@ def ledger(engine: sa.Engine) -> GlasshouseClient:
         ),
         *(
             request(principal="desk", org=ORG, book=book)
-            for book in (*BOOK.values(), "capped", "held", "moved", "year", "marked")
+            for book in (
+                *BOOK.values(),
+                "capped",
+                "mixed",
+                "held",
+                "moved",
+                "filled",
+                "autumn",
+                "year",
+                "marked",
+            )
             for request in (
                 models.GrantCaptureAuthorityRequest,
                 models.GrantInstructAuthorityRequest,
@@ -109,6 +124,7 @@ def ledger(engine: sa.Engine) -> GlasshouseClient:
             for market in MARKETS
         ),
         models.GrantLimitAuthorityRequest(principal="risk", org=ORG),
+        models.GrantFillAuthorityRequest(principal="recon", org=ORG),
         *(models.GrantMandateAuthorityRequest(principal=p, org=ORG) for p in ("risk", "head")),
         models.DeclareAgentRequest(org=ORG, agent="algo"),
     ):
@@ -140,6 +156,9 @@ def test_a_period_is_an_hour_a_half_or_a_quarter(ledger: GlasshouseClient) -> No
         ("de-power", "01:00", "02:00", True),
         ("de-quarters", "01:15", "01:30", True),
         ("de-quarters", "01:15", "01:40", False),
+        ("gb-power", "01:30:01", "02:00", False),
+        ("gb-power", "01:00", "01:30:01", False),
+        ("de-quarters", "01:15", "01:30:00.000001", False),
     ],
 )
 def test_a_trade_is_whole_delivery_periods_of_its_market(
@@ -193,6 +212,66 @@ def test_the_limit_refuses_the_half_hour_it_breaks_in(
     assert [(p.period_start, p.period_end, p.net_mw) for p in shown] == [
         (at("12:00"), at("12:30"), Decimal("10")),
         (at("12:30"), at("13:00"), Decimal("12")),
+    ]
+
+
+def test_one_cap_holds_over_markets_of_every_length(ledger: GlasshouseClient) -> None:
+    # One book, one cap of 10 MW. From 12:30 it holds 4 MW in the hourly
+    # market and 4 in the half-hourly one; before that only the first 4.
+    cap(ledger, "mixed", "10")
+
+    def trade(name: str, market: str, mw: str, start: str, end: str) -> models.CaptureTradeRequest:
+        return capture(name, market, "buy", mw, at(start), at(end), book="mixed")
+
+    committed(ledger, trade("X-60", "de-power", "4", "12:00", "13:00"), "desk")
+    committed(ledger, trade("X-30", "gb-power", "4", "12:30", "13:00"), "desk")
+    # 3 MW more in quarter-hours: fits until 12:30 and not after it.
+    over = refused(ledger, trade("X-15", "de-quarters", "3", "12:15", "12:45"), "desk")
+    assert over.rule == "position_within_limit"
+    assert {b.var: b.value for b in over.witness}["h"] == at("12:30")
+    committed(ledger, trade("X-15a", "de-quarters", "3", "12:15", "12:30"), "desk")
+    committed(ledger, trade("X-15b", "de-quarters", "2", "12:45", "13:00"), "desk")
+    # Now full from 12:45, so the half-hour from 12:30 is refused there.
+    late = refused(ledger, trade("X-30b", "gb-power", "1", "12:30", "13:00"), "desk")
+    assert {b.var: b.value for b in late.witness}["h"] == at("12:45")
+
+
+def test_a_quarter_hour_order_is_filled_and_shown_in_quarter_hours(
+    ledger: GlasshouseClient, engine: sa.Engine
+) -> None:
+    committed(
+        ledger,
+        models.PlaceInstructionRequest(
+            org=ORG,
+            book="filled",
+            instruction="Q-1",
+            market="de-quarters",
+            direction="sell",
+            quantity=Decimal("4"),
+            limit_price=Decimal("70"),
+            delivery_start=at("12:15"),
+            delivery_end=at("12:45"),
+            placed_on=dt.date(2026, 6, 30),
+            valid_until=dt.datetime.now(dt.UTC) + dt.timedelta(days=1),
+        ),
+        "desk",
+    )
+    fill = fills.fill_request(
+        org=ORG,
+        instruction="Q-1",
+        execution="Q-1-X",
+        trade="Q-1-T",
+        counterparty="eex",
+        quantity="4",
+        price="71",
+        trade_date="2026-06-30",
+    )
+    committed(ledger, fill, "recon")
+    catch_up(ledger, engine)
+    shown = queries.list_positions(engine, org=ORG, book="filled")
+    assert [(p.period_start, p.period_end, p.net_mw) for p in shown] == [
+        (at("12:15"), at("12:30"), Decimal("-4")),
+        (at("12:30"), at("12:45"), Decimal("-4")),
     ]
 
 
@@ -364,4 +443,75 @@ def test_a_year_of_quarter_hours_is_projected_rebuilt_and_verified(
         stored = {tuple(row) for row in connection.execute(sa.select(position_period))}
     assert stored == accumulate(ledger)["position_period"]
     report = verify(ledger, engine, CurveStore(engine))
+    assert report.ok, report.render()
+
+
+def test_the_long_autumn_day_is_right_in_local_time_and_on_a_local_database(
+    ledger: GlasshouseClient, engine: sa.Engine
+) -> None:
+    # A desk that writes its times in its own zone, on a database whose
+    # sessions are in it too. The day has 25 hours: 100 quarters.
+    zone = ZoneInfo("Europe/Berlin")
+    start = dt.datetime(2026, 10, 25, tzinfo=zone)
+    end = dt.datetime(2026, 10, 26, tzinfo=zone)
+    quarter = dt.timedelta(minutes=15)
+    first = start.astimezone(dt.UTC)
+    store = CurveStore(engine)
+    register_curve_version(
+        ledger,
+        store,
+        actor="desk",
+        org=ORG,
+        market="de-quarters",
+        as_of=DAY.date(),
+        version="crv-autumn",
+        curve=PriceCurve(tuple((first + n * quarter, Decimal(75 + n)) for n in range(100)), 15),
+    )
+    committed(
+        ledger,
+        capture("AU-1", "de-quarters", "buy", "2", start, start + quarter, book="autumn"),
+        "desk",
+    )
+    local = sa.create_engine(engine_url(DB), connect_args={"options": f"-c timezone={zone.key}"})
+    try:
+        catch_up(ledger, local)
+        outcome = amend_and_remark(
+            ledger,
+            store,
+            actor="desk",
+            valuation_actor="desk",
+            org=ORG,
+            trade="AU-1",
+            quantity=Decimal("4"),
+            price=Decimal("75"),
+            delivery_start=start,
+            delivery_end=end,
+            effective_from=dt.date(2026, 7, 1),
+        )
+        assert isinstance(outcome, AtomicCommitted), outcome
+        # And once more, so the projector takes away terms the database
+        # gave back in local time.
+        shorter = models.AmendTradeRequest(
+            org=ORG,
+            trade="AU-1",
+            prior_version=terms_version_id("AU-1", 2),
+            new_version=terms_version_id("AU-1", 3),
+            quantity=Decimal("3"),
+            price=Decimal("75"),
+            delivery_start=start,
+            delivery_end=end,
+            effective_from=dt.date(2026, 7, 2),
+        )
+        committed(ledger, shorter, "desk")
+        catch_up(ledger, local)
+        shown = queries.list_positions(local, org=ORG, book="autumn")
+    finally:
+        local.dispose()
+    # 4 MW for a quarter of an hour each, 0, 1, 2 ... above the strike.
+    (mark,) = [m for m in ledger.read(models.TradeValuedClaim) if m.trade == "AU-1"]
+    assert mark.mtm == sum(range(100))
+    assert [(p.period_start, p.period_end, p.net_mw) for p in shown] == [
+        (first + n * quarter, first + (n + 1) * quarter, Decimal("3")) for n in range(100)
+    ]
+    report = verify(ledger, engine, store)
     assert report.ok, report.render()

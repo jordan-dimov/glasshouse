@@ -59,7 +59,7 @@ from glasshouse.commit.morpholog_client.models import (
     BusinessDateClaim,
     CorrectCurveRequest,
     CurveRegisteredClaim,
-    MarketPeriodClaim,
+    MarketClaim,
     OfficialCurveClaim,
     RegisterCurveRequest,
     TradeCapturedClaim,
@@ -373,7 +373,7 @@ def amend_and_remark(
 def delivery_minutes(morpholog: GlasshouseClient, *, org: str, market: str) -> int | None:
     """How long one delivery period is in a market, in minutes, or `None`
     for a market nobody has declared."""
-    declared = morpholog.read(MarketPeriodClaim, where={"org": org, "market": market})
+    declared = morpholog.read(MarketClaim, where={"org": org, "market": market})
     return int(declared[0].minutes) if declared else None
 
 

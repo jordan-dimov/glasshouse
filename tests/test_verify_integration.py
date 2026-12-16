@@ -104,7 +104,8 @@ def monday(morpholog: GlasshouseClient, engine: sa.Engine, store: CurveStore) ->
                 tuple(
                     (T0 + dt.timedelta(hours=i), p)
                     for i, p in enumerate(map(Decimal, ["90", "88", "86.25"]))
-                )
+                ),
+                minutes=60,
             ),
         ),
         Committed,
