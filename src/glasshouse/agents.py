@@ -85,6 +85,15 @@ from glasshouse.projections import reads_show
 
 log = get_logger("glasshouse.agents")
 
+# The audit history cannot prove that a change never happened. It holds a
+# change back while an earlier writer is unfinished, and it is read a
+# limited number at a time. So an agent is never told to try again.
+SETTLE_AN_UNKNOWN = (
+    "Look for it with audit_history: if it is there, it was accepted. If it is not, that "
+    "proves nothing, because a change can appear there late: do not send it again, and "
+    "tell a person."
+)
+
 INSTRUCTIONS = (
     "Glasshouse is a book of record for power trading. Every change is a proposal that "
     "the rules accept or refuse. You act as one named actor in one organisation. Read the "
@@ -103,9 +112,9 @@ INSTRUCTIONS = (
     "A refusal is a normal answer, not an error: it names the rule and the figures that "
     "broke it. Read `outcome` on every proposal. `accepted` is final: it is on the record, so "
     "never send it again, even when `reads_show_it` is false, which only says the read tools "
-    "do not show it yet. `unknown` means it may be on the record: wait a few seconds, look for "
-    "it with audit_history, and send it again only if it is not there. An error from a tool "
-    "that proposes means nothing was recorded. "
+    "do not show it yet. `unknown` means it may be on the record. "
+    f"{SETTLE_AN_UNKNOWN} "
+    "An error from a tool that proposes means nothing was recorded. "
     "Quantities are MW. A price is per MWh in the currency of its market, and "
     "every price and valuation you are given names its currency: read it, never assume "
     "one. list_markets says which currency each market is priced in. Numbers are decimal "
@@ -163,14 +172,16 @@ class ProposalOutcome(BaseModel):
       the call that the refusing rule reads (absent for an invariant):
       where to look first, not a verdict on which one is wrong.
     - unknown: the ledger's answer was lost, so it may be on the record.
-      Look for it with audit_history before trying again.
+      Finding it in audit_history settles it: it was accepted. Not
+      finding it settles nothing, because a change can reach the history
+      late. Never send it again on that ground: tell a person.
 
     `accepted` is the same answer as true, false or (unknown) null.
     `reads_show_it` is a separate matter, and only for an accepted
     proposal: whether the tools that read trades, positions and
     valuations show it already. False means they may be behind for a
-    moment; audit_history reads the ledger itself and is never behind
-    them."""
+    moment. audit_history is never behind them, but an accepted change
+    can be missing from it too for a while."""
 
     outcome: Literal["accepted", "refused", "unknown"]
     accepted: bool | None
@@ -281,9 +292,7 @@ def _proposed(at: Desk, act: str, args: dict[str, object]) -> ProposalOutcome:
             accepted=None,
             actor=at.actor,
             summary=(
-                "the ledger's answer was lost, so this may be on the record: wait a few "
-                "seconds, look for it with audit_history, and send it again only if it is "
-                "not there"
+                f"the ledger's answer was lost, so this may be on the record. {SETTLE_AN_UNKNOWN}"
             ),
         )
     if isinstance(outcome, envelopes.Rejected):
@@ -534,7 +543,9 @@ def build_server(desk: Callable[[], Desk]) -> MCPServer:
         """The accepted changes that touch this organisation, newest
         first: who made each, by which rule, and the facts it added or
         withdrew. Narrow to one actor to see what it did. Refusals are not
-        here; see recent_refusals."""
+        here; see recent_refusals. A change that is here was accepted. One
+        that is not here may still have been: it can arrive late, and only
+        the newest `limit` are given (20 unless you ask, 500 at most)."""
         at = desk()
         entries = (
             entry

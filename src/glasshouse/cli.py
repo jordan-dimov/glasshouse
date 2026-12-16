@@ -617,8 +617,9 @@ def main(argv: list[str] | None = None) -> int:
     except MorphologOutcomeUnknown as unknown:
         log.warning("cli.outcome_unknown", command=effective[0], detail=str(unknown))
         print(
-            "unknown: the ledger's answer was lost, so this may be on the record. Look for it "
-            "there before trying again.",
+            "unknown: the ledger's answer was lost, so this may be on the record. If the audit "
+            "history shows it, it was accepted. If not, that proves nothing, because a change "
+            "can appear there late: establish what happened before trying again.",
             file=sys.stderr,
         )
         return 3

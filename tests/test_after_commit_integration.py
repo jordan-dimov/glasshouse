@@ -18,7 +18,7 @@ from mcp import Client
 from mcp.types import CallToolResult, TextContent
 
 from glasshouse import cli
-from glasshouse.agents import Desk, build_server
+from glasshouse.agents import INSTRUCTIONS, SETTLE_AN_UNKNOWN, Desk, build_server
 from glasshouse.api.app import create_app
 from glasshouse.commit import GlasshouseClient, MorphologOutcomeUnknown, models
 from glasshouse.compute.store import CurveStore, engine_url
@@ -65,7 +65,7 @@ def trade(name: str) -> dict[str, str]:
     }
 
 
-def answer(client: GlasshouseClient, engine: sa.Engine, tool: str, **given: str) -> CallToolResult:
+def answer(client: GlasshouseClient, engine: sa.Engine, tool: str, **given: Any) -> CallToolResult:
     """What the agent is sent: the MCP server's own reply."""
 
     async def call() -> CallToolResult:
@@ -215,12 +215,43 @@ def test_a_lost_answer_is_unknown_and_the_agent_can_find_out(
     assert (told["outcome"], told["accepted"]) == ("unknown", None)
     assert told["transition_id"] is None
     assert told["reads_show_it"] is None
-    assert "audit_history" in told["summary"]
+    assert SETTLE_AN_UNKNOWN in told["summary"]
     assert "args-named" not in told["summary"]
     # The place it is sent to look does have it, from the ledger itself.
     (transition,) = recorded(ledger, name)
     history = said(answer(ledger, engine, "audit_history"))["result"]
     assert transition in {entry["transition_id"] for entry in history}
+
+
+def test_a_lost_answer_missing_from_the_history_is_not_taken_for_a_refusal(
+    ledger: GlasshouseClient, engine: sa.Engine
+) -> None:
+    # Both at once: the answer is lost, and a writer that took its place in
+    # the log first has not finished, so the history holds the trade back.
+    deaf = LosesTheAnswer(ledger.file, DB, binary=str(BINARY))
+
+    def in_the_history() -> int:
+        newest = said(answer(ledger, engine, "audit_history", limit=500))["result"]
+        return sum("AC-LOST" in str(entry) for entry in newest)
+
+    with engine.connect() as writer:
+        place = writer.execute(sa.text("select nextval('morpholog.audit_order_seq')")).scalar_one()
+        writer.execute(
+            sa.text("select pg_advisory_xact_lock((1::bigint << 62) | :place)"), {"place": place}
+        )
+        told = said(answer(deaf, engine, "propose_trade", **trade("AC-LOST")))
+        # It is on the record, and the history does not show it.
+        assert ledger.read(models.TradeCapturedClaim, where={"trade": "AC-LOST"})
+        assert in_the_history() == 0
+        writer.rollback()
+    assert (told["outcome"], told["accepted"]) == ("unknown", None)
+    # So the advice may not rest on its absence, wherever it is given.
+    assert "do not send it again" in SETTLE_AN_UNKNOWN
+    assert SETTLE_AN_UNKNOWN in told["summary"]
+    assert SETTLE_AN_UNKNOWN in INSTRUCTIONS
+    # Once the other writer is done the history has it, exactly once.
+    assert in_the_history() == 1
+    assert len(recorded(ledger, "AC-LOST")) == 1
 
 
 def test_an_error_from_a_proposing_tool_means_nothing_was_recorded(
@@ -327,6 +358,7 @@ def test_the_command_line_tells_unknown_from_refused(
         assert cli.main([*args, "--actor", "bootstrap"]) == 3
     told = capsys.readouterr().err
     assert "unknown: the ledger's answer was lost" in told
+    assert "If not, that proves nothing" in told
     assert "refused" not in told
     monkeypatch.setenv("GLASSHOUSE_MORPHOLOG_BIN", str(BINARY))
     assert cli.main([*args, "--actor", "nobody"]) == 1
