@@ -69,7 +69,7 @@ from glasshouse.compute.amendment import amendment_request
 from glasshouse.compute.curves import PriceCurve
 from glasshouse.compute.store import CurveStore
 from glasshouse.compute.terms import terms_in_force_on
-from glasshouse.compute.valuation import mark_to_market
+from glasshouse.compute.valuation import ValuationError, mark_to_market
 from glasshouse.logging import get_logger
 
 log = get_logger("glasshouse.marking")
@@ -415,14 +415,18 @@ def _anchored_curve(
 
 
 def _mtm(captured: TradeCapturedClaim, terms: TradeTermsClaim, curve: PriceCurve) -> Decimal:
-    return mark_to_market(
-        direction=captured.direction,
-        quantity_mw=terms.quantity,  # declared Decimal[MW]; bare amount on the wire
-        price=terms.price,
-        delivery_start=terms.delivery_start,
-        delivery_end=terms.delivery_end,
-        curve=curve,
-    )
+    try:
+        return mark_to_market(
+            direction=captured.direction,
+            quantity_mw=terms.quantity,  # declared Decimal[MW]; bare amount on the wire
+            price=terms.price,
+            delivery_start=terms.delivery_start,
+            delivery_end=terms.delivery_end,
+            curve=curve,
+        )
+    except ValuationError as refused:
+        # A correction marks every trade of a market in one act: say which.
+        raise ValuationError(f"trade {captured.trade!r}: {refused}") from refused
 
 
 def business_date_of(morpholog: GlasshouseClient, *, org: str) -> dt.date | None:
