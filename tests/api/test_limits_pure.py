@@ -61,10 +61,10 @@ def held(direction: str, start: int, mw: str, hours: int = 1) -> InstructionRow:
     )
 
 
-def line(peak_hour: int | None, peak: str, holding: str, room: str) -> LimitLine:
+def line(peak_start: int | None, peak: str, holding: str, room: str) -> LimitLine:
     return LimitLine(
         book="spec",
-        peak_hour=None if peak_hour is None else at(peak_hour),
+        peak_start=None if peak_start is None else at(peak_start),
         peak_mw=Decimal(peak),
         held_mw=Decimal(holding),
         cap_mw=Decimal("25"),
@@ -88,7 +88,7 @@ def test_each_book_is_summed_up_against_its_limit() -> None:
     assert (lines["hedge"].peak_mw, lines["hedge"].room_mw) == (Decimal("-15"), Decimal("5"))
     # No cap: nothing invented. A capped book with no trades: all its room.
     assert (lines["free"].cap_mw, lines["free"].room_mw) == (None, None)
-    assert (lines["idle"].peak_hour, lines["idle"].room_mw) == (None, Decimal("10"))
+    assert (lines["idle"].peak_start, lines["idle"].room_mw) == (None, Decimal("10"))
 
 
 def test_the_position_is_the_books_whole_net_in_the_hour() -> None:

@@ -1,4 +1,4 @@
-"""position_hour is a TimescaleDB hypertable after the migration.
+"""position_period is a TimescaleDB hypertable after the migration.
 
 The rest of the projector suite proves the read side still *works* over
 chunks (ON CONFLICT accumulation, rebuild-from-zero, the killer query,
@@ -23,12 +23,12 @@ def engine() -> sa.Engine:
     return provision()
 
 
-def test_position_hour_is_a_hypertable(engine: sa.Engine) -> None:
+def test_position_period_is_a_hypertable(engine: sa.Engine) -> None:
     with engine.connect() as connection:
         name: str | None = connection.execute(
             sa.text(
                 "SELECT hypertable_name FROM timescaledb_information.hypertables "
-                "WHERE hypertable_name = 'position_hour'"
+                "WHERE hypertable_name = 'position_period'"
             )
         ).scalar_one_or_none()
         # Partitioned on the delivery hour - the column the period-windowed
@@ -36,8 +36,8 @@ def test_position_hour_is_a_hypertable(engine: sa.Engine) -> None:
         dimension: str | None = connection.execute(
             sa.text(
                 "SELECT column_name FROM timescaledb_information.dimensions "
-                "WHERE hypertable_name = 'position_hour'"
+                "WHERE hypertable_name = 'position_period'"
             )
         ).scalar_one_or_none()
-    assert name == "position_hour"
+    assert name == "position_period"
     assert dimension == "period_start"

@@ -14,7 +14,7 @@ import sqlalchemy as sa
 
 from glasshouse.commit import MODEL_FILE, Committed, GlasshouseClient, models
 from glasshouse.commit.morpholog_client.envelopes import AtomicCommitted, AtomicRejected
-from glasshouse.compute.curves import HourlyCurve
+from glasshouse.compute.curves import PriceCurve
 from glasshouse.compute.marking import correct_and_remark, register_curve_version
 from glasshouse.compute.store import CurveStore, StoreError
 from glasshouse.compute.terms import terms_version_id
@@ -37,9 +37,9 @@ T0 = dt.datetime(2026, 7, 1, tzinfo=dt.UTC)
 TRADE_DATE = dt.date(2026, 6, 1)
 
 
-def _curve(*prices: str) -> HourlyCurve:
-    return HourlyCurve(
-        tuple((T0 + dt.timedelta(hours=i), Decimal(p)) for i, p in enumerate(prices))
+def _curve(*prices: str) -> PriceCurve:
+    return PriceCurve(
+        tuple((T0 + dt.timedelta(hours=i), Decimal(p)) for i, p in enumerate(prices)), minutes=60
     )
 
 
@@ -56,7 +56,9 @@ def _desk(client: GlasshouseClient, store: CurveStore, org: str) -> None:
     ensure_ledger_root(client)
     for grant in (
         models.EstablishOrganisationRequest(org=org),
-        models.DeclareMarketRequest(org=org, market="de-power", currency="EUR"),
+        models.DeclareMarketRequest(
+            org=org, market="de-power", currency="EUR", minutes=Decimal(60)
+        ),
         models.GrantCaptureAuthorityRequest(principal="alice", org=org, book=BOOK),
         models.GrantCurveAuthorityRequest(principal="carol", org=org, market=MARKET),
         models.GrantValuationAuthorityRequest(principal="risk-engine", org=org, book=BOOK),
@@ -152,7 +154,7 @@ def test_a_refused_act_writes_nothing_and_gives_the_version_back(
     assert _official(client, org) == f"{org}/v1"  # the correction did not land either
     assert not [v for v in client.read(models.TradeValuedClaim) if v.curve_version == f"{org}/v2"]
     with pytest.raises(StoreError):
-        store.load(org=org, version=f"{org}/v2")
+        store.load(org=org, version=f"{org}/v2", minutes=60)
 
     # The version id was given back: the legitimate correction reuses it.
     assert isinstance(_correct(client, store, org, valuation_actor="risk-engine"), AtomicCommitted)

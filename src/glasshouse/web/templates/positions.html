@@ -4,7 +4,7 @@
 {% block content %}
 <div class="page-header">
   <h1>Positions</h1>
-  <p class="page-header__note">Net position per book and delivery hour{{ " at that moment" if as_of else "" }}, and what each trade is worth.</p>
+  <p class="page-header__note">Net position per book and delivery period{{ " at that moment" if as_of else "" }}, and what each trade is worth.</p>
 </div>
 
 <form class="filter-bar" method="get" action="/ui/positions">
@@ -68,7 +68,7 @@
       <thead>
         <tr>
           <th scope="col">Book</th>
-          <th scope="col">Tightest hour (UTC)</th>
+          <th scope="col">Tightest from (UTC)</th>
           <th scope="col" class="numeric">Position there (MW)</th>
           <th scope="col" class="numeric">Held by open instructions (MW)</th>
           <th scope="col" class="numeric">Limit (MW)</th>
@@ -79,7 +79,7 @@
         {% for line in limits %}
         <tr>
           <td>{{ line.book }}</td>
-          <td>{% if line.peak_hour %}{{ line.peak_hour | utc }}{% endif %}</td>
+          <td>{% if line.peak_start %}{{ line.peak_start | utc }}{% endif %}</td>
           {{ num_cell(line.peak_mw) }}
           <td class="numeric">{{ line.held_mw }}</td>
           {% if line.cap_mw is not none %}
@@ -94,7 +94,7 @@
       </tbody>
     </table>
   </div>
-  <p class="tile__note">A limit caps a book's net position in any hour. Open instructions hold their room until they fill or end. The room is for a trade dated today, and allows for changes already booked for later dates.</p>
+  <p class="tile__note">A limit caps a book's net position at any time. Open instructions hold their room until they fill or end. The room is for a trade dated today, and allows for changes already booked for later dates.</p>
 </section>
 {% endif %}
 
@@ -183,15 +183,15 @@
 </section>
 
 <section>
-  <h2>Position hour by hour</h2>
+  <h2>Position period by period</h2>
   {% if positions %}
   <div class="table-scroll">
-    <table class="data-table" aria-label="Net position by delivery hour for {{ org }}">
+    <table class="data-table" aria-label="Net position by delivery period for {{ org }}">
       <thead>
         <tr>
           <th scope="col">Book</th>
           <th scope="col">Market</th>
-          <th scope="col">Delivery hour (UTC)</th>
+          <th scope="col">Delivery period (UTC)</th>
           <th scope="col" class="numeric">Position (MW)</th>
         </tr>
       </thead>
@@ -200,7 +200,7 @@
         <tr>
           <td>{{ position.book }}</td>
           <td>{{ position.market }}</td>
-          <td title="last changed by record {{ position.transition_id }}">{{ position.period_start | utc }}</td>
+          <td title="last changed by record {{ position.transition_id }}">{{ position.period_start | window(position.period_end) }}</td>
           {{ num_cell(position.net_mw) }}
         </tr>
         {% endfor %}

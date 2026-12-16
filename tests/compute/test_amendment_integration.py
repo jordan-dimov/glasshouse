@@ -21,7 +21,7 @@ from glasshouse.commit.morpholog_client.envelopes import (
     GateRejection,
 )
 from glasshouse.compute.amendment import AmendmentError, amend_trade
-from glasshouse.compute.curves import HourlyCurve
+from glasshouse.compute.curves import PriceCurve
 from glasshouse.compute.marking import (
     MarkingError,
     amend_and_remark,
@@ -49,9 +49,9 @@ AS_OF = dt.date(2026, 6, 8)  # the curve's business date, and the amendment's
 T0 = dt.datetime(2026, 7, 1, tzinfo=dt.UTC)
 
 
-def _curve(*prices: str) -> HourlyCurve:
-    return HourlyCurve(
-        tuple((T0 + dt.timedelta(hours=i), Decimal(p)) for i, p in enumerate(prices))
+def _curve(*prices: str) -> PriceCurve:
+    return PriceCurve(
+        tuple((T0 + dt.timedelta(hours=i), Decimal(p)) for i, p in enumerate(prices)), minutes=60
     )
 
 
@@ -76,7 +76,9 @@ def _desk(
     ensure_ledger_root(client)
     for grant in (
         models.EstablishOrganisationRequest(org=org),
-        models.DeclareMarketRequest(org=org, market="de-power", currency="EUR"),
+        models.DeclareMarketRequest(
+            org=org, market="de-power", currency="EUR", minutes=Decimal(60)
+        ),
         models.GrantCaptureAuthorityRequest(principal="alice", org=org, book=BOOK),
         models.GrantCurveAuthorityRequest(principal="carol", org=org, market=MARKET),
         models.GrantValuationAuthorityRequest(principal="risk-engine", org=org, book=BOOK),

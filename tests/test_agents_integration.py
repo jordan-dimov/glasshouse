@@ -90,6 +90,7 @@ def test_the_book_is_read_through_the_tools_now_and_as_it_stood(desk: Desk) -> N
     assert {limit["book"]: limit["cap_mw"] for limit in call(desk, "position_limits")} == {
         "spec-de": "25",
         "hedge-de": "20",
+        "spec-gb": "15",
     }
     assert net_at_noon(desk) is not None
     # Before the first capture the book was empty, and the tool says so.
@@ -121,13 +122,13 @@ def test_the_limit_refuses_the_agent_with_the_rule_the_hour_and_the_figures(desk
     refusal = outcome["refusal"]
     assert outcome["transition_id"] is None
     assert refusal["kind"] == "gate"
-    assert refusal["rule"] == "hour_within_limit"
+    assert refusal["rule"] == "position_within_limit"
     would_be = Decimal(held) + 2 * (len(accepted) + 1)
     assert refusal["compared"] == {"op": "<=", "left": f"{would_be} MW", "right": "25 MW"}
     witness = {binding["var"]: binding["value"] for binding in refusal["witness"]}
     assert witness["h"] == HOUR.isoformat()
     assert witness["cap"] == "25 MW"
-    assert outcome["summary"].startswith("hour_within_limit:")
+    assert outcome["summary"].startswith("position_within_limit:")
     # The arguments the refusing gate reads (v0.0.20), in the act's order.
     assert outcome["related_parameters"] == RELATED
     # Nothing of the refused trade exists.

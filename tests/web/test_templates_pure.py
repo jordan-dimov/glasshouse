@@ -13,6 +13,7 @@ import pytest
 import sqlalchemy as sa
 from starlette.datastructures import QueryParams
 
+from glasshouse.api.limits import LimitLine
 from glasshouse.api.schemas import (
     AttestationInfo,
     AuditClaim,
@@ -23,7 +24,7 @@ from glasshouse.api.schemas import (
     CurveDiffPeriod,
     CurveVersion,
     OverviewSummary,
-    PositionHour,
+    PositionPeriod,
     ProjectionCursor,
     RecordedRefusal,
     RefusalLog,
@@ -152,11 +153,12 @@ def test_negatives_are_loud_on_positions_and_marks() -> None:
         start="",
         end="",
         positions=[
-            PositionHour(
+            PositionPeriod(
                 org="acme-energy",
                 book="spec-de",
                 market="de-power",
                 period_start=T0,
+                period_end=T0 + dt.timedelta(minutes=30),
                 net_mw=Decimal("-7.5"),
                 transition_id="txn-1",
             )
@@ -263,6 +265,7 @@ def test_curves_render_status_lineage_and_the_diff() -> None:
             version="crv-a-v1",
             as_of=dt.date(2026, 7, 1),
             currency="EUR",
+            delivery_minutes=60,
             status="superseded",
             payload_hash="sha256:aa11",
             payload="ok",
@@ -275,6 +278,7 @@ def test_curves_render_status_lineage_and_the_diff() -> None:
             version="crv-a-v2",
             as_of=dt.date(2026, 7, 1),
             currency="EUR",
+            delivery_minutes=60,
             status="official",
             payload_hash="sha256:bb22",
             payload="mismatch",
@@ -615,11 +619,11 @@ def test_a_screen_that_cannot_answer_for_the_past_says_so() -> None:
     assert "The book as it stood at" not in html
 
 
-LIMIT_GLOSS = "this would take the book further past its position limit on one side in that hour."
+LIMIT_GLOSS = "this would take the book further past its position limit on one side at that time."
 
 
 def test_a_refusal_is_glossed_in_plain_words_and_keeps_the_rules_own_line() -> None:
-    refusal = "hour_within_limit: 30 MW <= 25 MW does not hold (h = 2026-07-01T12:00:00+00:00)"
+    refusal = "position_within_limit: 30 MW <= 25 MW does not hold (h = 2026-07-01T12:00:00+00:00)"
     html = templates.env.from_string(
         '{% from "_macros.html" import outcome_table %}{{ outcome_table(rows, "x") }}'
     ).render(
@@ -669,9 +673,9 @@ def test_refusals_sit_beside_the_record_and_say_what_they_are() -> None:
                 actor="agent",
                 transformation="capture_trade",
                 kind="require",
-                rule="hour_within_limit",
+                rule="position_within_limit",
                 reason="r",
-                summary="hour_within_limit: 26 MW <= 25 MW does not hold",
+                summary="position_within_limit: 26 MW <= 25 MW does not hold",
                 compared=None,
                 witness=[WitnessBinding(var="h", value="2026-07-01T12:00:00+00:00")],
             ),
@@ -732,6 +736,24 @@ def test_refusals_sit_beside_the_record_and_say_what_they_are() -> None:
     )
     assert "Nothing refused lately." in empty
     assert "keeps the latest 20" in empty
+
+
+def test_a_book_with_no_cap_says_so_rather_than_leaving_a_blank() -> None:
+    html = _render(
+        "positions.html",
+        org="acme-energy",
+        org_options=["acme-energy"],
+        active="positions",
+        book=None,
+        market=None,
+        start="",
+        end="",
+        positions=[],
+        valuations=[],
+        breaches=[],
+        limits=[LimitLine("spec-gb", T0, Decimal("10"), Decimal("0"), None, None)],
+    )
+    assert '<td class="numeric">no limit</td>' in html
 
 
 def test_unreadable_breaches_are_unknown_never_none() -> None:

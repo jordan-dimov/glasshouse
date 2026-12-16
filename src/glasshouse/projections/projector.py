@@ -22,10 +22,9 @@ The fold is in two pure layers, so the projection logic is testable
 without a database and the SQL applier and the in-memory replay cannot
 drift apart. `fold_transition` classifies ONE transition's claims: a
 capture (identity plus the first terms version), an amendment (a new
-terms version with its lineage), a valuation, a market's declared
-currency - total over the model on
-purpose, so the predicates it deliberately ignores are named and
-anything else (a retraction of a projected predicate, terms that are
+terms version with its lineage), a valuation, a declared market - total
+over the model on purpose, so the predicates it deliberately ignores are
+named and anything else (a retraction of a projected predicate, terms that are
 neither a capture's nor an amendment's, an unknown direction) raises
 `ProjectionError`: the model changing under the folds should stop the
 projector, never quietly corrupt the read side. `open_row`,
@@ -43,6 +42,7 @@ import datetime as dt
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
 from decimal import Decimal
+from itertools import batched
 from typing import Any
 
 import sqlalchemy as sa
@@ -50,11 +50,12 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from glasshouse.commit import GlasshouseClient, envelopes, models
 from glasshouse.commit.decimals import exact_sums
+from glasshouse.compute.curves import delivery_periods
 from glasshouse.logging import get_logger
 from glasshouse.projections.tables import (
     blotter_trade,
-    market_currency,
-    position_hour,
+    declared_market,
+    position_period,
     projection_progress,
     trade_terms_version,
     trade_valuation,
@@ -62,14 +63,22 @@ from glasshouse.projections.tables import (
 
 log = get_logger("glasshouse.projector")
 
-HOUR = dt.timedelta(hours=1)
+# PostgreSQL takes 65,535 parameters in one statement and a position row
+# has six. A year in quarter-hours is 35,136 rows, so they go in batches.
+POSITION_BATCH = 10_000
 CURSOR = "needle"
 
 # Predicates whose claims become projection rows. Retracting one of
 # these is impossible under the current model (they are append only);
 # seeing it happen means the model changed and the folds must too.
 PROJECTED = frozenset(
-    {"MarketCurrency", "TradeCaptured", "TradeTerms", "TradeTermsSupersedes", "TradeValued"}
+    {
+        "Market",
+        "TradeCaptured",
+        "TradeTerms",
+        "TradeTermsSupersedes",
+        "TradeValued",
+    }
 )
 
 # Predicates the needle's projections deliberately ignore: authority is
@@ -170,7 +179,7 @@ class Fold:
     captures: tuple[Capture, ...] = ()
     amendments: tuple[Amendment, ...] = ()
     valuations: tuple[models.TradeValuedClaim, ...] = ()
-    markets: tuple[models.MarketCurrencyClaim, ...] = ()
+    markets: tuple[models.MarketClaim, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -221,15 +230,6 @@ class BlotterRow:
         )
 
 
-def _hours(start: dt.datetime, end: dt.datetime) -> list[dt.datetime]:
-    hours = []
-    cursor = start
-    while cursor < end:
-        hours.append(cursor)
-        cursor += HOUR
-    return hours
-
-
 def fold_transition(
     asserted: list[envelopes.NamedClaim], retracted: list[envelopes.NamedClaim]
 ) -> Fold:
@@ -254,11 +254,11 @@ def fold_transition(
     terms: list[models.TradeTermsClaim] = []
     supersedes: dict[str, str] = {}
     valuations: list[models.TradeValuedClaim] = []
-    markets: list[models.MarketCurrencyClaim] = []
+    markets: list[models.MarketClaim] = []
     for claim in asserted:
         match claim.predicate:
-            case "MarketCurrency":
-                markets.append(models.MarketCurrencyClaim.from_named(claim.args))
+            case "Market":
+                markets.append(models.MarketClaim.from_named(claim.args))
             case "TradeCaptured":
                 identity = models.TradeCapturedClaim.from_named(claim.args)
                 captured[identity.trade] = identity
@@ -315,28 +315,32 @@ def terms_delta(
     identity: models.TradeCapturedClaim,
     prior: models.TradeTermsClaim | None,
     new: models.TradeTermsClaim,
+    *,
+    minutes: int,
 ) -> tuple[PositionDelta, ...]:
-    """The signed MW change per delivery hour when `new` replaces `prior`
-    (or opens the position, when `prior` is None): the new terms' hours
-    added, the prior terms' hours taken away, only the hours that change.
-    Pure, and the one place position arithmetic lives."""
+    """The signed MW change per delivery period (of `minutes`, the
+    market's) when `new` replaces `prior` (or opens the position, when
+    `prior` is None): the new terms' periods added, the prior terms'
+    taken away, only the periods that change. Pure, and the one place
+    position arithmetic lives."""
     sign = SIGNS[identity.direction]
-    by_hour: dict[dt.datetime, Decimal] = {}
+    step = dt.timedelta(minutes=minutes)
+    by_period: dict[dt.datetime, Decimal] = {}
     with exact_sums():
-        for hour in _hours(new.delivery_start, new.delivery_end):
-            by_hour[hour] = by_hour.get(hour, Decimal(0)) + sign * new.quantity
+        for at in delivery_periods(new.delivery_start, new.delivery_end, step):
+            by_period[at] = by_period.get(at, Decimal(0)) + sign * new.quantity
         if prior is not None:
-            for hour in _hours(prior.delivery_start, prior.delivery_end):
-                by_hour[hour] = by_hour.get(hour, Decimal(0)) - sign * prior.quantity
+            for at in delivery_periods(prior.delivery_start, prior.delivery_end, step):
+                by_period[at] = by_period.get(at, Decimal(0)) - sign * prior.quantity
     return tuple(
-        PositionDelta(identity.org, identity.book, identity.market, hour, delta)
-        for hour, delta in sorted(by_hour.items())
+        PositionDelta(identity.org, identity.book, identity.market, at, delta)
+        for at, delta in sorted(by_period.items())
         if delta != 0
     )
 
 
 def open_row(
-    capture: Capture, at: dt.datetime, tid: str, actor: str
+    capture: Capture, at: dt.datetime, tid: str, actor: str, *, minutes: int
 ) -> tuple[BlotterRow, tuple[PositionDelta, ...]]:
     """A capture opens the trade's row on its first terms version."""
     identity, terms = capture.identity, capture.terms
@@ -362,11 +366,17 @@ def open_row(
         terms_transition_id=tid,
         terms_actor=actor,
     )
-    return row, terms_delta(identity, None, terms)
+    return row, terms_delta(identity, None, terms, minutes=minutes)
 
 
 def advance_row(
-    row: BlotterRow, amendment: Amendment, at: dt.datetime, tid: str, actor: str
+    row: BlotterRow,
+    amendment: Amendment,
+    at: dt.datetime,
+    tid: str,
+    actor: str,
+    *,
+    minutes: int,
 ) -> tuple[BlotterRow, tuple[PositionDelta, ...]]:
     """An amendment moves the row to the new version when that version's
     effective date is the latest the trade has seen; an earlier-dated
@@ -403,7 +413,7 @@ def advance_row(
         terms_transition_id=tid,
         terms_actor=actor,
     )
-    return advanced, terms_delta(identity, row.terms(), new)
+    return advanced, terms_delta(identity, row.terms(), new, minutes=minutes)
 
 
 def history_row(
@@ -431,8 +441,8 @@ def history_row(
 
 
 def _merged(deltas: Iterable[PositionDelta]) -> list[PositionDelta]:
-    """One delta per position-hour key: a transaction that touches the
-    same hour twice (a capture and an amendment of one trade in one
+    """One delta per position key: a transaction that touches the
+    same period twice (a capture and an amendment of one trade in one
     `transact`) must reach the upsert as one row."""
     by_key: dict[tuple[str, str, str, dt.datetime], Decimal] = {}
     with exact_sums():
@@ -446,12 +456,14 @@ def _apply(
     connection: sa.Connection, fold: Fold, committed_at: dt.datetime, tid: str, actor: str
 ) -> None:
     deltas: list[PositionDelta] = []
-    for market in fold.markets:
+    for declared in fold.markets:
         connection.execute(
-            sa.insert(market_currency).values(**_values(market_currency, market_row(market, tid)))
+            sa.insert(declared_market).values(**_values(declared_market, market_row(declared, tid)))
         )
     for capture in fold.captures:
-        row, opened = open_row(capture, committed_at, tid, actor)
+        identity = capture.identity
+        minutes = _minutes(connection, identity.org, identity.market)
+        row, opened = open_row(capture, committed_at, tid, actor, minutes=minutes)
         connection.execute(
             sa.insert(blotter_trade).values(**_values(blotter_trade, row.as_tuple()))
         )
@@ -482,8 +494,10 @@ def _apply(
                 f"an amendment of trade {terms.trade!r} arrived before its capture; "
                 "the ledger forbids this, so the projection is not of this ledger"
             )
+        standing = BlotterRow.from_mapping(current)
+        minutes = _minutes(connection, standing.org, standing.market)
         advanced, moved = advance_row(
-            BlotterRow.from_mapping(current), amendment, committed_at, tid, actor
+            standing, amendment, committed_at, tid, actor, minutes=minutes
         )
         connection.execute(
             sa.update(blotter_trade)
@@ -499,8 +513,8 @@ def _apply(
             )
         )
         deltas.extend(moved)
-    if merged := _merged(deltas):
-        statement = pg_insert(position_hour).values(
+    for batch in batched(_merged(deltas), POSITION_BATCH, strict=False):
+        statement = pg_insert(position_period).values(
             [
                 {
                     "org": delta.org,
@@ -510,14 +524,14 @@ def _apply(
                     "net_mw": delta.delta_mw,
                     "transition_id": tid,
                 }
-                for delta in merged
+                for delta in batch
             ]
         )
         connection.execute(
             statement.on_conflict_do_update(
                 index_elements=["org", "book", "market", "period_start"],
                 set_={
-                    "net_mw": position_hour.c.net_mw + statement.excluded.net_mw,
+                    "net_mw": position_period.c.net_mw + statement.excluded.net_mw,
                     "transition_id": statement.excluded.transition_id,
                 },
             )
@@ -539,9 +553,28 @@ def _apply(
         )
 
 
-def market_row(market: models.MarketCurrencyClaim, tid: str) -> tuple[object, ...]:
-    """A `market_currency` row, in the table's column order."""
-    return (market.org, market.market, market.currency, tid)
+def market_row(declared: models.MarketClaim, tid: str) -> tuple[object, ...]:
+    """A `declared_market` row, in the table's column order."""
+    return (declared.org, declared.market, declared.currency, int(declared.minutes), tid)
+
+
+def _undeclared(org: str, name: str) -> ProjectionError:
+    return ProjectionError(
+        f"a trade in market {name!r} of {org} arrived before the market was declared; "
+        "the ledger forbids this, so the projection is not of this ledger"
+    )
+
+
+def _minutes(connection: sa.Connection, org: str, name: str) -> int:
+    """The length of a delivery period in a market, as projected so far."""
+    minutes = connection.execute(
+        sa.select(declared_market.c.delivery_minutes).where(
+            declared_market.c.org == org, declared_market.c.market == name
+        )
+    ).scalar_one_or_none()
+    if minutes is None:
+        raise _undeclared(org, name)
+    return int(minutes)
 
 
 def _values(table: sa.Table, row: tuple[object, ...]) -> dict[str, object]:
@@ -645,7 +678,13 @@ def replay(
     history: dict[tuple[str, str, str], tuple[object, ...]] = {}
     positions: dict[tuple[str, str, str, dt.datetime], tuple[Decimal, str]] = {}
     valuations: dict[tuple[str, str, str, str], tuple[object, ...]] = {}
-    currencies: dict[tuple[str, str], tuple[object, ...]] = {}
+    markets: dict[tuple[str, str], tuple[models.MarketClaim, str]] = {}
+
+    def minutes_of(org: str, name: str) -> int:
+        if (org, name) not in markets:
+            raise _undeclared(org, name)
+        return int(markets[org, name][0].minutes)
+
     cursor: tuple[object, ...] | None = None
     folded = 0
     reached_up_to = up_to is None
@@ -658,8 +697,12 @@ def replay(
         fold = fold_transition(row.asserted_claims, row.retracted_claims)
         at, tid, actor = row.committed_at, row.transition_id, row.actor
         deltas: list[PositionDelta] = []
+        for declared in fold.markets:
+            markets[declared.org, declared.market] = (declared, tid)
         for capture in fold.captures:
-            opened, moved = open_row(capture, at, tid, actor)
+            identity = capture.identity
+            minutes = minutes_of(identity.org, identity.market)
+            opened, moved = open_row(capture, at, tid, actor, minutes=minutes)
             blotter[opened.org, opened.trade] = opened
             history[opened.org, opened.trade, opened.terms_version] = history_row(
                 capture.terms, None, at, tid, actor
@@ -673,7 +716,8 @@ def replay(
                     f"an amendment of trade {terms.trade!r} arrived before its capture; "
                     "the ledger forbids this, so the tail is not one ledger's"
                 )
-            advanced, moved = advance_row(current, amendment, at, tid, actor)
+            minutes = minutes_of(current.org, current.market)
+            advanced, moved = advance_row(current, amendment, at, tid, actor, minutes=minutes)
             blotter[terms.org, terms.trade] = advanced
             history[terms.org, terms.trade, terms.version] = history_row(
                 terms, amendment.prior_version, at, tid, actor
@@ -699,8 +743,6 @@ def replay(
                 valuation.terms_version,
                 valuation.currency,
             )
-        for market in fold.markets:
-            currencies[market.org, market.market] = market_row(market, tid)
         cursor = (CURSOR, at, tid)
         folded += 1
         if tid == up_to:
@@ -713,9 +755,9 @@ def replay(
     tables: dict[str, set[tuple[object, ...]]] = {
         "blotter_trade": {row.as_tuple() for row in blotter.values()},
         "trade_terms_version": set(history.values()),
-        "position_hour": {(*key, net, tid) for key, (net, tid) in positions.items()},
+        "position_period": {(*key, net, tid) for key, (net, tid) in positions.items()},
         "trade_valuation": set(valuations.values()),
-        "market_currency": set(currencies.values()),
+        "declared_market": {market_row(declared, tid) for declared, tid in markets.values()},
         "projection_progress": {cursor} if cursor else set(),
     }
     return Replay(tables, folded)
@@ -739,9 +781,9 @@ def rebuild(client: GlasshouseClient, engine: sa.Engine) -> int:
         for table in (
             blotter_trade,
             trade_terms_version,
-            position_hour,
+            position_period,
             trade_valuation,
-            market_currency,
+            declared_market,
             projection_progress,
         ):
             connection.execute(sa.delete(table))

@@ -66,8 +66,14 @@ def ledger() -> GlasshouseClient:
     for request, actor in (
         (models.EstablishLedgerRequest(login_role=login_role()), "bootstrap"),
         (models.EstablishOrganisationRequest(org=ORG), "bootstrap"),
-        (models.DeclareMarketRequest(org=ORG, market=DE, currency="EUR"), "bootstrap"),
-        (models.DeclareMarketRequest(org=ORG, market=GB, currency="GBP"), "bootstrap"),
+        (
+            models.DeclareMarketRequest(org=ORG, market=DE, currency="EUR", minutes=Decimal(60)),
+            "bootstrap",
+        ),
+        (
+            models.DeclareMarketRequest(org=ORG, market=GB, currency="GBP", minutes=Decimal(60)),
+            "bootstrap",
+        ),
         (models.GrantCaptureAuthorityRequest(principal="alice", org=ORG, book="de"), "bootstrap"),
         (models.GrantCaptureAuthorityRequest(principal="alice", org=ORG, book="gb"), "bootstrap"),
         (models.GrantCurveAuthorityRequest(principal="carol", org=ORG, market=DE), "bootstrap"),
@@ -118,7 +124,7 @@ def test_a_trade_cannot_be_marked_against_another_markets_curve(
 
 def test_nothing_trades_or_is_priced_in_an_undeclared_market(ledger: GlasshouseClient) -> None:
     trade = refused(ledger, capture("F-1", "de", "fr"), "alice")
-    assert trade.rule == "market_has_a_currency"
+    assert trade.rule == "market_is_declared"
     curve = refused(
         ledger,
         models.RegisterCurveRequest(
@@ -126,25 +132,31 @@ def test_nothing_trades_or_is_priced_in_an_undeclared_market(ledger: GlasshouseC
         ),
         "carol",
     )
-    assert curve.rule == "market_has_a_currency"
+    assert curve.rule == "market_is_declared"
 
 
 def test_a_market_is_declared_once_by_whoever_may_grant_and_in_a_listed_currency(
     ledger: GlasshouseClient,
 ) -> None:
     again = refused(
-        ledger, models.DeclareMarketRequest(org=ORG, market=GB, currency="EUR"), "bootstrap"
+        ledger,
+        models.DeclareMarketRequest(org=ORG, market=GB, currency="EUR", minutes=Decimal(60)),
+        "bootstrap",
     )
     assert again.rule == "market_is_new"
     unentitled = refused(
-        ledger, models.DeclareMarketRequest(org=ORG, market="nl", currency="EUR"), "alice"
+        ledger,
+        models.DeclareMarketRequest(org=ORG, market="nl", currency="EUR", minutes=Decimal(60)),
+        "alice",
     )
     assert unentitled.rule == "may_grant_authority"
     # A code that is not one power is priced in (here a typo for GBP)
     # never becomes a market's currency.
     typo = refused(
-        ledger, models.DeclareMarketRequest(org=ORG, market="nl", currency="GPB"), "bootstrap"
+        ledger,
+        models.DeclareMarketRequest(org=ORG, market="nl", currency="GPB", minutes=Decimal(60)),
+        "bootstrap",
     )
     assert typo.rule == "currency_is_one_power_is_priced_in"
-    declared = {m.market: m.currency for m in ledger.read(models.MarketCurrencyClaim)}
+    declared = {m.market: m.currency for m in ledger.read(models.MarketClaim)}
     assert declared == {DE: "EUR", GB: "GBP"}

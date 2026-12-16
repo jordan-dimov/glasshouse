@@ -187,7 +187,7 @@ def test_the_ledger_admits_exactly_the_room_shown(
         )
         answer = client.explain(asked.TRANSFORMATION, "alice", asked.to_args_named())
         if not answer.admissible:
-            assert "hour_within_limit" in str(answer)
+            assert "position_within_limit" in str(answer)
         return answer.admissible
 
     tighter = set()
@@ -229,6 +229,10 @@ def test_the_largest_and_smallest_quantities_add_up_as_the_ledger_adds_them(
             trade_date=TODAY,
         )
 
+    cap = Decimal("7" * 29)
+    committed(
+        client, models.SetPositionLimitRequest(org=ORG, book="spec-gb", cap=cap), "risk-manager"
+    )
     tiny, huge = Decimal("1E-28"), Decimal("1" + "0" * 28)
     for trade, side, mw in (
         ("EDGE-1", "buy", huge),
@@ -237,10 +241,6 @@ def test_the_largest_and_smallest_quantities_add_up_as_the_ledger_adds_them(
         ("EDGE-4", "sell", Decimal("0." + "9" * 28)),
     ):
         committed(client, capture(trade, side, mw), "demo")
-    cap = Decimal("7" * 29)
-    committed(
-        client, models.SetPositionLimitRequest(org=ORG, book="spec-gb", cap=cap), "risk-manager"
-    )
     place(
         client,
         "EDGE-I",
@@ -269,8 +269,13 @@ def test_the_largest_and_smallest_quantities_add_up_as_the_ledger_adds_them(
     # that `glasshouse verify` compares it with.
     catch_up(client, engine)
     start = DAY + hour * HOUR
-    (row,) = queries.list_positions(engine, org=ORG, book="spec-gb", start=start, end=start + HOUR)
-    assert Fraction(row.net_mw) == Fraction(line.peak_mw)
-    key = (ORG, "spec-gb", "gb-power", start)
-    (replayed,) = [r for r in accumulate(client)["position_hour"] if r[:4] == key]
-    assert replayed[4] == row.net_mw
+    rows = queries.list_positions(engine, org=ORG, book="spec-gb", start=start, end=start + HOUR)
+    halves = [start, start + HOUR / 2]  # the hour is two periods of this market
+    assert [row.period_start for row in rows] == halves
+    assert {Fraction(row.net_mw) for row in rows} == {Fraction(line.peak_mw)}
+    replayed = {
+        r[3]: r[4]
+        for r in accumulate(client)["position_period"]
+        if r[:3] == (ORG, "spec-gb", "gb-power") and r[3] in halves
+    }
+    assert replayed == {row.period_start: row.net_mw for row in rows}

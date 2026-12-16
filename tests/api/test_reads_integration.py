@@ -16,7 +16,7 @@ from fastapi.testclient import TestClient
 from glasshouse.api.app import create_app
 from glasshouse.commit import MODEL_FILE, Committed, GlasshouseClient, apply_views, models
 from glasshouse.compute.amendment import amend_trade
-from glasshouse.compute.curves import HourlyCurve
+from glasshouse.compute.curves import PriceCurve
 from glasshouse.compute.marking import correct_curve_version, register_curve_version, value_trade
 from glasshouse.compute.store import CurveStore
 from glasshouse.compute.terms import terms_version_id
@@ -47,7 +47,9 @@ def seeded() -> sa.Engine:
     for grant in (
         models.EstablishLedgerRequest(login_role=login_role()),
         models.EstablishOrganisationRequest(org=ORG),
-        models.DeclareMarketRequest(org=ORG, market="de-power", currency="EUR"),
+        models.DeclareMarketRequest(
+            org=ORG, market="de-power", currency="EUR", minutes=Decimal(60)
+        ),
         models.GrantCaptureAuthorityRequest(principal="alice", org=ORG, book=BOOK),
         models.GrantCurveAuthorityRequest(principal="carol", org=ORG, market=MARKET),
         models.GrantValuationAuthorityRequest(principal="risk-engine", org=ORG, book=BOOK),
@@ -74,11 +76,12 @@ def seeded() -> sa.Engine:
         ),
         Committed,
     )
-    curve = HourlyCurve(
+    curve = PriceCurve(
         tuple(
             (T0 + dt.timedelta(hours=i), p)
             for i, p in enumerate(map(Decimal, ["90", "88", "86.25"]))
-        )
+        ),
+        minutes=60,
     )
     assert isinstance(
         register_curve_version(
@@ -100,11 +103,12 @@ def seeded() -> sa.Engine:
     # The Tuesday correction: crv-v2 supersedes crv-v1, and the trade is
     # re-marked against it. Both marks survive (law 2), so the read side
     # carries valuation history and a well-defined "current" mark.
-    corrected = HourlyCurve(
+    corrected = PriceCurve(
         tuple(
             (T0 + dt.timedelta(hours=i), p)
             for i, p in enumerate(map(Decimal, ["89", "87", "86.25"]))
-        )
+        ),
+        minutes=60,
     )
     assert isinstance(
         correct_curve_version(
@@ -137,11 +141,12 @@ def seeded() -> sa.Engine:
             as_of=AS_OF,
             prior_version="crv-v2",
             new_version="crv-v3",
-            curve=HourlyCurve(
+            curve=PriceCurve(
                 tuple(
                     (T0 + dt.timedelta(hours=i), p)
                     for i, p in enumerate(map(Decimal, ["88", "86.5", "86.25"]))
-                )
+                ),
+                minutes=60,
             ),
         ),
         Committed,

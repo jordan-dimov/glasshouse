@@ -13,12 +13,12 @@ An agent trades only with `trade_under_mandate`, inside a **mandate**. A mandate
 - one book and one market;
 - buy, sell or both;
 - the largest single order, in MW;
-- the most energy it may trade in all, in MWh: each trade counts its MW times its delivery hours;
+- the most energy it may trade in all, in MWh: each trade counts its MW times its length in hours (half for a half-hour);
 - a price band;
 - a delivery window;
 - when the mandate ends.
 
-A person proposes the mandate (`glasshouse propose-mandate`), and a different person approves it (`glasshouse approve-mandate`). The agent then trades inside it as often as its strategy calls for, with no person in the loop. Each trade is checked against every bound. The total is energy: each trade counts its MW times its delivery hours, added by the ledger to the trades already booked under the mandate, so splitting one large order into many small ones gains nothing. The book's position limit applies as well.
+A person proposes the mandate (`glasshouse propose-mandate`), and a different person approves it (`glasshouse approve-mandate`). The agent then trades inside it as often as its strategy calls for, with no person in the loop. Each trade is checked against every bound. The total is energy: each trade counts its MW times its length in hours, added by the ledger to the trades already booked under the mandate, so splitting one large order into many small ones gains nothing. The book's position limit applies as well.
 
 Anyone who may give mandates can suspend one at once (`glasshouse suspend-mandate`), and the next trade is refused. The agent may suspend its own mandate. It cannot propose, approve, widen or renew one: each of those is a new mandate, proposed by a person and approved by another. An agent cannot be given the right to give mandates or grant permissions, and an actor that holds either cannot be declared an agent.
 
@@ -36,10 +36,10 @@ Two kinds of agent, two answers:
 | Tool | What it does |
 |---|---|
 | `list_trades` | Every trade in the book, each with its price and the currency of that price. Takes `as_of` to see the book at a past time. |
-| `list_positions` | Net MW per delivery hour, per book. Takes `as_of` too. |
-| `list_markets` | The markets, each with the currency it is priced in. |
+| `list_positions` | Net MW per delivery period, per book, with each period's start and end. Takes `as_of` too. |
+| `list_markets` | The markets, each with the currency it is priced in and the length of its delivery periods in minutes. |
 | `business_date` | The business date (the day valuations are for), how many trades are valued for it, and why the others are not. Read only. |
-| `position_limits` | The cap on each book's position in any one hour. |
+| `position_limits` | The cap on each book's position, in MW at any time. |
 | `explain_trade` | Asks whether a trade would be accepted. Records nothing. |
 | `explain_trade_under_mandate` | Asks whether a trade under a mandate would be accepted now. Records nothing. |
 | `propose_trade` | Proposes one trade, for a person. An agent is refused. |
@@ -113,7 +113,7 @@ A token is a shared secret, not a sign-in. There is no OAuth here, so clients th
 
 ## Walk through: a trading agent meets the limit
 
-The seeded `spec-de` book may hold at most 25 MW in any one delivery hour. At 12:00 on 1 July 2026 it already holds 20 MW. The example script acts as `algo` and buys 2 MW in that hour under its mandate, again and again, until the rules say no. It needs no AI model and no API key.
+The seeded `spec-de` book may hold at most 25 MW at any time. At 12:00 on 1 July 2026 it already holds 20 MW. The example script acts as `algo` and buys 2 MW in that hour under its mandate, again and again, until the rules say no. It needs no AI model and no API key.
 
 ```bash
 uv run python examples/limit_refusal.py
@@ -125,7 +125,7 @@ spec-de, hour 2026-07-01 12:00 UTC: holding 20 MW, cap 25 MW
   buy 2 MW: accepted as algo
   buy 2 MW: REFUSED
 
-rule:     hour_within_limit
+rule:     position_within_limit
 figures:  26 MW <= 25 MW does not hold
 day:      2026-12-06
 hour:     2026-07-01T12:00:00+00:00
@@ -137,10 +137,10 @@ The first two trades take the hour to 22 and then 24 MW. The third would make it
 {
   "accepted": false,
   "actor": "algo",
-  "summary": "hour_within_limit: 26 MW <= 25 MW does not hold (as_of = 2026-12-06, h = 2026-07-01T12:00:00+00:00)",
+  "summary": "position_within_limit: 26 MW <= 25 MW does not hold (as_of = 2026-12-06, h = 2026-07-01T12:00:00+00:00)",
   "refusal": {
     "kind": "gate",
-    "rule": "hour_within_limit",
+    "rule": "position_within_limit",
     "compared": { "op": "<=", "left": "26 MW", "right": "25 MW" },
     "witness": [
       { "var": "as_of", "value": "2026-12-06" },
@@ -155,7 +155,7 @@ The first two trades take the hour to 22 and then 24 MW. The third would make it
 
 - `rule` names the rule in [the rule file](../src/glasshouse/commit/glasshouse.morph) that refused.
 - `compared` holds the two figures and the comparison that failed.
-- `witness` holds the values the rule was reading, including the hour (`h`) and the day the book was read on (`as_of`). A limit is checked on the trade's date and on every later date the book changes, so the day can be later than the trade's.
+- `witness` holds the values the rule was reading, including the time it breaks from (`h`) and the day the book was read on (`as_of`). A limit is checked on the trade's date and on every later date the book changes, so the day can be later than the trade's.
 
 An agent that calls `position_limits` and `list_positions` first can work out that only 5 MW of room is left. The mandate allowed each of these trades; the book's limit refused the third. Try asking `algo` to sell 3 MW: it is refused by a different rule, `order_within_mandate`, because its mandate allows 2 MW an order. Ask `agent` to book anything and it is refused by `actor_is_not_an_agent`, or `actor_holds_the_mandate` if it names `algo`'s mandate.
 
@@ -171,9 +171,9 @@ The `spec-de` book holds 20 MW at 12:00 and its limit is 25 MW, so 5 MW is left.
 ```json
 {
   "accepted": false,
-  "summary": "hour_within_limit: 26 MW <= 25 MW does not hold (as_of = 2026-12-06, h = 2026-07-01T12:00:00+00:00)",
+  "summary": "position_within_limit: 26 MW <= 25 MW does not hold (as_of = 2026-12-06, h = 2026-07-01T12:00:00+00:00)",
   "refusal": {
-    "rule": "hour_within_limit",
+    "rule": "position_within_limit",
     "compared": { "op": "<=", "left": "26 MW", "right": "25 MW" }
   }
 }
@@ -247,6 +247,6 @@ What the ledger cannot know: that an actor is an agent until someone declares it
 - No tools yet for curves, valuations or the list of organisations.
 - A trade takes the currency of its market. You do not state one, and a trade in a market that has not been declared is refused.
 - A token per actor (`GLASSHOUSE_MCP_TOKENS`), not a sign-in. Everyone holding one token shares one name and one limit, so a class should run local copies.
-- A mandate bounds one book and market, its orders, its total in MW and its delivery window. It does not yet bound the hours of the day it may trade, or the net position it may build within the book's limit.
+- A mandate bounds one book and market, its orders, its total in MWh and its delivery window. It does not yet bound the hours of the day it may trade, or the net position it may build within the book's limit.
 - Mandates are given, approved and suspended on the command line; over MCP an agent can only read its mandate and suspend it. The screens do not show them yet.
 - The hosted demo resets every night.

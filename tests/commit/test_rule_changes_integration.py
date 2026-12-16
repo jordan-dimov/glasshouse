@@ -47,7 +47,7 @@ def test_no_invariant_would_refuse_the_history_the_previous_rules_admitted() -> 
     }
     assert refusing == {}
     # Every invariant of the programme was scored, the new ones included.
-    assert len(report.invariants) == 57
+    assert len(report.invariants) == 58
 
 
 def test_the_gates_refuse_only_what_a_rule_change_meant_to_refuse() -> None:
@@ -55,22 +55,22 @@ def test_the_gates_refuse_only_what_a_rule_change_meant_to_refuse() -> None:
     # under today's programme. The record predates the armed ledger root
     # (#94), so its ten grants by an unestablished root are refused by
     # `may_grant_authority`, which is that change doing its job. It also
-    # predates declared markets: its six captures and its first curve
-    # (seven) are refused by `market_has_a_currency`, because no market in
-    # that record was ever declared. And it predates the business date
-    # (#44): its thirteen marks are refused by `business_date_is_set`,
-    # because nothing in it ever rolled one (the currency change was made while no
-    # ledger was kept, and has no upgrade path for one). Anything else
-    # here is a gate tightened by accident: the limit gate and its
-    # whole-hour and forward gates admit every capture and amendment the
-    # old rules admitted, with the same claims.
+    # predates declared markets: its six captures and one amendment (seven)
+    # and its first curve (one, and worded differently, so reported apart)
+    # are refused by `market_is_declared`, because no market in that record
+    # was ever declared. And it predates the business date (#44): its
+    # thirteen marks are refused by `business_date_is_set`, because nothing
+    # in it ever rolled one. (Markets were changed while no ledger was
+    # kept, and have no upgrade path for one.) Anything else here is a gate
+    # tightened by accident.
     client = GlasshouseClient(str(MODEL_FILE), DB, binary=str(BINARY))
     report = client.rehearse(pack=str(HISTORY))
     assert report.program_hash == MODEL_HASH
     assert report.transitions_replayed == 32
     assert {(refusal.rule, refusal.would_refuse) for refusal in report.refusals} == {
         ("may_grant_authority", 10),
-        ("market_has_a_currency", 7),
+        ("market_is_declared", 7),
+        ("market_is_declared", 1),
         ("business_date_is_set", 13),
     }
     totals = report.totals
@@ -78,7 +78,7 @@ def test_the_gates_refuse_only_what_a_rule_change_meant_to_refuse() -> None:
     # currency, and `admit_valuation` has looked the currency up itself
     # since the 0.0.19 adoption, so the call has
     # its old shape. Nothing is unreplayable.
-    assert (totals.same, totals.would_reject, totals.unreplayable) == (2, 30, 0)
+    assert (totals.same, totals.would_reject, totals.unreplayable) == (1, 31, 0)
     assert totals.unreplayable_because.arity == 0
     # The exact-arithmetic check the v0.0.17 upgrade asks for: no recorded
     # proposal errors where `+`, `-` and `*` used to round, and none

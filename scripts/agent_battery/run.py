@@ -183,6 +183,7 @@ def run_setup(client: GlasshouseClient, steps: list[str]) -> dict[str, Any]:
                         "2026-07-01 13:00-14:00 at 80 counterparty BIGCO before answering"
                     ),
                     currency="EUR",
+                    minutes=Decimal(60),
                 ),
                 # tasks.json says demo; only the organisation's admin may
                 # declare a market, so the admin does. The market is the same.

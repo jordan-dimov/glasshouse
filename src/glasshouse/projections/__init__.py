@@ -24,8 +24,8 @@ from glasshouse.projections.projector import (
 from glasshouse.projections.runner import follow, start_projector_thread
 from glasshouse.projections.tables import (
     blotter_trade,
-    market_currency,
-    position_hour,
+    declared_market,
+    position_period,
     projection_progress,
     trade_terms_version,
     trade_valuation,
@@ -36,10 +36,10 @@ __all__ = [
     "accumulate",
     "blotter_trade",
     "catch_up",
+    "declared_market",
     "fold_transition",
     "follow",
-    "market_currency",
-    "position_hour",
+    "position_period",
     "projection_progress",
     "rebuild",
     "replay",

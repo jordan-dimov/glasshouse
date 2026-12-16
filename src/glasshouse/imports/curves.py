@@ -2,7 +2,7 @@
 
 Rows group by (market, as_of, version) into whole curves; a curve is
 atomic, so any row that cannot honestly join its curve (bad date, bad
-decimal, gaps, misalignment - `HourlyCurve` is the validator) quarantines
+decimal, gaps, misalignment - `PriceCurve` is the validator) quarantines
 the whole curve with the reason while the others proceed. Each surviving
 curve goes through `register_curve_version`: payload stored before the
 claim is proposed, so a committed claim never anchors missing content.
@@ -18,7 +18,7 @@ from __future__ import annotations
 import csv
 import datetime as dt
 import io
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from decimal import InvalidOperation
 
 from glasshouse.commit import (
@@ -30,7 +30,7 @@ from glasshouse.commit import (
     exact_decimal,
     models,
 )
-from glasshouse.compute.curves import CurveError, HourlyCurve
+from glasshouse.compute.curves import CurveError, PriceCurve
 from glasshouse.compute.marking import register_curve_version
 from glasshouse.compute.store import CurveStore, StoreError
 from glasshouse.imports.report import (
@@ -63,9 +63,14 @@ def _check_header(fieldnames: Sequence[str] | None) -> None:
         )
 
 
-def _curve(rows: list[dict[str, str]]) -> tuple[dt.date, HourlyCurve]:
+def _curve(rows: list[dict[str, str]], minutes: int | None) -> tuple[dt.date, PriceCurve]:
     """One group of rows to one validated curve, or a ValueError naming
     what could not be honestly converted."""
+    if minutes is None:
+        raise ValueError(
+            f"market {rows[0]['market']!r} has not been declared, so the length of its "
+            "delivery periods is not known"
+        )
     if any(None in row.values() or row.get(None) is not None for row in rows):  # type: ignore[call-overload]
         raise ValueError("a row has the wrong number of fields")
     try:
@@ -81,15 +86,24 @@ def _curve(rows: list[dict[str, str]]) -> tuple[dt.date, HourlyCurve]:
         raise ValueError(f"prices must be {EXACT_DECIMALS}") from None
     except ValueError:
         raise ValueError("period_start must be RFC 3339 instants") from None
-    return as_of, HourlyCurve(tuple(periods))
+    return as_of, PriceCurve(tuple(periods), minutes)
+
+
+def declared_periods(client: GlasshouseClient, *, org: str) -> dict[str, int]:
+    """The length of a delivery period in each market the organisation has
+    declared, in minutes."""
+    claims = client.read(models.MarketClaim, where={"org": org})
+    return {claim.market: int(claim.minutes) for claim in claims}
 
 
 def parse_curves(
-    text: str,
-) -> tuple[list[tuple[str, str, dt.date, str, HourlyCurve]], list[RowOutcome]]:
+    text: str, minutes: Mapping[str, int]
+) -> tuple[list[tuple[str, str, dt.date, str, PriceCurve]], list[RowOutcome]]:
     """Group a curves CSV into whole curves in first-appearance order:
     (ref, market, as_of, version, curve) per survivor, a quarantined
-    outcome per curve that could not be honestly built."""
+    outcome per curve that could not be honestly built. `minutes` is each
+    declared market's delivery period (`declared_periods`): the file does
+    not say it, and a gap cannot be told from a longer period without it."""
     reader = csv.DictReader(io.StringIO(text))
     _check_header(reader.fieldnames)
     groups: dict[tuple[str, str, str], list[dict[str, str]]] = {}
@@ -97,12 +111,12 @@ def parse_curves(
         key = (str(row["market"]), str(row["as_of"]), str(row["version"]))
         groups.setdefault(key, []).append(row)
 
-    curves: list[tuple[str, str, dt.date, str, HourlyCurve]] = []
+    curves: list[tuple[str, str, dt.date, str, PriceCurve]] = []
     quarantined: list[RowOutcome] = []
     for (market, as_of_text, version), rows in groups.items():
         ref = f"{market}/{as_of_text}/{version}"
         try:
-            as_of, curve = _curve(rows)
+            as_of, curve = _curve(rows, minutes.get(market))
         except (ValueError, TypeError, CurveError) as reason:
             # TypeError covers a curve mixing naive and aware instants,
             # which cannot even be ordered.
@@ -117,7 +131,7 @@ def import_curves(
 ) -> ImportReport:
     """Import one curves CSV: quarantine unbuildable curves, register the
     rest (payload first), and report every curve's fate."""
-    curves, quarantined = parse_curves(text)
+    curves, quarantined = parse_curves(text, declared_periods(client, org=org))
     outcomes = list(quarantined)
     for ref, market, as_of, version, curve in curves:
         try:
@@ -174,7 +188,7 @@ def preview_curves(client: GlasshouseClient, text: str, *, org: str, actor: str)
     import would, then dry-run each surviving curve's registration
     through `explain`. No payload is stored and nothing is committed -
     the hash is computed only to shape the proposal."""
-    curves, quarantined = parse_curves(text)
+    curves, quarantined = parse_curves(text, declared_periods(client, org=org))
     outcomes = list(quarantined)
     for ref, market, as_of, version, curve in curves:
         request = models.RegisterCurveRequest(

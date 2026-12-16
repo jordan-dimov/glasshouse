@@ -4,6 +4,7 @@ means one thing whichever door it came through.
 """
 
 import ast
+import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -17,6 +18,7 @@ from glasshouse import cli
 from glasshouse.acts import OFFERS, Offer, arguments, host
 from glasshouse.acts.host import load
 from glasshouse.agents import build_server
+from glasshouse.commit import MODEL_FILE
 
 EXAMPLES = {
     "decimal": "1.50",
@@ -90,6 +92,16 @@ def test_what_a_door_fixes_nobody_can_give(door: str, offer: Offer, name: str) -
         assert answer.is_error
         assert name in answer.content[0].text
         assert "Extra inputs are not permitted" in answer.content[0].text
+
+
+def test_a_description_names_only_rules_there_are() -> None:
+    # What an agent is told a refusal means must follow the rulebook when
+    # a rule is renamed.
+    rules = set(re.findall(r"(?:require|bind) (\w+):", MODEL_FILE.read_text(encoding="utf-8")))
+    words = " ".join(offer.help for door in OFFERS.values() for offer in door)
+    named = set(re.findall(r"`(\w+)`", words))
+    assert "position_within_limit" in named
+    assert named <= rules
 
 
 def test_one_request_is_the_same_arguments_at_both_doors() -> None:

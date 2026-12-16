@@ -66,7 +66,7 @@ from glasshouse.api.schemas import (
     BusinessDay,
     ExactDecimal,
     InstructionRow,
-    PositionHour,
+    PositionPeriod,
     RefusalLog,
     Rejection,
 )
@@ -121,17 +121,19 @@ UNSTATED_MODEL = "unstated"
 
 
 class PositionLimit(BaseModel):
-    """The cap on a book's net position in any one delivery hour."""
+    """The cap on a book's net position, at any time."""
 
     book: str
     cap_mw: ExactDecimal
 
 
 class Market(BaseModel):
-    """A market and the currency its prices and valuations are in."""
+    """A market, the currency its prices and valuations are in, and how
+    many minutes one of its delivery periods lasts."""
 
     market: str
     currency: str
+    delivery_minutes: int
 
 
 class ProposalOutcome(BaseModel):
@@ -340,11 +342,12 @@ def build_server(desk: Callable[[], Desk]) -> MCPServer:
         start: str | None = None,
         end: str | None = None,
         as_of: str | None = None,
-    ) -> list[PositionHour]:
-        """Net position in MW per UTC delivery hour (buy +, sell -), per
-        book and market. start and end bound the delivery hours
-        (start <= hour < end). With as_of the answer is the position as
-        it stood at that past instant."""
+    ) -> list[PositionPeriod]:
+        """Net position in MW per delivery period (buy +, sell -), per
+        book and market. A period lasts as long as the market's do (see
+        list_markets). start and end bound where the periods start
+        (start <= period_start < end). With as_of the answer is the
+        position as it stood at that past instant."""
         at = desk()
         return queries.list_positions(
             at.engine,
@@ -359,13 +362,18 @@ def build_server(desk: Callable[[], Desk]) -> MCPServer:
     @server.tool()
     def list_markets() -> list[Market]:
         """The markets this organisation trades in, each with the currency
-        its prices are in (EUR for German power, GBP for British). A
-        trade's price is per MWh in its market's currency."""
+        its prices are in (EUR for German power, GBP for British) and how
+        many minutes a delivery period lasts (60, 30 or 15). A trade's
+        price is per MWh in its market's currency, and it starts and
+        ends where a period does."""
         at = desk()
         with one_moment(at.engine) as ledger:
-            declared = ledger.read(models.MarketCurrencyClaim, org=at.org)
+            declared = ledger.read(models.MarketClaim, org=at.org)
         return sorted(
-            (Market(market=d.market, currency=d.currency) for d in declared),
+            (
+                Market(market=d.market, currency=d.currency, delivery_minutes=int(d.minutes))
+                for d in declared
+            ),
             key=lambda market: market.market,
         )
 
@@ -390,9 +398,9 @@ def build_server(desk: Callable[[], Desk]) -> MCPServer:
 
     @server.tool()
     def position_limits() -> list[PositionLimit]:
-        """The cap on each book's net position in any one delivery hour,
-        in MW, either side of flat. A book with no entry is not capped. A
-        trade that would take any hour past the cap is refused."""
+        """The cap on each book's net position at any time, in MW,
+        either side of flat. A book with no entry is not capped. A trade
+        that would take the book past the cap at any time is refused."""
         at = desk()
         with one_moment(at.engine) as ledger:
             caps = ledger.read(models.PositionLimitClaim, org=at.org)

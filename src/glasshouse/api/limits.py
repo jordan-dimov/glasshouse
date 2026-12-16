@@ -7,7 +7,7 @@ moment behind, so beside a fresh reading of the instructions it could
 miss a fill in both places and show room that is not there.
 
 The sum is the cap rule's own (`keeps_each_side` in the rule file),
-worked out here only because asking the ledger for it on every hour of a
+worked out here only because asking the ledger for it on every instant of a
 book takes too long: 59 seconds at 1,000 trades when tried (14/12/2026).
 It is a second statement of a rule, so a test holds it to the first: the
 ledger admits a trade of exactly the room shown, and refuses more.
@@ -49,7 +49,7 @@ class LimitLine:
     tighter side, and the room left. No cap, no room to report."""
 
     book: str
-    peak_hour: dt.datetime | None
+    peak_start: dt.datetime | None
     peak_mw: Decimal
     held_mw: Decimal
     cap_mw: Decimal | None
@@ -68,7 +68,7 @@ class _Change:
 
 @dataclass(frozen=True)
 class _Stretch:
-    """Hours over which nothing in the book starts or stops."""
+    """Time over which nothing in the book starts or stops."""
 
     start: dt.datetime
     end: dt.datetime
@@ -169,7 +169,7 @@ def against_limits(
     The ledger judges an act on its own date and on every later date on
     which the book changes. So does this, for an act dated `today`: a
     trade cut from next month still uses its room until then. `start` and
-    `end` are the delivery window asked about; hours outside it are left
+    `end` are the delivery window asked about; times outside it are left
     out. Added up exactly, as the ledger adds (`exact_sums`)."""
     with exact_sums():
         return _against_limits(versions, held, caps, today=today, start=start, end=end)
@@ -210,7 +210,7 @@ def _against_limits(
         lines.append(
             LimitLine(
                 book=book,
-                peak_hour=max(tightest.start, start) if start else tightest.start,
+                peak_start=max(tightest.start, start) if start else tightest.start,
                 peak_mw=_trimmed(tightest.net),
                 held_mw=_trimmed(tightest.held),
                 cap_mw=cap,

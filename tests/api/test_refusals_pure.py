@@ -32,7 +32,7 @@ def row(rule: str, actor: str, at: str) -> dict[str, object]:
 
 
 ROWS = [
-    row("hour_within_limit", "agent", "2026-07-01T10:05:00Z"),
+    row("position_within_limit", "agent", "2026-07-01T10:05:00Z"),
     row("may_capture_trade", "alice", "2026-07-01T10:00:00Z"),
 ]
 
@@ -47,7 +47,7 @@ def test_an_answer_says_what_the_log_is_and_how_far_back_it_reaches(tmp_path: Pa
     assert "not the audit history" in log.caveat
     assert "one can be missing" in log.caveat
     assert log.limit == 5
-    assert [r.rule for r in log.refusals] == ["hour_within_limit", "may_capture_trade"]
+    assert [r.rule for r in log.refusals] == ["position_within_limit", "may_capture_trade"]
     # The binary is asked for that organisation's refusals and that many.
     argv = (tmp_path / "argv.txt").read_text().splitlines()
     assert argv[:2] == ["inspect", "rejections"]
@@ -72,7 +72,7 @@ def test_values_that_were_not_captured_are_not_turned_into_none_at_all(tmp_path:
     assert first.witness is None
     assert first.compared is None
     # With no figures, the line falls back to the rule and its reason.
-    assert first.summary == "hour_within_limit: require `hour_within_limit` failed"
+    assert first.summary == "position_within_limit: require `position_within_limit` failed"
 
 
 def test_an_actor_narrows_the_rows_read(tmp_path: Path) -> None:
@@ -93,6 +93,6 @@ def test_the_api_and_the_screen_show_the_same_log_with_its_limits(
     body = answer.json()
     assert body["limit"] == 2
     assert "not the audit history" in body["caveat"]
-    assert [r["rule"] for r in body["refusals"]] == ["hour_within_limit", "may_capture_trade"]
+    assert [r["rule"] for r in body["refusals"]] == ["position_within_limit", "may_capture_trade"]
     assert body["refusals"][0]["witness"] is None
     assert too_many.status_code == 422  # a bound is asked for, not assumed

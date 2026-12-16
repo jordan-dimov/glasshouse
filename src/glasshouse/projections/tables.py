@@ -10,7 +10,7 @@ bookkeeping under the same law (it records a position in the log and is
 rebuilt from zero like everything else), kept as a table so an idle
 projector can answer "am I caught up?" without scanning the data tables.
 
-DDL lives in Alembic (revisions 0002-0006); the table objects below are
+DDL lives in Alembic (revisions 0002-0007); the table objects below are
 the single Python-side definition. Columns added by a later revision are
 listed LAST in their table, whatever their physical position in a
 migrated database: the projector's tuples and `verify`'s `select(table)`
@@ -74,11 +74,12 @@ trade_terms_version = sa.Table(
     sa.Column("actor", sa.Text, nullable=False),
 )
 
-# Net position per UTC delivery hour: the killer query GROUPs over this
-# directly (buy +, sell -). Hypertable/continuous-aggregate conversion
-# is a later optimisation that does not change the law.
-position_hour = sa.Table(
-    "position_hour",
+# Net position per delivery period of the market, named by the UTC
+# instant it starts at: the killer query GROUPs over this directly (buy
+# +, sell -). How long a period lasts is the market's (`declared_market`
+# below). A hypertable on `period_start`.
+position_period = sa.Table(
+    "position_period",
     metadata,
     sa.Column("org", sa.Text, primary_key=True),
     sa.Column("book", sa.Text, primary_key=True),
@@ -109,17 +110,18 @@ trade_valuation = sa.Table(
     sa.Column("currency", sa.Text, nullable=False),
 )
 
-# The currency each market is priced in: one row per declared market,
-# from its `MarketCurrency` claim. The one place a price's currency is
-# read from: `blotter_trade` and `trade_terms_version` carry a price and
-# a market (or a trade whose row has one), and every read joins here
-# rather than keeping its own copy to disagree with.
-market_currency = sa.Table(
-    "market_currency",
+# Each declared market: the currency it is priced in and the length of
+# one delivery period, from its `Market` claim. The one place a price's
+# currency is read from: `blotter_trade` and `trade_terms_version` carry
+# a price and a market (or a trade whose row has one), and every read
+# joins here rather than keeping its own copy to disagree with.
+declared_market = sa.Table(
+    "declared_market",
     metadata,
     sa.Column("org", sa.Text, primary_key=True),
     sa.Column("market", sa.Text, primary_key=True),
     sa.Column("currency", sa.Text, nullable=False),
+    sa.Column("delivery_minutes", sa.Integer, nullable=False),
     sa.Column("transition_id", sa.Text, nullable=False),
 )
 
@@ -133,3 +135,8 @@ projection_progress = sa.Table(
     sa.Column("committed_at", sa.DateTime(timezone=True), nullable=False),
     sa.Column("transition_id", sa.Text, nullable=False),
 )
+
+# Names these tables had in earlier releases. A reset drops them too: it
+# replays every revision from the first, and the first would find its
+# table already there.
+RETIRED = ("position_hour", "market_currency")

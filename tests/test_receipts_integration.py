@@ -41,7 +41,7 @@ def test_the_receipt_states_what_the_overview_shows(
 ) -> None:
     proof = prove_totals(ledger, tmp_path)
     proved = {(r.currency, r.total, r.valued) for r in proof.for_org(ORG)}
-    assert proved == {("EUR", Decimal("390.5"), 8), ("GBP", Decimal("140"), 2)}
+    assert proved == {("EUR", Decimal("390.5"), 8), ("GBP", Decimal("153.5"), 3)}
     shown = now(business_day.totals, org=ORG)
     assert {(s.currency, s.total_mtm, s.trade_count) for s in shown} == proved
     # The ledger's totals are the sum of the marks the per-trade read

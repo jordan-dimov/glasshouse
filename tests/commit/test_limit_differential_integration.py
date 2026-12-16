@@ -1,4 +1,5 @@
-"""The limit gates against an independent, hour-by-hour calculation.
+"""The limit gates against an independent, period-by-period calculation,
+in a half-hourly market (an "hour" below is the n-th half-hour of it).
 
 The ledger checks a book's cap only where the act changes the book (the
 first hour of each window it touches, and every start and end of a trade
@@ -51,6 +52,7 @@ ORG, MARKET = "differential-org", "de-power"
 DAY = dt.datetime(2027, 3, 1, tzinfo=dt.UTC)
 ON = dt.date(2026, 7, 1)
 HOURS = 12
+PERIOD = dt.timedelta(minutes=30)
 DAYS = 4
 # Every day the oracle judges runs to here: past the latest date any
 # trade, fill or amendment in the test carries (an amendment takes
@@ -81,7 +83,7 @@ class Held:
 
 
 def _at(hour: int) -> dt.datetime:
-    return DAY + dt.timedelta(hours=hour)
+    return DAY + hour * PERIOD
 
 
 def _net(book: list[Booked], h: int, day: int) -> Decimal:
@@ -111,7 +113,7 @@ def expected(
     one_day: bool = False,
     larger: bool = False,
 ) -> str:
-    """The limit rule in its plain per-hour form: `hour_within_limit` if
+    """The limit rule in its plain per-hour form: `position_within_limit` if
     the act takes either side further past the cap in any hour on any day
     from the act's `day` on, or `admissible`. `before` and `after` are the
     whole book without and with the act. `hours` checks a subset of the
@@ -134,7 +136,7 @@ def expected(
         if larger:
             long_bound = short_bound = max(long_bound, short_bound)
         if not (a + bought <= long_bound and sold - a <= short_bound):
-            return "hour_within_limit"
+            return "position_within_limit"
     return "admissible"
 
 
@@ -146,7 +148,7 @@ def ledger() -> GlasshouseClient:
     for grant in (
         models.EstablishLedgerRequest(login_role=login_role()),
         models.EstablishOrganisationRequest(org=ORG),
-        models.DeclareMarketRequest(org=ORG, market=MARKET, currency="EUR"),
+        models.DeclareMarketRequest(org=ORG, market=MARKET, currency="GBP", minutes=Decimal(30)),
         models.GrantLimitAuthorityRequest(principal="risk", org=ORG),
         models.GrantFillAuthorityRequest(principal="recon", org=ORG),
     ):
@@ -453,8 +455,8 @@ def _open(client: GlasshouseClient, book: str) -> list[Held]:
         Held(
             o.direction,
             o.remaining,
-            int((o.delivery_start - DAY).total_seconds()) // 3600,
-            int((o.delivery_end - DAY).total_seconds()) // 3600,
+            (o.delivery_start - DAY) // PERIOD,
+            (o.delivery_end - DAY) // PERIOD,
         )
         for o in client.read(models.InstructionOpenClaim)
         if o.org == ORG and o.book == book
@@ -550,7 +552,7 @@ def test_the_gates_decide_as_every_hour_checked_one_by_one(ledger: GlasshouseCli
             disagreements.append((case, want, got, cap, booked, open_, request))
     assert disagreements == []
     # The cases reached every outcome, so agreement means something.
-    assert seen == {"admissible", "hour_within_limit"}
+    assert seen == {"admissible", "position_within_limit"}
     # And enough of them turn on an end point that a gate checking only
     # starts would be caught here (checked by deleting the end checks
     # from `keeps_each_side_at_breakpoints`: this test then fails).

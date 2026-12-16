@@ -16,12 +16,11 @@ queries and by Alembic autogenerate alike.
 
 from __future__ import annotations
 
-import datetime as dt
 from dataclasses import dataclass
 
 import sqlalchemy as sa
 
-from glasshouse.compute.curves import HourlyCurve
+from glasshouse.compute.curves import PriceCurve
 
 metadata = sa.MetaData()
 
@@ -52,7 +51,7 @@ def engine_url(database_url: str) -> str:
 class CurveStore:
     engine: sa.Engine
 
-    def save(self, *, org: str, version: str, curve: HourlyCurve) -> None:
+    def save(self, *, org: str, version: str, curve: PriceCurve) -> None:
         """Store one version's payload, once. Content goes in before the
         identity claim is proposed, so a committed claim never anchors
         missing content; if the proposal is then rejected, the orphaned
@@ -102,7 +101,10 @@ class CurveStore:
                 )
             )
 
-    def load(self, *, org: str, version: str) -> HourlyCurve:
+    def load(self, *, org: str, version: str, minutes: int) -> PriceCurve:
+        """One version's prices. `minutes` is the length of a delivery
+        period in the curve's market, from the ledger; stored prices that
+        do not step by it raise `CurveError`."""
         with self.engine.connect() as connection:
             rows = connection.execute(
                 sa.select(curve_payload_period.c.period_start, curve_payload_period.c.price)
@@ -114,4 +116,4 @@ class CurveStore:
             ).all()
         if not rows:
             raise StoreError(f"no payload stored for curve version {version!r} in org {org!r}")
-        return HourlyCurve(tuple((row.period_start.astimezone(dt.UTC), row.price) for row in rows))
+        return PriceCurve(tuple((row.period_start, row.price) for row in rows), minutes)

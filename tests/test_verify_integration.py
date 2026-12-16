@@ -22,7 +22,7 @@ from glasshouse.commit import (
     models,
 )
 from glasshouse.compute.amendment import amend_trade
-from glasshouse.compute.curves import HourlyCurve
+from glasshouse.compute.curves import PriceCurve
 from glasshouse.compute.marking import register_curve_version, value_trade
 from glasshouse.compute.store import CurveStore
 from glasshouse.compute.terms import terms_version_id
@@ -62,7 +62,9 @@ def monday(morpholog: GlasshouseClient, engine: sa.Engine, store: CurveStore) ->
     for grant in (
         models.EstablishLedgerRequest(login_role=login_role()),
         models.EstablishOrganisationRequest(org=ORG),
-        models.DeclareMarketRequest(org=ORG, market="de-power", currency="EUR"),
+        models.DeclareMarketRequest(
+            org=ORG, market="de-power", currency="EUR", minutes=Decimal(60)
+        ),
         models.GrantCaptureAuthorityRequest(principal="alice", org=ORG, book=BOOK),
         models.GrantCurveAuthorityRequest(principal="carol", org=ORG, market=MARKET),
         models.GrantValuationAuthorityRequest(principal="risk-engine", org=ORG, book=BOOK),
@@ -98,11 +100,12 @@ def monday(morpholog: GlasshouseClient, engine: sa.Engine, store: CurveStore) ->
             market=MARKET,
             as_of=dt.date(2026, 6, 8),
             version="crv-v1",
-            curve=HourlyCurve(
+            curve=PriceCurve(
                 tuple(
                     (T0 + dt.timedelta(hours=i), p)
                     for i, p in enumerate(map(Decimal, ["90", "88", "86.25"]))
-                )
+                ),
+                minutes=60,
             ),
         ),
         Committed,

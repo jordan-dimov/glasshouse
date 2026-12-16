@@ -191,20 +191,22 @@ def test_the_limits_are_this_organisations(monkeypatch: pytest.MonkeyPatch) -> N
     }
 
 
-def test_the_markets_come_with_their_currency(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_markets_come_with_their_currency_and_delivery_period(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     markets = [
-        models.MarketCurrencyClaim(org=org, market=market, currency=currency)
-        for org, market, currency in (
-            ("acme-energy", "gb-power", "GBP"),
-            ("acme-energy", "de-power", "EUR"),
-            ("someone-else", "pl-power", "PLN"),
+        models.MarketClaim(org=org, market=market, currency=currency, minutes=Decimal(minutes))
+        for org, market, currency, minutes in (
+            ("acme-energy", "gb-power", "GBP", 30),
+            ("acme-energy", "de-power", "EUR", 60),
+            ("someone-else", "pl-power", "PLN", 15),
         )
     ]
     monkeypatch.setattr(agents, "one_moment", ledger_holding(*markets))
     assert call(desk(), "list_markets").structured_content == {
         "result": [
-            {"market": "de-power", "currency": "EUR"},
-            {"market": "gb-power", "currency": "GBP"},
+            {"market": "de-power", "currency": "EUR", "delivery_minutes": 60},
+            {"market": "gb-power", "currency": "GBP", "delivery_minutes": 30},
         ]
     }
 

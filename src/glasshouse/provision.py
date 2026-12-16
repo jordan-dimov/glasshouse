@@ -1,15 +1,15 @@
 """`glasshouse provision`: non-destructive first-boot provisioning.
 
 The idempotent steps a fresh (or already-provisioned) database needs
-before the web service can serve: migrate the app schema to head,
-initialise the governed schema if absent (`init --skip-if-exists`),
-bring that governed schema up to the binary's own version (`migrate`),
-reconcile the managed indexes and planner statistics the programme's
-keyed loads and compiled checks seek through (`provision indexes
---prune`) and apply the sealed inspection views. This is
-the web service's pre-deploy command (DESIGN section 13: migrations and
-the Morpholog bootstrap run in a pre-deploy step, never at app startup)
-and is safe to run on every deploy: both migrations no-op when current,
+before the web service can serve: initialise the governed schema if
+absent (`init --skip-if-exists`), bring that governed schema up to the
+binary's own version (`migrate`), check the rules fit what the ledger
+holds, migrate the app schema to head, reconcile the managed indexes and
+planner statistics the programme's keyed loads and compiled checks seek
+through (`provision indexes --prune`) and apply the sealed inspection
+views. This is the web service's pre-deploy command (DESIGN section 13:
+migrations and the Morpholog bootstrap run in a pre-deploy step, never
+at app startup) and is safe to run on every deploy: both migrations no-op when current,
 the init skips an existing schema, the index plan keeps what is already
 right, and the committed view script re-applies and re-seals.
 
@@ -208,11 +208,13 @@ def run_provision(
     *,
     least_privilege: bool = False,
 ) -> ProvisionReport:
-    """The whole operation, in dependency order: app schema first (the
-    migration owns the TimescaleDB extension), then the governed schema,
-    then the programme checked against the claims it holds, then the
-    managed indexes, then the inspection views over it."""
-    command.upgrade(alembic_config(database_url), "head")
+    """The whole operation, in order: the governed schema, then the
+    programme checked against the claims it holds, then the app schema,
+    then the managed indexes, then the inspection views. The app schema
+    waits for the check because its migrations drop and make again the
+    read tables: a ledger these rules cannot serve is refused while the
+    release that can serve it still has its own."""
+    bundle = alembic_config(database_url)
     client = GlasshouseClient(str(MODEL_FILE), database_url)
     init_report = client.init(skip_if_exists=True, least_privilege=least_privilege)
     # `init` provisions but never alters, so a governed schema laid down by
@@ -226,6 +228,7 @@ def run_provision(
     # The schema is current; now the programme must fit what the ledger
     # holds, before any index is planned for it or any write resumes.
     fit_check(client)
+    command.upgrade(bundle, "head")
     # `init` lays down the schema but not the managed indexes, and a
     # migration can rekey every one of them (v0.0.12's 017 did), so the
     # plan runs after both, every deploy. Without it every keyed load

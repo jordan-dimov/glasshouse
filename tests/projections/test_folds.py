@@ -90,7 +90,7 @@ def _opened(
     fold_claims: list[envelopes.NamedClaim],
 ) -> tuple[BlotterRow, tuple[PositionDelta, ...]]:
     (capture,) = fold_transition(fold_claims, []).captures
-    return open_row(capture, T0, "tid-1", "alice")
+    return open_row(capture, T0, "tid-1", "alice", minutes=60)
 
 
 def test_a_capture_becomes_one_blotter_row_and_hourly_deltas() -> None:
@@ -99,7 +99,7 @@ def test_a_capture_becomes_one_blotter_row_and_hourly_deltas() -> None:
     assert capture.identity.trade == "T-1"
     assert not fold.amendments
     assert not fold.valuations
-    row, deltas = open_row(capture, T0, "tid-1", "alice")
+    row, deltas = open_row(capture, T0, "tid-1", "alice", minutes=60)
     assert (row.trade, row.terms_version, row.amendment_count) == ("T-1", "T-1/v1", 0)
     assert (row.trade_date, row.effective_from) == (D0, D0)
     assert (row.transition_id, row.terms_transition_id) == ("tid-1", "tid-1")
@@ -129,7 +129,7 @@ def test_an_amendment_is_classified_and_moves_the_row() -> None:
     assert not fold.captures
     (amendment,) = fold.amendments
     assert amendment.prior_version == "T-1/v1"
-    advanced, deltas = advance_row(row, amendment, T0, "tid-2", "bob")
+    advanced, deltas = advance_row(row, amendment, T0, "tid-2", "bob", minutes=60)
     # The capture's provenance stays; the terms' provenance moves.
     assert (advanced.transition_id, advanced.actor) == ("tid-1", "alice")
     assert (advanced.terms_transition_id, advanced.terms_actor) == ("tid-2", "bob")
@@ -158,7 +158,7 @@ def test_an_earlier_dated_amendment_counts_but_does_not_move_the_row() -> None:
         ),
         "T-1/v1",
     )
-    advanced, deltas = advance_row(row, earlier, T0, "tid-2", "bob")
+    advanced, deltas = advance_row(row, earlier, T0, "tid-2", "bob", minutes=60)
     assert (advanced.terms_version, advanced.quantity, advanced.amendment_count) == (
         "T-1/v1",
         Decimal("10"),
@@ -174,7 +174,7 @@ def test_a_same_dated_amendment_is_refused() -> None:
         "T-1/v1",
     )
     with pytest.raises(ProjectionError, match="share the effective date"):
-        advance_row(row, tie, T0, "tid-2", "bob")
+        advance_row(row, tie, T0, "tid-2", "bob", minutes=60)
 
 
 def test_a_valuation_becomes_one_row() -> None:
@@ -205,31 +205,31 @@ def test_a_valuation_becomes_one_row() -> None:
     assert valuation.currency == "GBP"
 
 
-def test_a_declared_market_becomes_one_currency_row() -> None:
-    fold = fold_transition(
-        [
-            envelopes.NamedClaim(
-                "MarketCurrency", {"org": "acme", "market": "gb-power", "currency": "GBP"}
-            )
-        ],
-        [],
-    )
+MARKET = envelopes.NamedClaim(
+    "Market", {"org": "acme", "market": "gb-power", "currency": "GBP", "minutes": "30"}
+)
+
+
+def test_a_declared_market_becomes_one_row() -> None:
+    fold = fold_transition([MARKET], [])
     (market,) = fold.markets
-    assert market_row(market, "tid-9") == ("acme", "gb-power", "GBP", "tid-9")
+    assert market_row(market, "tid-9") == ("acme", "gb-power", "GBP", 30, "tid-9")
     assert (fold.captures, fold.amendments, fold.valuations) == ((), (), ())
 
 
-def test_a_market_currency_is_never_withdrawn() -> None:
-    # Append only in the rule file: a retraction means the model changed.
-    with pytest.raises(ProjectionError, match="MarketCurrency"):
-        fold_transition(
-            [],
-            [
-                envelopes.NamedClaim(
-                    "MarketCurrency", {"org": "acme", "market": "gb-power", "currency": "GBP"}
-                )
-            ],
-        )
+@pytest.mark.parametrize("minutes", [60, 30, 15])
+def test_a_trade_is_one_row_per_delivery_period_of_its_market(minutes: int) -> None:
+    (capture,) = fold_transition([captured(), terms(quantity="10", hours=3)], []).captures
+    _, deltas = open_row(capture, T0, "tid-1", "alice", minutes=minutes)
+    step = dt.timedelta(minutes=minutes)
+    assert [d.period_start for d in deltas] == [T0 + n * step for n in range(180 // minutes)]
+    # MW, not MWh: a shorter period does not make the position smaller.
+    assert {d.delta_mw for d in deltas} == {Decimal("10")}
+
+
+def test_a_declared_market_is_never_withdrawn() -> None:
+    with pytest.raises(ProjectionError, match="Market"):
+        fold_transition([], [MARKET])
 
 
 def test_the_deliberately_ignored_predicates_fold_to_nothing() -> None:
@@ -358,7 +358,7 @@ def test_the_fold_conserves_trades_and_signed_hours(
     fold = fold_transition(_claims(specs), [])
     assert len(fold.captures) == len(specs)
     assert {c.identity.trade for c in fold.captures} == {spec[0] for spec in specs}
-    deltas = [d for c in fold.captures for d in open_row(c, T0, "tid", "a")[1]]
+    deltas = [d for c in fold.captures for d in open_row(c, T0, "tid", "a", minutes=60)[1]]
     assert len(deltas) == sum(hours for *_, hours in specs)
 
     actual: dict[dt.datetime, Decimal] = defaultdict(lambda: Decimal(0))
@@ -403,18 +403,18 @@ def test_deltas_compose_and_the_row_ends_on_the_current_terms(
     # the position of a trade captured on those terms - and the row's
     # terms are the ones `current_terms` names.
     identity = models.TradeCapturedClaim("acme", "spec-de", "T-1", "cp", "de-power", direction)
-    row, deltas = open_row(Capture(identity, chain[0]), T0, "tid-0", "a")
+    row, deltas = open_row(Capture(identity, chain[0]), T0, "tid-0", "a", minutes=60)
     net: dict[dt.datetime, Decimal] = defaultdict(lambda: Decimal(0))
     for delta in deltas:
         net[delta.period_start] += delta.delta_mw
     for i, version in enumerate(chain[1:], start=1):
         row, deltas = advance_row(
-            row, Amendment(version, chain[i - 1].version), T0, f"tid-{i}", "a"
+            row, Amendment(version, chain[i - 1].version), T0, f"tid-{i}", "a", minutes=60
         )
         for delta in deltas:
             net[delta.period_start] += delta.delta_mw
     direct: dict[dt.datetime, Decimal] = defaultdict(lambda: Decimal(0))
-    for delta in terms_delta(identity, None, chain[-1]):
+    for delta in terms_delta(identity, None, chain[-1], minutes=60):
         direct[delta.period_start] += delta.delta_mw
     assert {h: mw for h, mw in net.items() if mw} == {h: mw for h, mw in direct.items() if mw}
     assert row.terms() == current_terms(chain)
@@ -442,7 +442,7 @@ def test_the_wire_shape_decodes_into_the_fold() -> None:
         },
     }
     fold = fold_transition([captured(), envelopes.NamedClaim.from_json(wire_terms)], [])
-    _, deltas = open_row(fold.captures[0], T0, "tid", "a")
+    _, deltas = open_row(fold.captures[0], T0, "tid", "a", minutes=60)
     assert deltas[0].delta_mw == Decimal("10")
     assert deltas[0].period_start == T0
 
@@ -475,5 +475,5 @@ def test_an_amendment_of_extreme_quantities_loses_no_digit() -> None:
             dt.date(2026, 1, number),
         )
 
-    (delta,) = terms_delta(identity, version(1, "1E+28"), version(2, "1E-28"))
+    (delta,) = terms_delta(identity, version(1, "1E+28"), version(2, "1E-28"), minutes=60)
     assert Fraction(delta.delta_mw) == Fraction(1, 10**28) - 10**28

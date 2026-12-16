@@ -16,7 +16,7 @@ operational, never an internal error.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import sqlalchemy as sa
@@ -26,7 +26,7 @@ from glasshouse.api.schemas import (
     BlotterTrade,
     BookSummary,
     OverviewSummary,
-    PositionHour,
+    PositionPeriod,
     ProjectionCursor,
     TradeTermsVersion,
     TradeValuation,
@@ -34,8 +34,8 @@ from glasshouse.api.schemas import (
 from glasshouse.projections.projector import CURSOR
 from glasshouse.projections.tables import (
     blotter_trade,
-    market_currency,
-    position_hour,
+    declared_market,
+    position_period,
     projection_progress,
     trade_terms_version,
     trade_valuation,
@@ -61,7 +61,7 @@ def list_orgs(engine: sa.Engine) -> list[str]:
     a valid tenancy scope; it simply has no projected activity."""
     union = sa.union(
         sa.select(blotter_trade.c.org),
-        sa.select(position_hour.c.org),
+        sa.select(position_period.c.org),
         sa.select(trade_valuation.c.org),
     ).subquery()
     statement = sa.select(union.c.org).order_by(union.c.org)
@@ -74,8 +74,8 @@ def list_orgs(engine: sa.Engine) -> list[str]:
 # data. An inner join on purpose: the ledger refuses a trade in an
 # undeclared market, so a missing row is not a case to paper over.
 _TRADES_MARKET = sa.and_(
-    market_currency.c.org == blotter_trade.c.org,
-    market_currency.c.market == blotter_trade.c.market,
+    declared_market.c.org == blotter_trade.c.org,
+    declared_market.c.market == blotter_trade.c.market,
 )
 
 
@@ -107,8 +107,8 @@ def list_trades(
         rows = asof.trades(past, org=org, book=book, market=market, limit=limit, offset=offset)
         return [BlotterTrade.model_validate(row) for row in rows]
     statement = (
-        sa.select(blotter_trade, market_currency.c.currency)
-        .join_from(blotter_trade, market_currency, _TRADES_MARKET)
+        sa.select(blotter_trade, declared_market.c.currency)
+        .join_from(blotter_trade, declared_market, _TRADES_MARKET)
         .where(blotter_trade.c.org == org)
     )
     if book is not None:
@@ -134,7 +134,7 @@ def list_trade_terms(engine: sa.Engine, *, org: str, trade: str) -> list[TradeTe
     ledger's own selector and the blotter projection apply, never by
     lineage order or wall clock."""
     statement = (
-        sa.select(trade_terms_version, market_currency.c.currency)
+        sa.select(trade_terms_version, declared_market.c.currency)
         .join_from(
             trade_terms_version,
             blotter_trade,
@@ -143,7 +143,7 @@ def list_trade_terms(engine: sa.Engine, *, org: str, trade: str) -> list[TradeTe
                 blotter_trade.c.trade == trade_terms_version.c.trade,
             ),
         )
-        .join(market_currency, _TRADES_MARKET)
+        .join(declared_market, _TRADES_MARKET)
         .where(trade_terms_version.c.org == org, trade_terms_version.c.trade == trade)
         .order_by(trade_terms_version.c.effective_from, trade_terms_version.c.version)
     )
@@ -159,6 +159,15 @@ def list_trade_terms(engine: sa.Engine, *, org: str, trade: str) -> list[TradeTe
     ]
 
 
+def _position(row: dict[str, Any]) -> PositionPeriod:
+    """A position with the instant its delivery period ends: the length is
+    the market's, so a reader needs no table of markets to add it up. In
+    UTC before adding: the database gives times in its session's zone."""
+    start = row["period_start"].astimezone(UTC)
+    end = start + timedelta(minutes=row["delivery_minutes"])
+    return PositionPeriod.model_validate(row | {"period_start": start, "period_end": end})
+
+
 def list_positions(
     engine: sa.Engine,
     *,
@@ -168,23 +177,34 @@ def list_positions(
     start: datetime | None = None,
     end: datetime | None = None,
     past: asof.Snapshot | None = None,
-) -> list[PositionHour]:
+) -> list[PositionPeriod]:
     if past is not None:
         rows = asof.positions(past, org=org, book=book, market=market, start=start, end=end)
-        return [PositionHour.model_validate(row) for row in rows]
-    statement = sa.select(position_hour).where(position_hour.c.org == org)
-    if book is not None:
-        statement = statement.where(position_hour.c.book == book)
-    if market is not None:
-        statement = statement.where(position_hour.c.market == market)
-    if start is not None:
-        statement = statement.where(position_hour.c.period_start >= start)
-    if end is not None:
-        statement = statement.where(position_hour.c.period_start < end)
-    statement = statement.order_by(
-        position_hour.c.book, position_hour.c.market, position_hour.c.period_start
+        return [_position(row) for row in rows]
+    statement = (
+        sa.select(position_period, declared_market.c.delivery_minutes)
+        .join_from(
+            position_period,
+            declared_market,
+            sa.and_(
+                declared_market.c.org == position_period.c.org,
+                declared_market.c.market == position_period.c.market,
+            ),
+        )
+        .where(position_period.c.org == org)
     )
-    return [PositionHour.model_validate(row) for row in _rows(engine, statement)]
+    if book is not None:
+        statement = statement.where(position_period.c.book == book)
+    if market is not None:
+        statement = statement.where(position_period.c.market == market)
+    if start is not None:
+        statement = statement.where(position_period.c.period_start >= start)
+    if end is not None:
+        statement = statement.where(position_period.c.period_start < end)
+    statement = statement.order_by(
+        position_period.c.book, position_period.c.market, position_period.c.period_start
+    )
+    return [_position(row) for row in _rows(engine, statement)]
 
 
 def _latest_valuations(org: str) -> sa.Select[Any]:

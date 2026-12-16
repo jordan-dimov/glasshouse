@@ -34,6 +34,7 @@ dev = [
     "httpx2>=2.18.1",
     "ruff>=0.17.7",
     "mypy>=2.4.1",
+    "commodities>=0.6.0",
 ]
 
 [build-system]

@@ -15,16 +15,17 @@ from glasshouse.api.app import create_app
 from glasshouse.api.audit import mentions_org
 from glasshouse.api.curves import _diff_periods
 from glasshouse.api.schemas import AttestationInfo, AuditClaim, AuditEntry
-from glasshouse.compute.curves import HourlyCurve
+from glasshouse.compute.curves import PriceCurve
 from tests.support import fake_binary
 
 DEAD_DB = "postgresql://127.0.0.1:1/nowhere"
 T0 = dt.datetime(2026, 7, 1, tzinfo=dt.UTC)
 
 
-def _curve(start_hour: int, prices: list[str]) -> HourlyCurve:
-    return HourlyCurve(
-        tuple((T0 + dt.timedelta(hours=start_hour + i), Decimal(p)) for i, p in enumerate(prices))
+def _curve(start_hour: int, prices: list[str]) -> PriceCurve:
+    return PriceCurve(
+        tuple((T0 + dt.timedelta(hours=start_hour + i), Decimal(p)) for i, p in enumerate(prices)),
+        minutes=60,
     )
 
 

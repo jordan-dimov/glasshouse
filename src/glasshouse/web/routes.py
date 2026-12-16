@@ -68,6 +68,7 @@ from glasshouse.commit import (
     MorphologRequestError,
     one_moment,
 )
+from glasshouse.compute.curves import CurveError
 from glasshouse.compute.store import StoreError
 from glasshouse.config import get_settings
 from glasshouse.imports import (
@@ -373,13 +374,15 @@ def curves(
             context |= {"title": "Integrity break", "message": str(broken)}
             return templates.TemplateResponse(request, "error.html", context, status_code=409)
     # With nothing being compared, show the prices themselves: the
-    # official version's, hour by hour.
+    # official version's, period by period.
     shown = next((v for v in versions if v.status == "official"), None)
     prices = None
     if shown and diff is None:
         try:
-            prices = store.load(org=org, version=shown.version).periods
-        except StoreError:
+            prices = store.load(
+                org=org, version=shown.version, minutes=shown.delivery_minutes
+            ).periods
+        except (StoreError, CurveError):
             prices = None
     context |= {
         "markets": markets,
@@ -584,8 +587,8 @@ def imports_preview(
 
 
 # A file a visitor can try without writing one: four trades for the demo
-# book. One fits, one would take an hour past its book's position limit,
-# one is in the British market (so in pounds), and one has a quantity
+# book. One fits, one would take its book past its position limit, one is
+# for a half-hour in the British market (so in pounds), and one has a quantity
 # that is not a number. Previewing it shows an acceptance, a refusal by
 # a rule and a row set aside, which is the whole idea of the screen.
 SAMPLE_TRADES = (
@@ -596,7 +599,7 @@ SAMPLE_TRADES = (
     "spec-de,S-002,2026-06-30,nordkraft,de-power,buy,10,80,"
     "2026-07-01T12:00:00+00:00,2026-07-01T13:00:00+00:00\n"
     "spec-gb,S-003,2026-06-30,albion-power,gb-power,sell,3,79,"
-    "2026-07-01T16:00:00+00:00,2026-07-01T18:00:00+00:00\n"
+    "2026-07-01T16:30:00+00:00,2026-07-01T17:00:00+00:00\n"
     "spec-de,S-004,2026-06-30,nordkraft,de-power,buy,ten,80,"
     "2026-07-01T12:00:00+00:00,2026-07-01T13:00:00+00:00\n"
 )

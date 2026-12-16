@@ -64,6 +64,7 @@ from glasshouse.commit.morpholog_client.envelopes import (
 from glasshouse.commit.morpholog_client.envelopes import (
     VerifyReport as LedgerVerifyReport,
 )
+from glasshouse.compute.curves import CurveError
 from glasshouse.compute.store import CurveStore, StoreError, curve_payload_period
 from glasshouse.projections import ProjectionError, replay
 from glasshouse.projections.projector import CURSOR as PROJECTION_CURSOR
@@ -345,16 +346,29 @@ def _projection_leg(
 
 def _payload_leg(client: GlasshouseClient, store: CurveStore) -> Leg:
     claims = client.read(models.CurveRegisteredClaim)
+    minutes = {
+        (market.org, market.market): int(market.minutes)
+        for market in client.read(models.MarketClaim)
+    }
     mismatched: list[str] = []
     missing: list[str] = []
     for claim in claims:
         # Org-qualified throughout: the organisation is the tenancy
         # boundary, and a bare version is ambiguous across orgs.
         ref = f"{claim.org}/{claim.version}"
+        period = minutes.get((claim.org, claim.market))
+        if period is None:
+            # No length to read the prices by, so nothing to confirm.
+            mismatched.append(ref)
+            continue
         try:
-            stored = store.load(org=claim.org, version=claim.version)
+            stored = store.load(org=claim.org, version=claim.version, minutes=period)
         except StoreError:
             missing.append(ref)
+            continue
+        except CurveError:
+            # Not even a curve any more (a price removed, a start moved).
+            mismatched.append(ref)
             continue
         if stored.payload_hash() != claim.payload_hash:
             mismatched.append(ref)

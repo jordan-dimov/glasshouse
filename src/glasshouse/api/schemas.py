@@ -75,13 +75,16 @@ class TradeTermsVersion(BaseModel):
     status: Literal["current", "superseded"]
 
 
-class PositionHour(BaseModel):
-    """Net MW for one UTC delivery hour (buy +, sell -)."""
+class PositionPeriod(BaseModel):
+    """Net MW for one delivery period of the market (buy +, sell -), from
+    `period_start` up to `period_end`: an hour, a half-hour or a
+    quarter-hour, as the market was declared."""
 
     org: str
     book: str
     market: str
     period_start: datetime
+    period_end: datetime
     net_mw: ExactDecimal
     transition_id: str
 
@@ -160,6 +163,7 @@ class CurveVersion(BaseModel):
     version: str
     as_of: date
     currency: str  # the market's: the currency this version's prices are in
+    delivery_minutes: int  # the market's: how long each price is for
     status: Literal["official", "superseded", "registered"]
     payload_hash: str
     payload: Literal["ok", "mismatch", "missing"]  # the live re-hash verdict
@@ -170,7 +174,7 @@ class CurveVersion(BaseModel):
 
 
 class CurveDiffPeriod(BaseModel):
-    """One delivery hour of a two-version comparison; a period absent
+    """One delivery period of a two-version comparison; a period absent
     from one side carries no delta."""
 
     period_start: datetime
@@ -264,7 +268,7 @@ class Compared(BaseModel):
 
 class WitnessBinding(BaseModel):
     """A variable and the value it held where the refused rule failed
-    (the hour a per-hour limit was exceeded in), in the same wire text."""
+    (the instant a limit was exceeded from), in the same wire text."""
 
     var: str
     value: str

@@ -30,7 +30,7 @@ from glasshouse.commit.morpholog_client.models import (
     GrantValuationAuthorityRequest,
     TradeValuedClaim,
 )
-from glasshouse.compute.curves import HourlyCurve
+from glasshouse.compute.curves import PriceCurve
 from glasshouse.compute.marking import (
     MarkingError,
     correct_curve_version,
@@ -52,9 +52,9 @@ TRADE_DATE = dt.date(2026, 6, 1)
 pytestmark = needs_live_stack
 
 
-def curve_of(*prices: str) -> HourlyCurve:
-    return HourlyCurve(
-        tuple((T0 + dt.timedelta(hours=i), Decimal(p)) for i, p in enumerate(prices))
+def curve_of(*prices: str) -> PriceCurve:
+    return PriceCurve(
+        tuple((T0 + dt.timedelta(hours=i), Decimal(p)) for i, p in enumerate(prices)), minutes=60
     )
 
 
@@ -83,7 +83,7 @@ def monday(morpholog: GlasshouseClient, store: CurveStore) -> None:
     for grant in (
         EstablishLedgerRequest(login_role=login_role()),
         EstablishOrganisationRequest(org=ORG),
-        DeclareMarketRequest(org=ORG, market="de-power", currency="EUR"),
+        DeclareMarketRequest(org=ORG, market="de-power", currency="EUR", minutes=Decimal(60)),
         GrantCaptureAuthorityRequest(principal="alice", org=ORG, book=BOOK),
         GrantCurveAuthorityRequest(principal="carol", org=ORG, market=MARKET),
         GrantValuationAuthorityRequest(principal="risk-engine", org=ORG, book=BOOK),
@@ -157,7 +157,7 @@ def test_the_monday_morning_loop(
 
     # The superseded payload is still anchored, byte for byte.
     assert (
-        store.load(org=ORG, version="crv-v1").payload_hash()
+        store.load(org=ORG, version="crv-v1", minutes=60).payload_hash()
         == curve_of("90", "88", "86.25").payload_hash()
     )
 

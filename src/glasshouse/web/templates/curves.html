@@ -4,7 +4,7 @@
 {% block content %}
 <div class="page-header">
   <h1>Curves</h1>
-  <p class="page-header__note">The market price for each delivery hour, used to value trades. A correction adds a new version; the old one is kept.</p>
+  <p class="page-header__note">The market price for each delivery period, used to value trades. A correction adds a new version; the old one is kept.</p>
 </div>
 
 {% if markets %}
@@ -74,17 +74,18 @@
 {% if prices %}
 <section class="section--after-form">
   <h2>Prices in use: {{ shown.version }}</h2>
+  <p class="page-header__note">One price for every {{ shown.delivery_minutes }} minutes.</p>
   <div class="table-scroll table-scroll--narrow">
     <table class="data-table" aria-label="Prices of {{ shown.version }}">
       <thead>
         <tr>
-          <th scope="col">Delivery hour (UTC)</th>
+          <th scope="col">Delivery period from (UTC)</th>
           <th scope="col" class="numeric">Price ({{ shown.currency }} per MWh)</th>
         </tr>
       </thead>
       <tbody>
-        {% for hour, price in prices %}
-        <tr><td>{{ hour | utc }}</td>{{ num_cell(price) }}</tr>
+        {% for start, price in prices %}
+        <tr><td>{{ start | utc }}</td>{{ num_cell(price) }}</tr>
         {% endfor %}
       </tbody>
     </table>
@@ -100,7 +101,7 @@
     <table class="data-table" aria-label="Price changes from {{ diff.base }} to {{ diff.compare }}">
       <thead>
         <tr>
-          <th scope="col">Delivery hour (UTC)</th>
+          <th scope="col">Delivery period from (UTC)</th>
           <th scope="col" class="numeric">{{ diff.base }}</th>
           <th scope="col" class="numeric">{{ diff.compare }}</th>
           <th scope="col" class="numeric">Change ({{ diff.currency }} per MWh)</th>
