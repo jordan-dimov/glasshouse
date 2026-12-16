@@ -1,0 +1,2681 @@
+{
+  "hash": "sha256:39f9f26e7c6337ff7390655c68049ec628e0aa48bc510d0a305e8d12afefe3d3",
+  "intent_order": [],
+  "intents": {},
+  "predicates": [
+    {
+      "args": [
+        {
+          "kind": "Subject",
+          "name": "actor"
+        },
+        {
+          "kind": "Subject",
+          "name": "org"
+        },
+        {
+          "kind": "Subject",
+          "name": "book"
+        }
+      ],
+      "name": "MayCaptureTrade"
+    },
+    {
+      "args": [
+        {
+          "kind": "Subject",
+          "name": "actor"
+        },
+        {
+          "kind": "Subject",
+          "name": "org"
+        },
+        {
+          "kind": "Subject",
+          "name": "market"
+        }
+      ],
+      "name": "MayRegisterCurve"
+    },
+    {
+      "args": [
+        {
+          "kind": "Subject",
+          "name": "actor"
+        },
+        {
+          "kind": "Subject",
+          "name": "org"
+        },
+        {
+          "kind": "Subject",
+          "name": "book"
+        }
+      ],
+      "name": "MayValueTrade"
+    },
+    {
+      "args": [
+        {
+          "kind": "Subject",
+          "name": "actor"
+        },
+        {
+          "kind": "Subject",
+          "name": "org"
+        }
+      ],
+      "name": "MaySetLimit"
+    },
+    {
+      "args": [
+        {
+          "kind": "Subject",
+          "name": "actor"
+        },
+        {
+          "kind": "Subject",
+          "name": "org"
+        },
+        {
+          "kind": "Subject",
+          "name": "book"
+        }
+      ],
+      "name": "MayInstruct"
+    },
+    {
+      "args": [
+        {
+          "kind": "Subject",
+          "name": "actor"
+        },
+        {
+          "kind": "Subject",
+          "name": "org"
+        },
+        {
+          "kind": "Subject",
+          "name": "book"
+        }
+      ],
+      "name": "MayApprove"
+    },
+    {
+      "args": [
+        {
+          "kind": "Subject",
+          "name": "actor"
+        },
+        {
+          "kind": "Subject",
+          "name": "org"
+        }
+      ],
+      "name": "MayRecordFills"
+    },
+    {
+      "args": [
+        {
+          "kind": "Subject",
+          "name": "actor"
+        },
+        {
+          "kind": "Subject",
+          "name": "org"
+        }
+      ],
+      "name": "MayAnswerBreach"
+    },
+    {
+      "args": [
+        {
+          "kind": "Subject",
+          "name": "actor"
+        },
+        {
+          "kind": "Subject",
+          "name": "org"
+        }
+      ],
+      "name": "MayGrantAuthority"
+    },
+    {
+      "args": [
+        {
+          "kind": "Subject",
+          "name": "actor"
+        }
+      ],
+      "name": "MayEstablishOrganisations"
+    },
+    {
+      "args": [
+        {
+          "kind": "Subject",
+          "name": "actor"
+        }
+      ],
+      "name": "ActorAssertionRestricted"
+    },
+    {
+      "args": [
+        {
+          "kind": "Subject",
+          "name": "actor"
+        },
+        {
+          "kind": "Subject",
+          "name": "login_role"
+        }
+      ],
+      "name": "ActorAssertionAuthority"
+    },
+    {
+      "args": [
+        {
+          "kind": "Subject",
+          "name": "actor"
+        },
+        {
+          "kind": "Subject",
+          "name": "org"
+        }
+      ],
+      "name": "MayRollBusinessDate"
+    },
+    {
+      "args": [
+        {
+          "kind": "Subject",
+          "name": "org"
+        },
+        {
+          "kind": "Date",
+          "name": "date"
+        }
+      ],
+      "disciplines": [
+        {
+          "discipline": "unique_by",
+          "fields": [
+            "org"
+          ]
+        }
+      ],
+      "name": "BusinessDate"
+    },
+    {
+      "args": [
+        {
+          "kind": "Subject",
+          "name": "org"
+        },
+        {
+          "kind": "Subject",
+          "name": "market"
+        },
+        {
+          "kind": "Subject",
+          "name": "currency"
+        }
+      ],
+      "disciplines": [
+        {
+          "discipline": "unique_by",
+          "fields": [
+            "org",
+            "market"
+          ]
+        },
+        {
+          "discipline": "append_only"
+        }
+      ],
+      "name": "MarketCurrency"
+    },
+    {
+      "args": [
+        {
+          "kind": "Subject",
+          "name": "org"
+        },
+        {
+          "kind": "Subject",
+          "name": "book"
+        },
+        {
+          "kind": "Subject",
+          "name": "trade"
+        },
+        {
+          "kind": "Subject",
+          "name": "counterparty"
+        },
+        {
+          "kind": "Subject",
+          "name": "market"
+        },
+        {
+          "kind": "Subject",
+          "name": "direction"
+        }
+      ],
+      "disciplines": [
+        {
+          "discipline": "unique_by",
+          "fields": [
+            "trade"
+          ]
+        },
+        {
+          "discipline": "append_only"
+        }
+      ],
+      "name": "TradeCaptured"
+    },
+    {
+      "args": [
+        {
+          "kind": "Subject",
+          "name": "org"
+        },
+        {
+          "kind": "Subject",
+          "name": "trade"
+        },
+        {
+          "kind": "Subject",
+          "name": "version"
+        },
+        {
+          "kind": {
+            "Quantity": "MW"
+          },
+          "name": "quantity"
+        },
+        {
+          "kind": "Decimal",
+          "name": "price"
+        },
+        {
+          "kind": "Timestamp",
+          "name": "delivery_start"
+        },
+        {
+          "kind": "Timestamp",
+          "name": "delivery_end"
+        },
+        {
+          "kind": "Date",
+          "name": "effective_from"
+        }
+      ],
+      "disciplines": [
+        {
+          "discipline": "unique_by",
+          "fields": [
+            "version"
+          ]
+        },
+        {
+          "discipline": "effective_by",
+          "keys": [
+            "trade"
+          ],
+          "on": "effective_from",
+          "partial": true
+        },
+        {
+          "discipline": "append_only"
+        }
+      ],
+      "name": "TradeTerms"
+    },
+    {
+      "args": [
+        {
+          "kind": "Subject",
+          "name": "new_version"
+        },
+        {
+          "kind": "Subject",
+          "name": "prior_version"
+        }
+      ],
+      "disciplines": [
+        {
+          "discipline": "unique_by",
+          "fields": [
+            "prior_version"
+          ]
+        },
+        {
+          "discipline": "append_only"
+        }
+      ],
+      "name": "TradeTermsSupersedes"
+    },
+    {
+      "args": [
+        {
+          "kind": "Subject",
+          "name": "org"
+        },
+        {
+          "kind": "Subject",
+          "name": "market"
+        },
+        {
+          "kind": "Date",
+          "name": "as_of"
+        },
+        {
+          "kind": "Subject",
+          "name": "version"
+        },
+        {
+          "kind": "Subject",
+          "name": "payload_hash"
+        }
+      ],
+      "disciplines": [
+        {
+          "discipline": "unique_by",
+          "fields": [
+            "version"
+          ]
+        },
+        {
+          "discipline": "append_only"
+        }
+      ],
+      "name": "CurveRegistered"
+    },
+    {
+      "args": [
+        {
+          "kind": "Subject",
+          "name": "org"
+        },
+        {
+          "kind": "Subject",
+          "name": "market"
+        },
+        {
+          "kind": "Date",
+          "name": "as_of"
+        },
+        {
+          "kind": "Subject",
+          "name": "version"
+        }
+      ],
+      "disciplines": [
+        {
+          "discipline": "current_pointer_by",
+          "fields": [
+            "org",
+            "market",
+            "as_of"
+          ]
+        },
+        {
+          "discipline": "superseded_via",
+          "lineage": "CurveSupersedes"
+        }
+      ],
+      "name": "OfficialCurve"
+    },
+    {
+      "args": [
+        {
+          "kind": "Subject",
+          "name": "new_version"
+        },
+        {
+          "kind": "Subject",
+          "name": "prior_version"
+        }
+      ],
+      "disciplines": [
+        {
+          "discipline": "append_only"
+        }
+      ],
+      "name": "CurveSupersedes"
+    },
+    {
+      "args": [
+        {
+          "kind": "Subject",
+          "name": "org"
+        },
+        {
+          "kind": "Subject",
+          "name": "book"
+        },
+        {
+          "kind": "Subject",
+          "name": "trade"
+        },
+        {
+          "kind": "Subject",
+          "name": "curve_version"
+        },
+        {
+          "kind": "Subject",
+          "name": "terms_version"
+        },
+        {
+          "kind": "Decimal",
+          "name": "mtm"
+        },
+        {
+          "kind": "Subject",
+          "name": "currency"
+        }
+      ],
+      "disciplines": [
+        {
+          "discipline": "unique_by",
+          "fields": [
+            "trade",
+            "curve_version",
+            "terms_version"
+          ]
+        },
+        {
+          "discipline": "append_only"
+        }
+      ],
+      "name": "TradeValued"
+    },
+    {
+      "args": [
+        {
+          "kind": "Subject",
+          "name": "org"
+        },
+        {
+          "kind": "Subject",
+          "name": "book"
+        },
+        {
+          "kind": {
+            "Quantity": "MW"
+          },
+          "name": "cap"
+        }
+      ],
+      "disciplines": [
+        {
+          "discipline": "unique_by",
+          "fields": [
+            "org",
+            "book"
+          ]
+        }
+      ],
+      "name": "PositionLimit"
+    },
+    {
+      "args": [
+        {
+          "kind": "Subject",
+          "name": "org"
+        },
+        {
+          "kind": "Subject",
+          "name": "book"
+        },
+        {
+          "kind": "Subject",
+          "name": "instruction"
+        },
+        {
+          "kind": "Subject",
+          "name": "proposer"
+        },
+        {
+          "kind": "Subject",
+          "name": "market"
+        },
+        {
+          "kind": "Subject",
+          "name": "direction"
+        },
+        {
+          "kind": {
+            "Quantity": "MW"
+          },
+          "name": "quantity"
+        },
+        {
+          "kind": "Decimal",
+          "name": "limit_price"
+        },
+        {
+          "kind": "Timestamp",
+          "name": "delivery_start"
+        },
+        {
+          "kind": "Timestamp",
+          "name": "delivery_end"
+        },
+        {
+          "kind": "Date",
+          "name": "placed_on"
+        },
+        {
+          "kind": "Timestamp",
+          "name": "valid_until"
+        }
+      ],
+      "disciplines": [
+        {
+          "discipline": "unique_by",
+          "fields": [
+            "instruction"
+          ]
+        },
+        {
+          "discipline": "append_only"
+        }
+      ],
+      "name": "Instruction"
+    },
+    {
+      "args": [
+        {
+          "kind": "Subject",
+          "name": "org"
+        },
+        {
+          "kind": "Subject",
+          "name": "book"
+        },
+        {
+          "kind": "Subject",
+          "name": "instruction"
+        },
+        {
+          "kind": "Subject",
+          "name": "direction"
+        },
+        {
+          "kind": {
+            "Quantity": "MW"
+          },
+          "name": "remaining"
+        },
+        {
+          "kind": "Timestamp",
+          "name": "delivery_start"
+        },
+        {
+          "kind": "Timestamp",
+          "name": "delivery_end"
+        },
+        {
+          "kind": "Timestamp",
+          "name": "valid_until"
+        }
+      ],
+      "disciplines": [
+        {
+          "discipline": "unique_by",
+          "fields": [
+            "instruction"
+          ]
+        }
+      ],
+      "name": "InstructionOpen"
+    },
+    {
+      "args": [
+        {
+          "kind": "Subject",
+          "name": "org"
+        },
+        {
+          "kind": "Subject",
+          "name": "book"
+        }
+      ],
+      "disciplines": [
+        {
+          "discipline": "append_only"
+        }
+      ],
+      "name": "ApprovalRequired"
+    },
+    {
+      "args": [
+        {
+          "kind": "Subject",
+          "name": "org"
+        },
+        {
+          "kind": "Subject",
+          "name": "instruction"
+        },
+        {
+          "kind": "Subject",
+          "name": "approver"
+        }
+      ],
+      "disciplines": [
+        {
+          "discipline": "unique_by",
+          "fields": [
+            "instruction"
+          ]
+        },
+        {
+          "discipline": "append_only"
+        }
+      ],
+      "name": "InstructionApproved"
+    },
+    {
+      "args": [
+        {
+          "kind": "Subject",
+          "name": "org"
+        },
+        {
+          "kind": "Subject",
+          "name": "instruction"
+        },
+        {
+          "kind": "Subject",
+          "name": "outcome"
+        }
+      ],
+      "disciplines": [
+        {
+          "discipline": "unique_by",
+          "fields": [
+            "instruction"
+          ]
+        },
+        {
+          "discipline": "append_only"
+        }
+      ],
+      "name": "InstructionEnded"
+    },
+    {
+      "args": [
+        {
+          "kind": "Subject",
+          "name": "org"
+        },
+        {
+          "kind": "Subject",
+          "name": "instruction"
+        },
+        {
+          "kind": "Subject",
+          "name": "execution"
+        },
+        {
+          "kind": "Subject",
+          "name": "trade"
+        }
+      ],
+      "disciplines": [
+        {
+          "discipline": "unique_by",
+          "fields": [
+            "trade"
+          ]
+        },
+        {
+          "discipline": "unique_by",
+          "fields": [
+            "org",
+            "execution"
+          ]
+        },
+        {
+          "discipline": "append_only"
+        }
+      ],
+      "name": "InstructionFill"
+    },
+    {
+      "args": [
+        {
+          "kind": "Subject",
+          "name": "org"
+        },
+        {
+          "kind": "Subject",
+          "name": "book"
+        },
+        {
+          "kind": "Subject",
+          "name": "trade"
+        },
+        {
+          "kind": "Subject",
+          "name": "kind"
+        }
+      ],
+      "disciplines": [
+        {
+          "discipline": "unique_by",
+          "fields": [
+            "trade",
+            "kind"
+          ]
+        },
+        {
+          "discipline": "append_only"
+        }
+      ],
+      "name": "Breach"
+    },
+    {
+      "args": [
+        {
+          "kind": "Subject",
+          "name": "org"
+        },
+        {
+          "kind": "Subject",
+          "name": "trade"
+        },
+        {
+          "kind": "Subject",
+          "name": "kind"
+        },
+        {
+          "kind": "Subject",
+          "name": "answered_by"
+        },
+        {
+          "kind": "Subject",
+          "name": "decision"
+        },
+        {
+          "kind": "Subject",
+          "name": "note"
+        }
+      ],
+      "disciplines": [
+        {
+          "discipline": "unique_by",
+          "fields": [
+            "trade",
+            "kind"
+          ]
+        },
+        {
+          "discipline": "append_only"
+        }
+      ],
+      "name": "BreachAnswered"
+    },
+    {
+      "args": [
+        {
+          "kind": "Subject",
+          "name": "org"
+        },
+        {
+          "kind": "Subject",
+          "name": "agent"
+        }
+      ],
+      "disciplines": [
+        {
+          "discipline": "append_only"
+        }
+      ],
+      "name": "AgentActor"
+    },
+    {
+      "args": [
+        {
+          "kind": "Subject",
+          "name": "actor"
+        },
+        {
+          "kind": "Subject",
+          "name": "org"
+        }
+      ],
+      "name": "MayMandate"
+    },
+    {
+      "args": [
+        {
+          "kind": "Subject",
+          "name": "org"
+        },
+        {
+          "kind": "Subject",
+          "name": "mandate"
+        },
+        {
+          "kind": "Subject",
+          "name": "agent"
+        },
+        {
+          "kind": "Subject",
+          "name": "book"
+        },
+        {
+          "kind": "Subject",
+          "name": "market"
+        },
+        {
+          "kind": "Subject",
+          "name": "side"
+        },
+        {
+          "kind": {
+            "Quantity": "MW"
+          },
+          "name": "max_order"
+        },
+        {
+          "kind": {
+            "Quantity": "MWh"
+          },
+          "name": "max_volume"
+        },
+        {
+          "kind": "Decimal",
+          "name": "price_floor"
+        },
+        {
+          "kind": "Decimal",
+          "name": "price_ceiling"
+        },
+        {
+          "kind": "Timestamp",
+          "name": "deliver_from"
+        },
+        {
+          "kind": "Timestamp",
+          "name": "deliver_until"
+        },
+        {
+          "kind": "Timestamp",
+          "name": "valid_until"
+        },
+        {
+          "kind": "Subject",
+          "name": "proposer"
+        }
+      ],
+      "disciplines": [
+        {
+          "discipline": "unique_by",
+          "fields": [
+            "org",
+            "mandate"
+          ]
+        },
+        {
+          "discipline": "append_only"
+        }
+      ],
+      "name": "Mandate"
+    },
+    {
+      "args": [
+        {
+          "kind": "Subject",
+          "name": "org"
+        },
+        {
+          "kind": "Subject",
+          "name": "mandate"
+        },
+        {
+          "kind": "Subject",
+          "name": "approver"
+        }
+      ],
+      "disciplines": [
+        {
+          "discipline": "unique_by",
+          "fields": [
+            "org",
+            "mandate"
+          ]
+        },
+        {
+          "discipline": "append_only"
+        }
+      ],
+      "name": "MandateApproved"
+    },
+    {
+      "args": [
+        {
+          "kind": "Subject",
+          "name": "org"
+        },
+        {
+          "kind": "Subject",
+          "name": "mandate"
+        },
+        {
+          "kind": "Subject",
+          "name": "suspended_by"
+        }
+      ],
+      "disciplines": [
+        {
+          "discipline": "unique_by",
+          "fields": [
+            "org",
+            "mandate"
+          ]
+        },
+        {
+          "discipline": "append_only"
+        }
+      ],
+      "name": "MandateSuspended"
+    },
+    {
+      "args": [
+        {
+          "kind": "Subject",
+          "name": "org"
+        },
+        {
+          "kind": "Subject",
+          "name": "mandate"
+        },
+        {
+          "kind": "Subject",
+          "name": "trade"
+        },
+        {
+          "kind": {
+            "Quantity": "MWh"
+          },
+          "name": "energy"
+        }
+      ],
+      "disciplines": [
+        {
+          "discipline": "unique_by",
+          "fields": [
+            "trade"
+          ]
+        },
+        {
+          "discipline": "append_only"
+        }
+      ],
+      "name": "TradeUnderMandate"
+    },
+    {
+      "args": [
+        {
+          "kind": "Subject",
+          "name": "org"
+        },
+        {
+          "kind": "Subject",
+          "name": "agent"
+        },
+        {
+          "kind": "Subject",
+          "name": "model"
+        },
+        {
+          "kind": "Subject",
+          "name": "recorded_by"
+        }
+      ],
+      "disciplines": [
+        {
+          "discipline": "unique_by",
+          "fields": [
+            "org",
+            "agent"
+          ]
+        }
+      ],
+      "name": "AgentModel"
+    },
+    {
+      "args": [
+        {
+          "kind": "Subject",
+          "name": "org"
+        },
+        {
+          "kind": "Subject",
+          "name": "agent"
+        },
+        {
+          "kind": "Subject",
+          "name": "model"
+        },
+        {
+          "kind": "Subject",
+          "name": "approver"
+        }
+      ],
+      "disciplines": [
+        {
+          "discipline": "unique_by",
+          "fields": [
+            "org",
+            "agent"
+          ]
+        }
+      ],
+      "name": "AgentModelApproved"
+    },
+    {
+      "args": [
+        {
+          "kind": "Subject",
+          "name": "org"
+        },
+        {
+          "kind": "Subject",
+          "name": "instruction"
+        },
+        {
+          "kind": "Subject",
+          "name": "book"
+        },
+        {
+          "kind": "Subject",
+          "name": "market"
+        },
+        {
+          "kind": "Subject",
+          "name": "direction"
+        },
+        {
+          "kind": {
+            "Quantity": "MW"
+          },
+          "name": "quantity"
+        },
+        {
+          "kind": "Decimal",
+          "name": "limit_price"
+        },
+        {
+          "kind": "Subject",
+          "name": "currency"
+        },
+        {
+          "kind": "Timestamp",
+          "name": "delivery_start"
+        },
+        {
+          "kind": "Timestamp",
+          "name": "delivery_end"
+        },
+        {
+          "kind": "Date",
+          "name": "placed_on"
+        },
+        {
+          "kind": "Timestamp",
+          "name": "valid_until"
+        },
+        {
+          "kind": "Subject",
+          "name": "proposer"
+        },
+        {
+          "kind": {
+            "Quantity": "MW"
+          },
+          "name": "holding"
+        },
+        {
+          "kind": "Subject",
+          "name": "outcome"
+        },
+        {
+          "kind": "Subject",
+          "name": "approval"
+        },
+        {
+          "kind": "Subject",
+          "name": "approved_by"
+        }
+      ],
+      "name": "InstructionStanding"
+    },
+    {
+      "args": [
+        {
+          "kind": "Subject",
+          "name": "org"
+        },
+        {
+          "kind": "Subject",
+          "name": "trade"
+        },
+        {
+          "kind": "Subject",
+          "name": "market"
+        },
+        {
+          "kind": "Date",
+          "name": "business_date"
+        },
+        {
+          "kind": "Subject",
+          "name": "curve_version"
+        },
+        {
+          "kind": "Subject",
+          "name": "terms_version"
+        },
+        {
+          "kind": "Bool",
+          "name": "valued"
+        },
+        {
+          "kind": "Decimal",
+          "name": "mtm"
+        },
+        {
+          "kind": "Subject",
+          "name": "currency"
+        }
+      ],
+      "name": "ValuationOnBusinessDate"
+    },
+    {
+      "args": [
+        {
+          "kind": "Subject",
+          "name": "org"
+        },
+        {
+          "kind": "Date",
+          "name": "business_date"
+        },
+        {
+          "kind": "Subject",
+          "name": "currency"
+        },
+        {
+          "kind": "Decimal",
+          "name": "total"
+        },
+        {
+          "kind": "Decimal",
+          "name": "valued"
+        }
+      ],
+      "name": "BusinessDayTotal"
+    },
+    {
+      "args": [
+        {
+          "kind": "Subject",
+          "name": "org"
+        },
+        {
+          "kind": "Subject",
+          "name": "trade"
+        },
+        {
+          "kind": "Subject",
+          "name": "market"
+        },
+        {
+          "kind": "Date",
+          "name": "business_date"
+        },
+        {
+          "kind": "Subject",
+          "name": "reason"
+        }
+      ],
+      "name": "ValuationGap"
+    },
+    {
+      "args": [
+        {
+          "kind": "Subject",
+          "name": "org"
+        },
+        {
+          "kind": "Subject",
+          "name": "book"
+        },
+        {
+          "kind": "Subject",
+          "name": "trade"
+        },
+        {
+          "kind": "Subject",
+          "name": "kind"
+        },
+        {
+          "kind": "Subject",
+          "name": "execution"
+        }
+      ],
+      "name": "UnansweredBreach"
+    }
+  ],
+  "program": "glasshouse",
+  "transformation_order": [
+    "establish_ledger",
+    "establish_organisation",
+    "grant_grant_authority",
+    "grant_capture_authority",
+    "grant_curve_authority",
+    "grant_valuation_authority",
+    "grant_instruct_authority",
+    "grant_approve_authority",
+    "grant_fill_authority",
+    "grant_breach_authority",
+    "require_approval",
+    "grant_limit_authority",
+    "grant_date_authority",
+    "roll_business_date",
+    "declare_market",
+    "set_position_limit",
+    "capture_trade",
+    "declare_agent",
+    "grant_mandate_authority",
+    "propose_mandate",
+    "approve_mandate",
+    "suspend_mandate",
+    "record_agent_model",
+    "approve_agent_model",
+    "trade_under_mandate",
+    "amend_trade",
+    "place_instruction",
+    "cancel_instruction",
+    "approve_instruction",
+    "reject_instruction",
+    "lapse_overdue_instructions",
+    "record_fill",
+    "answer_breach",
+    "register_curve",
+    "correct_curve",
+    "admit_valuation"
+  ],
+  "transformations": {
+    "admit_valuation": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "book": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        },
+        "curve_version": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        },
+        "mtm": {
+          "description": "exact decimal, carried as a string and held as written: at most 28 fractional digits, with an unsigned, unscaled coefficient smaller than 2^96 (`100.50` and `0.0000000000000000000000000001` are held; `0.00000000000000000000000000001` is refused, never rounded)",
+          "pattern": "^-?(0|[1-9]\\d*)(\\.\\d+)?$",
+          "type": "string"
+        },
+        "org": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        },
+        "terms_version": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        },
+        "trade": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "org",
+        "book",
+        "trade",
+        "curve_version",
+        "terms_version",
+        "mtm"
+      ],
+      "title": "admit_valuation",
+      "type": "object",
+      "x-morpholog-arg-order": [
+        "org",
+        "book",
+        "trade",
+        "curve_version",
+        "terms_version",
+        "mtm"
+      ]
+    },
+    "amend_trade": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "delivery_end": {
+          "description": "RFC 3339 UTC instant (e.g. 2026-10-24T14:00:00Z). Zone-less by design: local-time interpretation is admitted as claims, never assumed by the runtime.",
+          "format": "date-time",
+          "type": "string"
+        },
+        "delivery_start": {
+          "description": "RFC 3339 UTC instant (e.g. 2026-10-24T14:00:00Z). Zone-less by design: local-time interpretation is admitted as claims, never assumed by the runtime.",
+          "format": "date-time",
+          "type": "string"
+        },
+        "effective_from": {
+          "description": "ISO-8601 civil date (YYYY-MM-DD)",
+          "format": "date",
+          "type": "string"
+        },
+        "new_version": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        },
+        "org": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        },
+        "price": {
+          "description": "exact decimal, carried as a string and held as written: at most 28 fractional digits, with an unsigned, unscaled coefficient smaller than 2^96 (`100.50` and `0.0000000000000000000000000001` are held; `0.00000000000000000000000000001` is refused, never rounded)",
+          "pattern": "^-?(0|[1-9]\\d*)(\\.\\d+)?$",
+          "type": "string"
+        },
+        "prior_version": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        },
+        "quantity": {
+          "description": "exact decimal amount in MW, carried as a string and held as written: at most 28 fractional digits, with an unsigned, unscaled coefficient smaller than 2^96; past that it is refused, never rounded. The unit is fixed by the declaration (`Decimal[MW]`) and is not sent with the value.",
+          "pattern": "^-?(0|[1-9]\\d*)(\\.\\d+)?$",
+          "type": "string",
+          "x-morpholog-unit": "MW"
+        },
+        "trade": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "org",
+        "trade",
+        "prior_version",
+        "new_version",
+        "quantity",
+        "price",
+        "delivery_start",
+        "delivery_end",
+        "effective_from"
+      ],
+      "title": "amend_trade",
+      "type": "object",
+      "x-morpholog-arg-order": [
+        "org",
+        "trade",
+        "prior_version",
+        "new_version",
+        "quantity",
+        "price",
+        "delivery_start",
+        "delivery_end",
+        "effective_from"
+      ]
+    },
+    "answer_breach": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "decision": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        },
+        "kind": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        },
+        "note": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        },
+        "org": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        },
+        "trade": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "org",
+        "trade",
+        "kind",
+        "decision",
+        "note"
+      ],
+      "title": "answer_breach",
+      "type": "object",
+      "x-morpholog-arg-order": [
+        "org",
+        "trade",
+        "kind",
+        "decision",
+        "note"
+      ]
+    },
+    "approve_agent_model": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "agent": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        },
+        "model": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        },
+        "org": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "org",
+        "agent",
+        "model"
+      ],
+      "title": "approve_agent_model",
+      "type": "object",
+      "x-morpholog-arg-order": [
+        "org",
+        "agent",
+        "model"
+      ]
+    },
+    "approve_instruction": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "instruction": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        },
+        "org": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "org",
+        "instruction"
+      ],
+      "title": "approve_instruction",
+      "type": "object",
+      "x-morpholog-arg-order": [
+        "org",
+        "instruction"
+      ]
+    },
+    "approve_mandate": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "mandate": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        },
+        "org": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "org",
+        "mandate"
+      ],
+      "title": "approve_mandate",
+      "type": "object",
+      "x-morpholog-arg-order": [
+        "org",
+        "mandate"
+      ]
+    },
+    "cancel_instruction": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "instruction": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        },
+        "org": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "org",
+        "instruction"
+      ],
+      "title": "cancel_instruction",
+      "type": "object",
+      "x-morpholog-arg-order": [
+        "org",
+        "instruction"
+      ]
+    },
+    "capture_trade": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "book": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        },
+        "counterparty": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        },
+        "delivery_end": {
+          "description": "RFC 3339 UTC instant (e.g. 2026-10-24T14:00:00Z). Zone-less by design: local-time interpretation is admitted as claims, never assumed by the runtime.",
+          "format": "date-time",
+          "type": "string"
+        },
+        "delivery_start": {
+          "description": "RFC 3339 UTC instant (e.g. 2026-10-24T14:00:00Z). Zone-less by design: local-time interpretation is admitted as claims, never assumed by the runtime.",
+          "format": "date-time",
+          "type": "string"
+        },
+        "direction": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        },
+        "market": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        },
+        "org": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        },
+        "price": {
+          "description": "exact decimal, carried as a string and held as written: at most 28 fractional digits, with an unsigned, unscaled coefficient smaller than 2^96 (`100.50` and `0.0000000000000000000000000001` are held; `0.00000000000000000000000000001` is refused, never rounded)",
+          "pattern": "^-?(0|[1-9]\\d*)(\\.\\d+)?$",
+          "type": "string"
+        },
+        "quantity": {
+          "description": "exact decimal amount in MW, carried as a string and held as written: at most 28 fractional digits, with an unsigned, unscaled coefficient smaller than 2^96; past that it is refused, never rounded. The unit is fixed by the declaration (`Decimal[MW]`) and is not sent with the value.",
+          "pattern": "^-?(0|[1-9]\\d*)(\\.\\d+)?$",
+          "type": "string",
+          "x-morpholog-unit": "MW"
+        },
+        "trade": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        },
+        "trade_date": {
+          "description": "ISO-8601 civil date (YYYY-MM-DD)",
+          "format": "date",
+          "type": "string"
+        },
+        "version": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "org",
+        "book",
+        "trade",
+        "counterparty",
+        "market",
+        "direction",
+        "version",
+        "quantity",
+        "price",
+        "delivery_start",
+        "delivery_end",
+        "trade_date"
+      ],
+      "title": "capture_trade",
+      "type": "object",
+      "x-morpholog-arg-order": [
+        "org",
+        "book",
+        "trade",
+        "counterparty",
+        "market",
+        "direction",
+        "version",
+        "quantity",
+        "price",
+        "delivery_start",
+        "delivery_end",
+        "trade_date"
+      ]
+    },
+    "correct_curve": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "as_of": {
+          "description": "ISO-8601 civil date (YYYY-MM-DD)",
+          "format": "date",
+          "type": "string"
+        },
+        "market": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        },
+        "new_version": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        },
+        "org": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        },
+        "payload_hash": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        },
+        "prior_version": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "org",
+        "market",
+        "as_of",
+        "prior_version",
+        "new_version",
+        "payload_hash"
+      ],
+      "title": "correct_curve",
+      "type": "object",
+      "x-morpholog-arg-order": [
+        "org",
+        "market",
+        "as_of",
+        "prior_version",
+        "new_version",
+        "payload_hash"
+      ]
+    },
+    "declare_agent": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "agent": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        },
+        "org": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "org",
+        "agent"
+      ],
+      "title": "declare_agent",
+      "type": "object",
+      "x-morpholog-arg-order": [
+        "org",
+        "agent"
+      ]
+    },
+    "declare_market": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "currency": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        },
+        "market": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        },
+        "org": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "org",
+        "market",
+        "currency"
+      ],
+      "title": "declare_market",
+      "type": "object",
+      "x-morpholog-arg-order": [
+        "org",
+        "market",
+        "currency"
+      ]
+    },
+    "establish_ledger": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "login_role": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "login_role"
+      ],
+      "title": "establish_ledger",
+      "type": "object",
+      "x-morpholog-arg-order": [
+        "login_role"
+      ]
+    },
+    "establish_organisation": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "org": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "org"
+      ],
+      "title": "establish_organisation",
+      "type": "object",
+      "x-morpholog-arg-order": [
+        "org"
+      ]
+    },
+    "grant_approve_authority": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "book": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        },
+        "org": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        },
+        "principal": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "principal",
+        "org",
+        "book"
+      ],
+      "title": "grant_approve_authority",
+      "type": "object",
+      "x-morpholog-arg-order": [
+        "principal",
+        "org",
+        "book"
+      ]
+    },
+    "grant_breach_authority": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "org": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        },
+        "principal": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "principal",
+        "org"
+      ],
+      "title": "grant_breach_authority",
+      "type": "object",
+      "x-morpholog-arg-order": [
+        "principal",
+        "org"
+      ]
+    },
+    "grant_capture_authority": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "book": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        },
+        "org": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        },
+        "principal": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "principal",
+        "org",
+        "book"
+      ],
+      "title": "grant_capture_authority",
+      "type": "object",
+      "x-morpholog-arg-order": [
+        "principal",
+        "org",
+        "book"
+      ]
+    },
+    "grant_curve_authority": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "market": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        },
+        "org": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        },
+        "principal": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "principal",
+        "org",
+        "market"
+      ],
+      "title": "grant_curve_authority",
+      "type": "object",
+      "x-morpholog-arg-order": [
+        "principal",
+        "org",
+        "market"
+      ]
+    },
+    "grant_date_authority": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "org": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        },
+        "principal": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "principal",
+        "org"
+      ],
+      "title": "grant_date_authority",
+      "type": "object",
+      "x-morpholog-arg-order": [
+        "principal",
+        "org"
+      ]
+    },
+    "grant_fill_authority": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "org": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        },
+        "principal": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "principal",
+        "org"
+      ],
+      "title": "grant_fill_authority",
+      "type": "object",
+      "x-morpholog-arg-order": [
+        "principal",
+        "org"
+      ]
+    },
+    "grant_grant_authority": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "login_role": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        },
+        "org": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        },
+        "principal": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "principal",
+        "org",
+        "login_role"
+      ],
+      "title": "grant_grant_authority",
+      "type": "object",
+      "x-morpholog-arg-order": [
+        "principal",
+        "org",
+        "login_role"
+      ]
+    },
+    "grant_instruct_authority": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "book": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        },
+        "org": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        },
+        "principal": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "principal",
+        "org",
+        "book"
+      ],
+      "title": "grant_instruct_authority",
+      "type": "object",
+      "x-morpholog-arg-order": [
+        "principal",
+        "org",
+        "book"
+      ]
+    },
+    "grant_limit_authority": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "org": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        },
+        "principal": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "principal",
+        "org"
+      ],
+      "title": "grant_limit_authority",
+      "type": "object",
+      "x-morpholog-arg-order": [
+        "principal",
+        "org"
+      ]
+    },
+    "grant_mandate_authority": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "org": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        },
+        "principal": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "principal",
+        "org"
+      ],
+      "title": "grant_mandate_authority",
+      "type": "object",
+      "x-morpholog-arg-order": [
+        "principal",
+        "org"
+      ]
+    },
+    "grant_valuation_authority": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "book": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        },
+        "org": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        },
+        "principal": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "principal",
+        "org",
+        "book"
+      ],
+      "title": "grant_valuation_authority",
+      "type": "object",
+      "x-morpholog-arg-order": [
+        "principal",
+        "org",
+        "book"
+      ]
+    },
+    "lapse_overdue_instructions": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "book": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        },
+        "org": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "org",
+        "book"
+      ],
+      "title": "lapse_overdue_instructions",
+      "type": "object",
+      "x-morpholog-arg-order": [
+        "org",
+        "book"
+      ]
+    },
+    "place_instruction": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "book": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        },
+        "delivery_end": {
+          "description": "RFC 3339 UTC instant (e.g. 2026-10-24T14:00:00Z). Zone-less by design: local-time interpretation is admitted as claims, never assumed by the runtime.",
+          "format": "date-time",
+          "type": "string"
+        },
+        "delivery_start": {
+          "description": "RFC 3339 UTC instant (e.g. 2026-10-24T14:00:00Z). Zone-less by design: local-time interpretation is admitted as claims, never assumed by the runtime.",
+          "format": "date-time",
+          "type": "string"
+        },
+        "direction": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        },
+        "instruction": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        },
+        "limit_price": {
+          "description": "exact decimal, carried as a string and held as written: at most 28 fractional digits, with an unsigned, unscaled coefficient smaller than 2^96 (`100.50` and `0.0000000000000000000000000001` are held; `0.00000000000000000000000000001` is refused, never rounded)",
+          "pattern": "^-?(0|[1-9]\\d*)(\\.\\d+)?$",
+          "type": "string"
+        },
+        "market": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        },
+        "org": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        },
+        "placed_on": {
+          "description": "ISO-8601 civil date (YYYY-MM-DD)",
+          "format": "date",
+          "type": "string"
+        },
+        "quantity": {
+          "description": "exact decimal amount in MW, carried as a string and held as written: at most 28 fractional digits, with an unsigned, unscaled coefficient smaller than 2^96; past that it is refused, never rounded. The unit is fixed by the declaration (`Decimal[MW]`) and is not sent with the value.",
+          "pattern": "^-?(0|[1-9]\\d*)(\\.\\d+)?$",
+          "type": "string",
+          "x-morpholog-unit": "MW"
+        },
+        "valid_until": {
+          "description": "RFC 3339 UTC instant (e.g. 2026-10-24T14:00:00Z). Zone-less by design: local-time interpretation is admitted as claims, never assumed by the runtime.",
+          "format": "date-time",
+          "type": "string"
+        }
+      },
+      "required": [
+        "org",
+        "book",
+        "instruction",
+        "market",
+        "direction",
+        "quantity",
+        "limit_price",
+        "delivery_start",
+        "delivery_end",
+        "placed_on",
+        "valid_until"
+      ],
+      "title": "place_instruction",
+      "type": "object",
+      "x-morpholog-arg-order": [
+        "org",
+        "book",
+        "instruction",
+        "market",
+        "direction",
+        "quantity",
+        "limit_price",
+        "delivery_start",
+        "delivery_end",
+        "placed_on",
+        "valid_until"
+      ]
+    },
+    "propose_mandate": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "agent": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        },
+        "book": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        },
+        "deliver_from": {
+          "description": "RFC 3339 UTC instant (e.g. 2026-10-24T14:00:00Z). Zone-less by design: local-time interpretation is admitted as claims, never assumed by the runtime.",
+          "format": "date-time",
+          "type": "string"
+        },
+        "deliver_until": {
+          "description": "RFC 3339 UTC instant (e.g. 2026-10-24T14:00:00Z). Zone-less by design: local-time interpretation is admitted as claims, never assumed by the runtime.",
+          "format": "date-time",
+          "type": "string"
+        },
+        "mandate": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        },
+        "market": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        },
+        "max_order": {
+          "description": "exact decimal amount in MW, carried as a string and held as written: at most 28 fractional digits, with an unsigned, unscaled coefficient smaller than 2^96; past that it is refused, never rounded. The unit is fixed by the declaration (`Decimal[MW]`) and is not sent with the value.",
+          "pattern": "^-?(0|[1-9]\\d*)(\\.\\d+)?$",
+          "type": "string",
+          "x-morpholog-unit": "MW"
+        },
+        "max_volume": {
+          "description": "exact decimal amount in MWh, carried as a string and held as written: at most 28 fractional digits, with an unsigned, unscaled coefficient smaller than 2^96; past that it is refused, never rounded. The unit is fixed by the declaration (`Decimal[MWh]`) and is not sent with the value.",
+          "pattern": "^-?(0|[1-9]\\d*)(\\.\\d+)?$",
+          "type": "string",
+          "x-morpholog-unit": "MWh"
+        },
+        "org": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        },
+        "price_ceiling": {
+          "description": "exact decimal, carried as a string and held as written: at most 28 fractional digits, with an unsigned, unscaled coefficient smaller than 2^96 (`100.50` and `0.0000000000000000000000000001` are held; `0.00000000000000000000000000001` is refused, never rounded)",
+          "pattern": "^-?(0|[1-9]\\d*)(\\.\\d+)?$",
+          "type": "string"
+        },
+        "price_floor": {
+          "description": "exact decimal, carried as a string and held as written: at most 28 fractional digits, with an unsigned, unscaled coefficient smaller than 2^96 (`100.50` and `0.0000000000000000000000000001` are held; `0.00000000000000000000000000001` is refused, never rounded)",
+          "pattern": "^-?(0|[1-9]\\d*)(\\.\\d+)?$",
+          "type": "string"
+        },
+        "side": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        },
+        "valid_until": {
+          "description": "RFC 3339 UTC instant (e.g. 2026-10-24T14:00:00Z). Zone-less by design: local-time interpretation is admitted as claims, never assumed by the runtime.",
+          "format": "date-time",
+          "type": "string"
+        }
+      },
+      "required": [
+        "org",
+        "mandate",
+        "agent",
+        "book",
+        "market",
+        "side",
+        "max_order",
+        "max_volume",
+        "price_floor",
+        "price_ceiling",
+        "deliver_from",
+        "deliver_until",
+        "valid_until"
+      ],
+      "title": "propose_mandate",
+      "type": "object",
+      "x-morpholog-arg-order": [
+        "org",
+        "mandate",
+        "agent",
+        "book",
+        "market",
+        "side",
+        "max_order",
+        "max_volume",
+        "price_floor",
+        "price_ceiling",
+        "deliver_from",
+        "deliver_until",
+        "valid_until"
+      ]
+    },
+    "record_agent_model": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "agent": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        },
+        "model": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        },
+        "org": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "org",
+        "agent",
+        "model"
+      ],
+      "title": "record_agent_model",
+      "type": "object",
+      "x-morpholog-arg-order": [
+        "org",
+        "agent",
+        "model"
+      ]
+    },
+    "record_fill": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "counterparty": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        },
+        "execution": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        },
+        "instruction": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        },
+        "org": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        },
+        "price": {
+          "description": "exact decimal, carried as a string and held as written: at most 28 fractional digits, with an unsigned, unscaled coefficient smaller than 2^96 (`100.50` and `0.0000000000000000000000000001` are held; `0.00000000000000000000000000001` is refused, never rounded)",
+          "pattern": "^-?(0|[1-9]\\d*)(\\.\\d+)?$",
+          "type": "string"
+        },
+        "quantity": {
+          "description": "exact decimal amount in MW, carried as a string and held as written: at most 28 fractional digits, with an unsigned, unscaled coefficient smaller than 2^96; past that it is refused, never rounded. The unit is fixed by the declaration (`Decimal[MW]`) and is not sent with the value.",
+          "pattern": "^-?(0|[1-9]\\d*)(\\.\\d+)?$",
+          "type": "string",
+          "x-morpholog-unit": "MW"
+        },
+        "trade": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        },
+        "trade_date": {
+          "description": "ISO-8601 civil date (YYYY-MM-DD)",
+          "format": "date",
+          "type": "string"
+        },
+        "version": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "org",
+        "instruction",
+        "execution",
+        "trade",
+        "counterparty",
+        "version",
+        "quantity",
+        "price",
+        "trade_date"
+      ],
+      "title": "record_fill",
+      "type": "object",
+      "x-morpholog-arg-order": [
+        "org",
+        "instruction",
+        "execution",
+        "trade",
+        "counterparty",
+        "version",
+        "quantity",
+        "price",
+        "trade_date"
+      ]
+    },
+    "register_curve": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "as_of": {
+          "description": "ISO-8601 civil date (YYYY-MM-DD)",
+          "format": "date",
+          "type": "string"
+        },
+        "market": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        },
+        "org": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        },
+        "payload_hash": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        },
+        "version": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "org",
+        "market",
+        "as_of",
+        "version",
+        "payload_hash"
+      ],
+      "title": "register_curve",
+      "type": "object",
+      "x-morpholog-arg-order": [
+        "org",
+        "market",
+        "as_of",
+        "version",
+        "payload_hash"
+      ]
+    },
+    "reject_instruction": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "instruction": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        },
+        "org": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "org",
+        "instruction"
+      ],
+      "title": "reject_instruction",
+      "type": "object",
+      "x-morpholog-arg-order": [
+        "org",
+        "instruction"
+      ]
+    },
+    "require_approval": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "book": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        },
+        "org": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "org",
+        "book"
+      ],
+      "title": "require_approval",
+      "type": "object",
+      "x-morpholog-arg-order": [
+        "org",
+        "book"
+      ]
+    },
+    "roll_business_date": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "date": {
+          "description": "ISO-8601 civil date (YYYY-MM-DD)",
+          "format": "date",
+          "type": "string"
+        },
+        "org": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "org",
+        "date"
+      ],
+      "title": "roll_business_date",
+      "type": "object",
+      "x-morpholog-arg-order": [
+        "org",
+        "date"
+      ]
+    },
+    "set_position_limit": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "book": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        },
+        "cap": {
+          "description": "exact decimal amount in MW, carried as a string and held as written: at most 28 fractional digits, with an unsigned, unscaled coefficient smaller than 2^96; past that it is refused, never rounded. The unit is fixed by the declaration (`Decimal[MW]`) and is not sent with the value.",
+          "pattern": "^-?(0|[1-9]\\d*)(\\.\\d+)?$",
+          "type": "string",
+          "x-morpholog-unit": "MW"
+        },
+        "org": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "org",
+        "book",
+        "cap"
+      ],
+      "title": "set_position_limit",
+      "type": "object",
+      "x-morpholog-arg-order": [
+        "org",
+        "book",
+        "cap"
+      ]
+    },
+    "suspend_mandate": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "mandate": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        },
+        "org": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "org",
+        "mandate"
+      ],
+      "title": "suspend_mandate",
+      "type": "object",
+      "x-morpholog-arg-order": [
+        "org",
+        "mandate"
+      ]
+    },
+    "trade_under_mandate": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "counterparty": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        },
+        "delivery_end": {
+          "description": "RFC 3339 UTC instant (e.g. 2026-10-24T14:00:00Z). Zone-less by design: local-time interpretation is admitted as claims, never assumed by the runtime.",
+          "format": "date-time",
+          "type": "string"
+        },
+        "delivery_start": {
+          "description": "RFC 3339 UTC instant (e.g. 2026-10-24T14:00:00Z). Zone-less by design: local-time interpretation is admitted as claims, never assumed by the runtime.",
+          "format": "date-time",
+          "type": "string"
+        },
+        "direction": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        },
+        "mandate": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        },
+        "model": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        },
+        "org": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        },
+        "price": {
+          "description": "exact decimal, carried as a string and held as written: at most 28 fractional digits, with an unsigned, unscaled coefficient smaller than 2^96 (`100.50` and `0.0000000000000000000000000001` are held; `0.00000000000000000000000000001` is refused, never rounded)",
+          "pattern": "^-?(0|[1-9]\\d*)(\\.\\d+)?$",
+          "type": "string"
+        },
+        "quantity": {
+          "description": "exact decimal amount in MW, carried as a string and held as written: at most 28 fractional digits, with an unsigned, unscaled coefficient smaller than 2^96; past that it is refused, never rounded. The unit is fixed by the declaration (`Decimal[MW]`) and is not sent with the value.",
+          "pattern": "^-?(0|[1-9]\\d*)(\\.\\d+)?$",
+          "type": "string",
+          "x-morpholog-unit": "MW"
+        },
+        "trade": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        },
+        "trade_date": {
+          "description": "ISO-8601 civil date (YYYY-MM-DD)",
+          "format": "date",
+          "type": "string"
+        },
+        "version": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "org",
+        "mandate",
+        "trade",
+        "counterparty",
+        "version",
+        "direction",
+        "quantity",
+        "price",
+        "delivery_start",
+        "delivery_end",
+        "trade_date",
+        "model"
+      ],
+      "title": "trade_under_mandate",
+      "type": "object",
+      "x-morpholog-arg-order": [
+        "org",
+        "mandate",
+        "trade",
+        "counterparty",
+        "version",
+        "direction",
+        "quantity",
+        "price",
+        "delivery_start",
+        "delivery_end",
+        "trade_date",
+        "model"
+      ]
+    }
+  }
+}

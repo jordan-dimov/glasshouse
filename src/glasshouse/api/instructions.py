@@ -27,7 +27,7 @@ import datetime as dt
 from decimal import Decimal
 
 from glasshouse.api.schemas import InstructionRow
-from glasshouse.commit import Moment, exact_decimals, models
+from glasshouse.commit import Moment, models
 
 
 def list_instructions(
@@ -86,46 +86,3 @@ def list_instructions(
             )
         )
     return sorted(listed, key=lambda row: (row.book, row.instruction))
-
-
-def place_request(
-    fields: dict[str, str], *, org: str, placed_on: dt.date
-) -> models.PlaceInstructionRequest:
-    """Text fields to one typed proposal, or a ValueError naming what
-    could not be honestly converted: the instruction's twin of the trade
-    import's `capture_request`, with the same refusals for the same
-    mistakes. `placed_on` is the caller's to supply because it is not
-    the instructing party's to choose: it is the day the instruction is
-    placed."""
-    numbers = exact_decimals(quantity=fields["quantity"], limit_price=fields["limit_price"])
-    quantity, limit_price = numbers["quantity"], numbers["limit_price"]
-    try:
-        delivery_start = dt.datetime.fromisoformat(fields["delivery_start"])
-        delivery_end = dt.datetime.fromisoformat(fields["delivery_end"])
-        valid_until = dt.datetime.fromisoformat(fields["valid_until"])
-    except ValueError:
-        raise ValueError(
-            "delivery_start/delivery_end/valid_until must be RFC 3339 instants, got "
-            f"{fields['delivery_start']!r}/{fields['delivery_end']!r}/{fields['valid_until']!r}"
-        ) from None
-    request = models.PlaceInstructionRequest(
-        org=org,
-        book=fields["book"],
-        instruction=fields["instruction"],
-        market=fields["market"],
-        direction=fields["direction"],
-        quantity=quantity,
-        limit_price=limit_price,
-        delivery_start=delivery_start,
-        delivery_end=delivery_end,
-        placed_on=placed_on,
-        valid_until=valid_until,
-    )
-    try:
-        request.to_args_named()  # the codec is the final validator (naive instants, ...)
-    except ValueError:
-        raise ValueError(
-            "delivery_start/delivery_end/valid_until must carry an offset from UTC, like "
-            "2026-07-01T12:00:00+00:00"
-        ) from None
-    return request

@@ -17,22 +17,22 @@ is the separate-worker loop.
 
 from __future__ import annotations
 
-import datetime as dt
 import sys
-from collections.abc import Callable
+from inspect import Parameter as SignatureParameter
+from inspect import Signature
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any
 
 import sqlalchemy as sa
 import typer
 from pydantic import ValidationError
 from typer.main import get_command
 
+from glasshouse.acts import OFFERS, Offer, UnreadableError, arguments
 from glasshouse.agents import (
     Desk,
     NotAnAgentError,
     build_server,
-    offset_instant,
     require_declared_agent,
 )
 from glasshouse.api import fills, mandates
@@ -44,11 +44,8 @@ from glasshouse.commit import (
     MorphologError,
     Rejected,
     apply_views,
-    exact_decimals,
     one_moment,
 )
-from glasshouse.commit.morpholog_client import models
-from glasshouse.commit.morpholog_client.adapter import Request
 from glasshouse.commit.morpholog_client.envelopes import (
     CheckpointCreated,
     RoleRebindingsEvaluated,
@@ -57,13 +54,7 @@ from glasshouse.commit.morpholog_client.envelopes import (
     TreeMalformedPack,
     TreeUnsupportedPack,
 )
-from glasshouse.commit.morpholog_client.models import (
-    AnswerBreachRequest,
-    LapseOverdueInstructionsRequest,
-    PositionLimitClaim,
-    RollBusinessDateRequest,
-    SetPositionLimitRequest,
-)
+from glasshouse.commit.morpholog_client.values import Quantity
 from glasshouse.compute.store import CurveStore, engine_url
 from glasshouse.config import Settings, get_settings
 from glasshouse.imports import (
@@ -132,13 +123,13 @@ def _run_import(
         print(f"projected: applied {catch_up(client, engine)} transition(s)")
 
 
-def _committed_or_exit(client: GlasshouseClient, request: Request, actor: str) -> Committed:
+def _committed_or_exit(
+    client: GlasshouseClient, act: str, actor: str, args: dict[str, object]
+) -> Committed:
     """Propose one act; a refusal is printed in the ledger's own words
-    (`refused: <rule>: ...`) and exits 1, as every single-act command
-    here reports it. A named gate's refusal also names the options it
-    reads (v0.0.20 `related_parameters`), so the typist knows where to
-    look."""
-    outcome = client.submit(request, actor=actor, explain_on_reject=True)
+    (`refused: <rule>: ...`) and exits 1. A named gate's refusal also
+    names the options it reads, so the typist knows where to look."""
+    outcome = client.propose(act, actor, args, explain_on_reject=True)
     if isinstance(outcome, Rejected):
         print(f"refused: {why(outcome.explanation)}", file=sys.stderr)
         if outcome.related_parameters:
@@ -147,14 +138,74 @@ def _committed_or_exit(client: GlasshouseClient, request: Request, actor: str) -
     return outcome
 
 
-def _readable[T](build: Callable[[], T]) -> T:
-    """A request built from what was typed, or the caller's own mistake
-    in words and exit 2: nothing is proposed."""
-    try:
-        return build()
-    except ValueError as malformed:
-        print(f"error: {malformed}", file=sys.stderr)
-        raise typer.Exit(code=2) from malformed
+def _already_recorded(client: GlasshouseClient, given: dict[str, str]) -> bool:
+    """Whether a fill was booked before: a retry after a timeout, or a
+    report seen twice. The ledger holds one booking per execution, so the
+    same report is an answer, and a different one under the same id is a
+    conflict (exit 1)."""
+    execution = given["execution"]
+    already = fills.recorded_as(client, org=given["org"], execution=execution)
+    if already is None:
+        return False
+    conflicts = fills.repeat_conflicts(client, fills.fill_request(**given), already)
+    if conflicts:
+        print(
+            f"conflict: fill {execution} was booked as {already}, and this report "
+            f"differs: {'; '.join(conflicts)}",
+            file=sys.stderr,
+        )
+        raise typer.Exit(code=1)
+    print(f"fill {execution} is already recorded, as {already}")
+    return True
+
+
+def _facts(client: GlasshouseClient, act: str, given: dict[str, str], done: Committed) -> Any:
+    """What an act's answer says beyond what was typed."""
+    if act == "set_position_limit":
+        stood = next((c.args[2] for c in done.retracted_claims), None)
+        return {"was": f" (was {stood.amount} MW)" if isinstance(stood, Quantity) else ""}
+    if act == "record_fill":
+        kinds = sorted(fills.breaches_of(client, org=given["org"], trade=given["trade"]))
+        return {"breaches": f"breaches: {', '.join(kinds)}" if kinds else "no breach"}
+    return {"lapsed": lapsed(done)}
+
+
+def _offer_act(offer: Offer) -> None:
+    """One act as a command: an option for each value a person gives."""
+
+    def command(actor: str, database_url: str = "", **given: str) -> None:
+        client = _client(_db(database_url))
+        try:
+            args = arguments(offer, given)
+        except UnreadableError as malformed:
+            print(f"error: {malformed}", file=sys.stderr)
+            raise typer.Exit(code=2) from malformed
+        if offer.act == "record_fill" and _already_recorded(client, given):
+            return
+        done = _committed_or_exit(client, offer.act, actor, args)
+        said = offer.done.format(**given, actor=actor, **_facts(client, offer.act, given, done))
+        print(f"{said}; transition {done.transition_id}")
+
+    options: dict[str, Any] = {
+        p.name: Annotated[str, typer.Option(help=p.help)] for p in offer.given
+    } | {"actor": Annotated[str, typer.Option(help="who does it")], "database_url": DatabaseUrl}
+    command.__annotations__ = options
+    command.__signature__ = Signature(  # type: ignore[attr-defined]
+        [
+            SignatureParameter(
+                name,
+                SignatureParameter.KEYWORD_ONLY,
+                annotation=option,
+                default="" if name == "database_url" else SignatureParameter.empty,
+            )
+            for name, option in options.items()
+        ]
+    )
+    app.command(offer.name, help=offer.help)(command)
+
+
+for _offer in OFFERS["command"]:
+    _offer_act(_offer)
 
 
 @app.command(
@@ -261,166 +312,6 @@ def seed_command(
     print(report.render())
 
 
-@app.command(
-    "set-limit",
-    help="Set a book's per-hour position limit (the cap on its net position in any delivery "
-    "hour), or change the standing one; enforced by the ledger at capture and amendment.",
-)
-def set_limit_command(
-    org: Annotated[str, typer.Option(help="the organisation")],
-    book: Annotated[str, typer.Option(help="the book the cap applies to")],
-    cap: Annotated[str, typer.Option(help="the cap in MW, as written (never a float)")],
-    actor: Annotated[str, typer.Option(help="the actor setting it (holds the limit authority)")],
-    database_url: DatabaseUrl = "",
-) -> None:
-    client = _client(_db(database_url))
-    cap_mw = _readable(lambda: exact_decimals(cap=cap)["cap"])
-    standing = client.read(PositionLimitClaim, where={"org": org, "book": book})
-    # One act sets a cap or replaces the standing one; the read above is
-    # only for telling the operator what stood.
-    outcome = _committed_or_exit(
-        client, SetPositionLimitRequest(org=org, book=book, cap=cap_mw), actor
-    )
-    was = f" (was {standing[0].cap} MW)" if standing else ""
-    print(
-        f"position limit for {book} in {org}: {cap_mw} MW{was}; transition {outcome.transition_id}"
-    )
-
-
-@app.command(
-    "declare-agent",
-    help="Declare that an actor is an agent (an AI model or an algorithm). From then on it "
-    "books nothing through the acts people use, only under a mandate.",
-)
-def declare_agent_command(
-    org: Annotated[str, typer.Option(help="the organisation")],
-    agent: Annotated[str, typer.Option(help="the actor to declare an agent")],
-    actor: Annotated[str, typer.Option(help="who declares it (may grant permissions)")],
-    database_url: DatabaseUrl = "",
-) -> None:
-    client = _client(_db(database_url))
-    request = models.DeclareAgentRequest(org=org, agent=agent)
-    outcome = _committed_or_exit(client, request, actor)
-    print(f"{agent} is an agent in {org}; transition {outcome.transition_id}")
-
-
-@app.command(
-    "propose-mandate",
-    help="Propose a standing mandate for an agent: one book and market, a side, the largest "
-    "order (MW), the most energy in all (MWh), a price band, a delivery window and an end. "
-    "It admits no trade until a different person approves it.",
-)
-def propose_mandate_command(
-    org: Annotated[str, typer.Option(help="the organisation")],
-    mandate: Annotated[str, typer.Option(help="the mandate's id")],
-    agent: Annotated[str, typer.Option(help="the agent it is for")],
-    book: Annotated[str, typer.Option(help="the one book it may trade in")],
-    market: Annotated[str, typer.Option(help="the one market it may trade in")],
-    side: Annotated[str, typer.Option(help="buy, sell or both")],
-    max_order: Annotated[str, typer.Option(help="the largest single order, MW")],
-    max_volume: Annotated[str, typer.Option(help="the most energy it may trade in all, MWh")],
-    price_floor: Annotated[str, typer.Option(help="the lowest price, per MWh")],
-    price_ceiling: Annotated[str, typer.Option(help="the highest price, per MWh")],
-    deliver_from: Annotated[str, typer.Option(help="delivery no earlier than (UTC instant)")],
-    deliver_until: Annotated[str, typer.Option(help="delivery no later than (UTC instant)")],
-    valid_until: Annotated[str, typer.Option(help="when the mandate ends (UTC instant)")],
-    actor: Annotated[str, typer.Option(help="who proposes it (a person who may give mandates)")],
-    database_url: DatabaseUrl = "",
-) -> None:
-    client = _client(_db(database_url))
-    figures = _readable(
-        lambda: exact_decimals(
-            max_order=max_order,
-            max_volume=max_volume,
-            price_floor=price_floor,
-            price_ceiling=price_ceiling,
-        )
-    )
-    request = _readable(
-        lambda: models.ProposeMandateRequest(
-            org=org,
-            mandate=mandate,
-            agent=agent,
-            book=book,
-            market=market,
-            side=side,
-            max_order=figures["max_order"],
-            max_volume=figures["max_volume"],
-            price_floor=figures["price_floor"],
-            price_ceiling=figures["price_ceiling"],
-            deliver_from=offset_instant("deliver-from", deliver_from),
-            deliver_until=offset_instant("deliver-until", deliver_until),
-            valid_until=offset_instant("valid-until", valid_until),
-        )
-    )
-    outcome = _committed_or_exit(client, request, actor)
-    print(f"mandate {mandate} proposed for {agent}; transition {outcome.transition_id}")
-
-
-@app.command("approve-mandate", help="Approve a mandate, as a person who did not propose it.")
-def approve_mandate_command(
-    org: Annotated[str, typer.Option(help="the organisation")],
-    mandate: Annotated[str, typer.Option(help="the mandate's id")],
-    actor: Annotated[str, typer.Option(help="who approves it")],
-    database_url: DatabaseUrl = "",
-) -> None:
-    client = _client(_db(database_url))
-    request = models.ApproveMandateRequest(org=org, mandate=mandate)
-    outcome = _committed_or_exit(client, request, actor)
-    print(f"mandate {mandate} approved by {actor}; transition {outcome.transition_id}")
-
-
-@app.command(
-    "suspend-mandate",
-    help="Suspend a mandate at once and for good: the agent's next trade under it is refused.",
-)
-def suspend_mandate_command(
-    org: Annotated[str, typer.Option(help="the organisation")],
-    mandate: Annotated[str, typer.Option(help="the mandate's id")],
-    actor: Annotated[str, typer.Option(help="who suspends it")],
-    database_url: DatabaseUrl = "",
-) -> None:
-    client = _client(_db(database_url))
-    request = models.SuspendMandateRequest(org=org, mandate=mandate)
-    outcome = _committed_or_exit(client, request, actor)
-    print(f"mandate {mandate} suspended by {actor}; transition {outcome.transition_id}")
-
-
-@app.command(
-    "record-agent-model",
-    help="Record the model an agent runs on. It replaces the last record and drops its "
-    "approval: the agent's mandates admit nothing until a different person approves this one.",
-)
-def record_agent_model_command(
-    org: Annotated[str, typer.Option(help="the organisation")],
-    agent: Annotated[str, typer.Option(help="the agent")],
-    model: Annotated[str, typer.Option(help="the model with its version")],
-    actor: Annotated[str, typer.Option(help="who records it")],
-    database_url: DatabaseUrl = "",
-) -> None:
-    client = _client(_db(database_url))
-    request = models.RecordAgentModelRequest(org=org, agent=agent, model=model)
-    outcome = _committed_or_exit(client, request, actor)
-    print(f"{agent} runs on {model}, awaiting approval; transition {outcome.transition_id}")
-
-
-@app.command(
-    "approve-agent-model",
-    help="Approve an agent's model record, as a person who did not record it.",
-)
-def approve_agent_model_command(
-    org: Annotated[str, typer.Option(help="the organisation")],
-    agent: Annotated[str, typer.Option(help="the agent")],
-    model: Annotated[str, typer.Option(help="the model the record names")],
-    actor: Annotated[str, typer.Option(help="who approves it")],
-    database_url: DatabaseUrl = "",
-) -> None:
-    client = _client(_db(database_url))
-    request = models.ApproveAgentModelRequest(org=org, agent=agent, model=model)
-    outcome = _committed_or_exit(client, request, actor)
-    print(f"{agent} on {model} approved by {actor}; transition {outcome.transition_id}")
-
-
 @app.command("mandates", help="Every agent's mandate, where it stands and how much is used.")
 def mandates_command(
     org: Annotated[str, typer.Option(help="the organisation")],
@@ -440,124 +331,6 @@ def mandates_command(
             f"in {row.trades} trade(s)  {row.price_floor}-{row.price_ceiling}  "
             f"until {row.valid_until.isoformat()}  {row.standing}  model {model}"
         )
-
-
-@app.command(
-    "roll-business-date",
-    help="Roll an organisation's business date forward. From then on its valuations use that "
-    "day's official curves; the days before keep their curves and marks.",
-)
-def roll_business_date_command(
-    org: Annotated[str, typer.Option(help="the organisation")],
-    date: Annotated[str, typer.Option(help="the new business date, ISO, later than the current")],
-    actor: Annotated[str, typer.Option(help="who is rolling it (holds MayRollBusinessDate)")],
-    database_url: DatabaseUrl = "",
-) -> None:
-    client = _client(_db(database_url))
-    on = _readable(lambda: _iso_date(date, "date"))
-    outcome = _committed_or_exit(client, RollBusinessDateRequest(org=org, date=on), actor)
-    print(f"business date for {org}: {on}; transition {outcome.transition_id}")
-
-
-def _iso_date(text: str, name: str) -> dt.date:
-    try:
-        return dt.date.fromisoformat(text)
-    except ValueError:
-        raise ValueError(f"{name} must be an ISO date, like 2026-07-01, got {text!r}") from None
-
-
-@app.command(
-    "record-fill",
-    help="Record a fill the market reported against an instruction, and book its trade. A fill "
-    "is booked even when it breaks a rule; the ledger records the breach with it.",
-)
-def record_fill_command(
-    org: Annotated[str, typer.Option(help="the organisation")],
-    instruction: Annotated[str, typer.Option(help="the instruction that filled")],
-    execution: Annotated[str, typer.Option(help="the outside firm's identifier for the fill")],
-    trade: Annotated[str, typer.Option(help="the trade id to book it as")],
-    counterparty: Annotated[str, typer.Option(help="who the trade is with")],
-    quantity: Annotated[str, typer.Option(help="MW filled, as written (never a float)")],
-    price: Annotated[str, typer.Option(help="per MWh, in the market's currency")],
-    trade_date: Annotated[str, typer.Option(help="the trade date, ISO")],
-    actor: Annotated[str, typer.Option(help="the reconciling service (holds MayRecordFills)")],
-    database_url: DatabaseUrl = "",
-) -> None:
-    client = _client(_db(database_url))
-    request = _readable(
-        lambda: fills.fill_request(
-            org=org,
-            instruction=instruction,
-            execution=execution,
-            trade=trade,
-            counterparty=counterparty,
-            quantity=quantity,
-            price=price,
-            trade_date=trade_date,
-        )
-    )
-    already = fills.recorded_as(client, org=org, execution=execution)
-    if already is not None:
-        # A retry after a timeout, or a report seen twice: the ledger
-        # holds one booking per execution, so the same report is an
-        # answer, and a different one under the same id is a conflict.
-        conflicts = fills.repeat_conflicts(client, request, already)
-        if conflicts:
-            print(
-                f"conflict: fill {execution} was booked as {already}, and this report "
-                f"differs: {'; '.join(conflicts)}",
-                file=sys.stderr,
-            )
-            raise typer.Exit(code=1)
-        print(f"fill {execution} is already recorded, as {already}")
-        return
-    outcome = _committed_or_exit(client, request, actor)
-    breaches = sorted(fills.breaches_of(client, org=org, trade=trade))
-    print(
-        f"fill {execution} booked as {trade}; "
-        + (f"breaches: {', '.join(breaches)}" if breaches else "no breach")
-        + f"; transition {outcome.transition_id}"
-    )
-
-
-@app.command(
-    "answer-breach",
-    help="Answer a breach: what was decided and why. Needs the right to answer breaches, and "
-    "is refused for the trader who placed the instruction behind it. An answer records the "
-    "decision, not that it has been carried out.",
-)
-def answer_breach_command(
-    org: Annotated[str, typer.Option(help="the organisation")],
-    trade: Annotated[str, typer.Option(help="the trade the breach is on")],
-    kind: Annotated[str, typer.Option(help="limit, unapproved, after_end, price or overfill")],
-    decision: Annotated[str, typer.Option(help=f"one of: {', '.join(fills.DECISIONS)}")],
-    note: Annotated[str, typer.Option(help="why, in words")],
-    actor: Annotated[str, typer.Option(help="who is answering (holds MayAnswerBreach)")],
-    database_url: DatabaseUrl = "",
-) -> None:
-    client = _client(_db(database_url))
-    outcome = _committed_or_exit(
-        client,
-        AnswerBreachRequest(org=org, trade=trade, kind=kind, decision=decision, note=note),
-        actor,
-    )
-    print(f"breach {kind} on {trade} answered: {decision}; transition {outcome.transition_id}")
-
-
-@app.command(
-    "lapse-instructions",
-    help="Record the lapse of every instruction in a book whose valid_until has passed, and free "
-    "the room each held. Refused when none has passed.",
-)
-def lapse_instructions_command(
-    org: Annotated[str, typer.Option(help="the organisation")],
-    book: Annotated[str, typer.Option(help="the book to sweep")],
-    actor: Annotated[str, typer.Option(help="who is recording it (may instruct, or fills)")],
-    database_url: DatabaseUrl = "",
-) -> None:
-    client = _client(_db(database_url))
-    outcome = _committed_or_exit(client, LapseOverdueInstructionsRequest(org=org, book=book), actor)
-    print(f"{lapsed(outcome)} instruction(s) lapsed in {book}; transition {outcome.transition_id}")
 
 
 @app.command(

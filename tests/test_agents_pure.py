@@ -141,6 +141,15 @@ def test_a_trade_that_cannot_be_read_is_an_error_before_anything_is_proposed(
         assert says in said(result)
 
 
+@pytest.mark.parametrize("extra", ["org", "actor", "model", "version"])
+def test_an_agent_cannot_give_what_its_door_decides(extra: str) -> None:
+    # Refused, not ignored: an agent that believes it chose its
+    # organisation or its model must hear that it did not.
+    refused = call(desk(), "propose_trade", TRADE | {extra: "mine"})
+    assert refused.is_error
+    assert extra in said(refused)
+
+
 def test_a_malformed_as_of_or_window_is_the_callers_error() -> None:
     future = call(desk(), "list_trades", {"as_of": "2999-01-01T00:00"})
     assert future.is_error

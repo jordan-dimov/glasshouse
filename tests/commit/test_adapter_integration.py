@@ -84,6 +84,14 @@ def test_the_committed_client_is_what_the_binary_generates(tmp_path: Path) -> No
     assert (mismatch, errors) == ([], []), f"regenerate the client: {mismatch + errors}"
 
 
+def test_the_committed_schema_is_what_the_binary_generates() -> None:
+    # What the agents' tools and the commands are made from.
+    proc = subprocess.run(
+        [str(BINARY), "schema", "--all", str(MODEL_FILE)], capture_output=True, check=True
+    )
+    assert proc.stdout == MODEL_FILE.with_name("morpholog_schema.json").read_bytes()
+
+
 def test_the_model_stays_compiled() -> None:
     # Every invariant is on the compiled route: the amendment's in-force
     # rule lives in the gates, because a record
