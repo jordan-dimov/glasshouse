@@ -6,13 +6,18 @@ quarter-hourly one in the same ledger.
 """
 
 import datetime as dt
+import functools
 from collections.abc import Iterator
 from decimal import Decimal
+from typing import Any
 from zoneinfo import ZoneInfo
 
+import anyio
 import pytest
 import sqlalchemy as sa
+from mcp import Client
 
+from glasshouse.agents import Desk, build_server
 from glasshouse.api import fills, queries
 from glasshouse.commit import MODEL_FILE, GlasshouseClient, models, values
 from glasshouse.commit.morpholog_client.envelopes import AtomicCommitted, GateRejection
@@ -106,6 +111,7 @@ def ledger(engine: sa.Engine) -> GlasshouseClient:
                 *BOOK.values(),
                 "capped",
                 "mixed",
+                "door",
                 "held",
                 "moved",
                 "filled",
@@ -515,3 +521,131 @@ def test_the_long_autumn_day_is_right_in_local_time_and_on_a_local_database(
     ]
     report = verify(ledger, engine, store)
     assert report.ok, report.render()
+
+
+def by_tool(at_desk: Desk, tool: str, **given: str) -> Any:
+    """One call through the agents' door: the MCP server as it is served,
+    with its tools made from the rulebook and `acts.toml`."""
+
+    async def call() -> Any:
+        async with Client(build_server(lambda: at_desk)) as client:
+            return await client.call_tool(tool, given)
+
+    answer = anyio.run(call)
+    assert not answer.is_error, answer.content
+    return answer.structured_content.get("result", answer.structured_content)
+
+
+def test_the_agents_tools_trade_in_half_and_quarter_hours(
+    ledger: GlasshouseClient, engine: sa.Engine
+) -> None:
+    tool = functools.partial(by_tool, Desk(client=ledger, engine=engine, actor="desk", org=ORG))
+    cap(ledger, "door", "10")
+    lengths = {m["market"]: m["delivery_minutes"] for m in tool("list_markets")}
+    assert lengths == MARKETS
+
+    def order(market: str, mw: str, start: str, end: str) -> dict[str, str]:
+        return {
+            "book": "door",
+            "market": market,
+            "direction": "buy",
+            "quantity": mw,
+            "delivery_start": at(start).isoformat(),
+            "delivery_end": at(end).isoformat(),
+        }
+
+    def trade(name: str, *window: str) -> dict[str, str]:
+        rest = {"counterparty": "albion-power", "price": "75", "trade_date": "2026-06-30"}
+        return order(*window) | rest | {"trade": name}
+
+    # Asked and then proposed, off a period and on one, in each market.
+    for market, minutes in MARKETS.items():
+        name, end = f"D-{minutes}", at("12:00") + dt.timedelta(minutes=minutes)
+        on = trade(name, market, "2", "12:00", f"{end:%H:%M}")
+        off = on | {"delivery_end": (end - dt.timedelta(minutes=5)).isoformat()}
+        asked, refusal = tool("explain_trade", **off), tool("propose_trade", **off)
+        assert (asked["admissible"], refusal["accepted"]) == (False, False)
+        assert asked["refusal"]["rule"] == "delivery_is_whole_periods"
+        assert refusal["refusal"]["rule"] == "delivery_is_whole_periods"
+        assert tool("explain_trade", **on)["admissible"]
+        assert tool("propose_trade", **on)["accepted"]
+
+    # 6 MW stand in the first quarter, 4 in the second, 2 until 13:00.
+    over = tool("propose_trade", **trade("D-X", "de-quarters", "7", "12:15", "12:45"))
+    assert over["refusal"]["rule"] == "position_within_limit"
+    witness = {b["var"]: b["value"] for b in over["refusal"]["witness"]}
+    assert dt.datetime.fromisoformat(witness["h"]) == at("12:15")
+
+    # An order holds its quarter-hours only.
+    placed = order("de-quarters", "8", "12:30", "12:45") | {
+        "instruction": "D-I",
+        "limit_price": "75",
+        "valid_until": (dt.datetime.now(dt.UTC) + dt.timedelta(days=1)).isoformat(),
+    }
+    ragged = placed | {"delivery_end": at("12:40").isoformat()}
+    assert tool("place_instruction", **ragged)["refusal"]["rule"] == "delivery_is_whole_periods"
+    assert tool("place_instruction", **placed)["accepted"]
+    held = tool("explain_trade", **trade("D-Y", "de-quarters", "1", "12:30", "12:45"))
+    assert held["refusal"]["rule"] == "position_within_limit"
+    assert tool("explain_trade", **trade("D-Z", "de-quarters", "1", "12:45", "13:00"))["admissible"]
+
+    shown = {
+        p["market"]: (p["period_start"], p["period_end"], p["net_mw"])
+        for p in tool("list_positions", book="door")
+    }
+    assert {
+        market: (values.parse_timestamp(start), values.parse_timestamp(end), mw)
+        for market, (start, end, mw) in shown.items()
+    } == {
+        market: (at("12:00"), at("12:00") + dt.timedelta(minutes=minutes), "2")
+        for market, minutes in MARKETS.items()
+    }
+
+
+def test_an_agents_mandate_is_used_in_quarter_hours_through_its_tool(
+    ledger: GlasshouseClient, engine: sa.Engine
+) -> None:
+    def door(actor: str, model: str | None = None) -> Any:
+        at_desk = Desk(client=ledger, engine=engine, actor=actor, org=ORG, model=model)
+        return functools.partial(by_tool, at_desk)
+
+    expiry = (dt.datetime.now(dt.UTC) + dt.timedelta(days=1)).isoformat()
+    proposal = {
+        "mandate": "A-QH",
+        "agent": "algo",
+        "book": "qh",
+        "market": "de-quarters",
+        "side": "both",
+        "max_order": "4",
+        "max_volume": "1.5",
+        "price_floor": "0",
+        "price_ceiling": "200",
+        "deliver_from": DAY.isoformat(),
+        "deliver_until": (DAY + dt.timedelta(days=1)).isoformat(),
+        "valid_until": expiry,
+    }
+    # 4 MW for a quarter of an hour is 1 MWh, so 1.5 in all is enough.
+    assert door("risk")("propose_mandate", **proposal)["accepted"]
+    assert door("head")("approve_mandate", mandate="A-QH")["accepted"]
+    assert door("risk")("record_agent_model", agent="algo", model="m-2")["accepted"]
+    assert door("head")("approve_agent_model", agent="algo", model="m-2")["accepted"]
+
+    algo = door("algo", "m-2")
+    order = {
+        "mandate": "A-QH",
+        "trade": "AQ-1",
+        "counterparty": "albion-power",
+        "direction": "sell",
+        "quantity": "4",
+        "price": "75",
+        "delivery_start": at("20:15").isoformat(),
+        "delivery_end": at("20:30").isoformat(),
+    }
+    ragged = order | {"delivery_end": at("20:25").isoformat()}
+    refusal = algo("trade_under_mandate", **ragged)["refusal"]
+    assert refusal["rule"] == "delivery_is_whole_periods"
+    assert algo("trade_under_mandate", **order)["accepted"]
+    again = algo("explain_trade_under_mandate", **(order | {"trade": "AQ-2"}))
+    assert again["refusal"]["rule"] == "volume_within_mandate"
+    (used,) = [m for m in algo("list_mandates") if m["mandate"] == "A-QH"]
+    assert Decimal(used["used_mwh"]) == 1

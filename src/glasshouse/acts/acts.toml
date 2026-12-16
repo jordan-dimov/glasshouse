@@ -13,8 +13,8 @@ instruction = "the instruction's id, unique in the organisation"
 trade = "your identifier for the trade, unique in the organisation"
 counterparty = "who the trade is with"
 price = "per MWh, in the currency of the market"
-delivery_start = "when delivery starts, on the hour"
-delivery_end = "when delivery ends, on the hour, not included"
+delivery_start = "when delivery starts, where a delivery period of the market starts"
+delivery_end = "when delivery ends, where a delivery period of the market ends, not included"
 
 [shared.choices]
 direction = ["buy", "sell"]
@@ -27,11 +27,12 @@ fixed = { version = "{trade}/v1" }
 help = """
 Propose one fixed-price power trade. The rules accept it or refuse it; a
 refusal is a normal answer and names the rule. A refusal by
-`hour_within_limit` means the trade would take the book further past its
-limit on one side in some hour, counting what open instructions hold as
-if they filled. The trade takes the currency of the market (see
-list_markets); you do not state one. A market that has not been declared
-is refused."""
+`position_within_limit` means the trade would take the book further past
+its limit on one side at some time, counting what open instructions hold
+as if they filled. The trade takes the currency of the market, which you
+do not state, and its delivery starts and ends where a delivery period
+of the market does: every 60, 30 or 15 minutes (see list_markets). A
+market that has not been declared is refused."""
 parameters.trade_date = "the date the trade was struck, on or before delivery starts"
 
 [trade_under_mandate]
@@ -147,9 +148,9 @@ placed it withdraws it with cancel_instruction.)"""
 doors = { command = "set-limit" }
 done = "position limit for {book} in {org}: {cap} MW{was}"
 help = """
-Set a book's per-hour position limit (the cap on its net position in any
-delivery hour), or change the standing one; enforced by the ledger at
-capture and amendment."""
+Set a book's position limit (the cap on its net position at any time), or
+change the standing one; enforced by the ledger at capture and
+amendment."""
 parameters.cap = "the cap"
 
 [declare_agent]
