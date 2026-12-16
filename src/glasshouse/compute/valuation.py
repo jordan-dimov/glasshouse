@@ -14,16 +14,19 @@ layer. A curve that does not cover every delivered period is an error,
 never a partial number: a figure either has full provenance or it does
 not exist.
 
-No rounding happens here. Display rounding is a presentation concern;
-settlement rounding is a settlement-workflow concern (v1); the governed
-figure keeps its exact value.
+No rounding happens here, whatever decimal precision the caller has
+set. A value the ledger could not hold exactly is refused, never rounded
+to fit. Display rounding is a presentation concern; settlement rounding
+is a settlement-workflow concern (v1); the governed figure keeps its
+exact value.
 """
 
 from __future__ import annotations
 
 import datetime as dt
-from decimal import Decimal
+from decimal import Decimal, Inexact, InvalidOperation
 
+from glasshouse.commit.decimals import EXACT_DECIMALS, as_the_ledger_holds, exact_sums
 from glasshouse.compute.curves import CurveError, PriceCurve, delivery_periods, starts_a_period
 
 
@@ -47,7 +50,8 @@ def mark_to_market(
 ) -> Decimal:
     """The MTM of one fixed-price trade against one curve, in the
     curve's currency: sign x quantity x hours per period x sum of
-    (curve - strike) over every delivered period."""
+    (curve - strike) over every delivered period. Exact, or
+    `ValuationError`."""
     if direction not in DIRECTION_SIGN:
         raise ValuationError(f"unknown direction {direction!r}; expected one of buy, sell")
     if delivery_start.tzinfo is None or delivery_end.tzinfo is None:
@@ -62,13 +66,20 @@ def mark_to_market(
     if delivery_end <= delivery_start:
         raise ValuationError("delivery end must follow delivery start")
 
-    total = Decimal(0)
+    curve_prices = []
     for period in delivery_periods(delivery_start, delivery_end, curve.step):
         try:
-            curve_price = curve.price_at(period)
+            curve_prices.append(curve.price_at(period))
         except CurveError as exc:
             raise ValuationError(f"curve does not cover the delivery period: {exc}") from exc
-        total += curve_price - price
-    # Exact for 60, 30 and 15 minutes: 1, 0.5 and 0.25.
-    hours_per_period = Decimal(curve.minutes) / 60
-    return DIRECTION_SIGN[direction] * quantity_mw * hours_per_period * total
+    try:
+        with exact_sums():
+            # 1, 0.5 or 0.25: exact for every length a market has.
+            hours_per_period = Decimal(curve.minutes) / 60
+            total = sum((curve_price - price for curve_price in curve_prices), Decimal(0))
+            value = DIRECTION_SIGN[direction] * quantity_mw * hours_per_period * total
+        return as_the_ledger_holds(value)
+    except (Inexact, InvalidOperation) as inexact:
+        raise ValuationError(
+            f"the value cannot be recorded exactly: the ledger holds {EXACT_DECIMALS}"
+        ) from inexact

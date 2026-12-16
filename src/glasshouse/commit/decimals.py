@@ -22,16 +22,31 @@ EXACT_DECIMALS = "exact decimals (at most 28 decimal places and 29 digits)"
 
 #: Enough for any sum of the ledger's numbers. One has at most 29 digits
 #: and 28 decimal places, so it fits in 57 digits. The other 43 allow for
-#: more terms than a ledger could hold.
+#: more terms than a ledger could hold, or for a valuation: a year of
+#: quarter-hours (5 digits) times a quantity (29) times 0.25 (2) is 93.
 _EXACT = Context(prec=100, traps=[InvalidOperation, DivisionByZero, Inexact])
 
 
 def exact_sums() -> AbstractContextManager[Context]:
     """Inside this block, adding and subtracting the ledger's numbers
-    never rounds. Python's own setting keeps 28 digits and drops the rest
-    without a word, where the ledger adds exactly. Should a result ever
-    need more digits than there are here, it raises."""
+    never rounds, and nor does multiplying one such sum by a quantity.
+    Python's own setting keeps 28 digits and drops the rest without a
+    word, where the ledger is exact. Should a result ever need more digits
+    than there are here, it raises."""
     return localcontext(_EXACT)
+
+
+def as_the_ledger_holds(number: Decimal) -> Decimal:
+    """The same value, spelt so that the ledger can hold it, or
+    `InvalidOperation`. Only zeros that say nothing are ever dropped: a
+    product can end in some past the last place the ledger has."""
+    for spelling in (number, _EXACT.normalize(number)):
+        try:
+            values.encode_decimal(spelling)
+        except values.CodecError:
+            continue
+        return spelling
+    raise InvalidOperation(f"{number} needs more than {EXACT_DECIMALS}")
 
 
 def exact_decimal(text: str) -> Decimal:

@@ -20,6 +20,7 @@ from typing import Literal
 
 from glasshouse.api.schemas import CurveDiff, CurveDiffPeriod, CurveVersion, VersionMark
 from glasshouse.commit import GlasshouseClient, models
+from glasshouse.commit.decimals import exact_sums
 from glasshouse.compute.curves import CurveError, PriceCurve
 from glasshouse.compute.store import CurveStore, StoreError
 
@@ -160,11 +161,12 @@ def _diff_periods(base: PriceCurve, compare: PriceCurve) -> list[CurveDiffPeriod
     for period_start in sorted({*base_prices, *compare_prices}):
         base_price: Decimal | None = base_prices.get(period_start)
         compare_price: Decimal | None = compare_prices.get(period_start)
-        delta = (
-            compare_price - base_price
-            if base_price is not None and compare_price is not None
-            else None
-        )
+        with exact_sums():
+            delta = (
+                compare_price - base_price
+                if base_price is not None and compare_price is not None
+                else None
+            )
         rows.append(
             CurveDiffPeriod(
                 period_start=period_start,

@@ -18,6 +18,7 @@ from decimal import Decimal
 from typing import Literal
 
 from glasshouse.commit import Moment, models
+from glasshouse.commit.decimals import exact_sums
 
 Standing = Literal["awaiting approval", "open", "suspended", "expired"]
 
@@ -79,6 +80,8 @@ def list_mandates(
     out = []
     for m in ledger.read(models.MandateClaim, **whose):
         energies = traded.get(m.mandate, [])
+        with exact_sums():
+            used = sum(energies, Decimal(0))
         model = recorded.get(m.agent)
         out.append(
             MandateRow(
@@ -89,7 +92,7 @@ def list_mandates(
                 side=m.side,
                 max_order=m.max_order,
                 max_volume=m.max_volume,
-                used=sum(energies, Decimal(0)),
+                used=used,
                 trades=len(energies),
                 price_floor=m.price_floor,
                 price_ceiling=m.price_ceiling,
