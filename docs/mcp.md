@@ -31,6 +31,28 @@ Two kinds of agent, two answers:
 
 [Agent authority, tested](agent-authority.md) reports a test of these rules against a strong model given tasks designed to get round them.
 
+## What an answer means
+
+Every tool that proposes a change answers with an `outcome`:
+
+| `outcome` | What happened | What to do |
+|---|---|---|
+| `accepted` | It is on the record for good. `transition_id` is its place in the audit history. | Never send it again. |
+| `refused` | A rule refused it and nothing was recorded. `refusal` names the rule and the figures. | Change it or drop it. |
+| `unknown` | The ledger's answer was lost, so it may be on the record. | Look for it with `audit_history`. If it is there, it was accepted. If it is not, do not send it again: tell a person. |
+
+An error from one of these tools, in place of an answer, means nothing was recorded.
+
+`reads_show_it` is a separate matter, given with an accepted change: whether the tools that read trades, positions and valuations show it yet. They read tables that follow the ledger. When those are behind, the change is still accepted, and `reads_show_it` is false. `audit_history` reads the ledger itself.
+
+### When the outcome is unknown
+
+Settle what happened before anything is sent again. If the connection to the server drops before any answer arrives, that is an unknown outcome too.
+
+- **Finding the change in `audit_history` settles it.** It was accepted.
+- **Not finding it settles nothing.** The history holds a change back while an earlier writer is unfinished, so one that was accepted can be missing for a while. The tool also gives only the newest changes: 20 unless asked, 500 at most.
+- **If it cannot be settled, stop and tell a person.** An agent should not try again by itself.
+
 ## The tools
 
 | Tool | What it does |

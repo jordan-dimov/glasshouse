@@ -18,6 +18,7 @@ from glasshouse.projections.projector import (
     accumulate,
     catch_up,
     fold_transition,
+    reads_show,
     rebuild,
     replay,
 )
@@ -41,6 +42,7 @@ __all__ = [
     "follow",
     "position_period",
     "projection_progress",
+    "reads_show",
     "rebuild",
     "replay",
     "start_projector_thread",

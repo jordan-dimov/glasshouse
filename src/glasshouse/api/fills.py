@@ -67,12 +67,6 @@ def list_breaches(ledger: Moment, *, org: str, book: str | None = None) -> list[
     )
 
 
-def breaches_of(client: GlasshouseClient, *, org: str, trade: str) -> set[str]:
-    """The kinds of breach recorded with one trade's fill, read by name."""
-    rows = client.claims_named("Breach", where={"org": org, "trade": trade})
-    return {models.BreachClaim.from_named(row.args).kind for row in rows}
-
-
 def recorded_as(client: GlasshouseClient, *, org: str, execution: str) -> str | None:
     """The trade an outside execution was booked as, or `None` if it has
     not been recorded. What a reconciler asks after a timeout or a crash,

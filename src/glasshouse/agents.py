@@ -70,10 +70,29 @@ from glasshouse.api.schemas import (
     RefusalLog,
     Rejection,
 )
-from glasshouse.commit import GlasshouseClient, models, one_moment
+from glasshouse.commit import (
+    GlasshouseClient,
+    MorphologError,
+    MorphologOutcomeUnknown,
+    MorphologRequestError,
+    models,
+    one_moment,
+)
 from glasshouse.commit.morpholog_client import envelopes
 from glasshouse.imports.report import why
-from glasshouse.projections import catch_up
+from glasshouse.logging import get_logger
+from glasshouse.projections import reads_show
+
+log = get_logger("glasshouse.agents")
+
+# The audit history cannot prove that a change never happened. It holds a
+# change back while an earlier writer is unfinished, and it is read a
+# limited number at a time. So an agent is never told to try again.
+SETTLE_AN_UNKNOWN = (
+    "Look for it with audit_history: if it is there, it was accepted. If it is not, that "
+    "proves nothing, because a change can appear there late: do not send it again, and "
+    "tell a person."
+)
 
 INSTRUCTIONS = (
     "Glasshouse is a book of record for power trading. Every change is a proposal that "
@@ -91,7 +110,12 @@ INSTRUCTIONS = (
     "how much is used). You cannot give, widen, renew or approve a mandate, or approve the "
     "record of the model you run on; you can suspend your own mandate. "
     "A refusal is a normal answer, not an error: it names the rule and the figures that "
-    "broke it. Quantities are MW. A price is per MWh in the currency of its market, and "
+    "broke it. Read `outcome` on every proposal. `accepted` is final: it is on the record, so "
+    "never send it again, even when `reads_show_it` is false, which only says the read tools "
+    "do not show it yet. `unknown` means it may be on the record. "
+    f"{SETTLE_AN_UNKNOWN} "
+    "An error from a tool that proposes means nothing was recorded. "
+    "Quantities are MW. A price is per MWh in the currency of its market, and "
     "every price and valuation you are given names its currency: read it, never assume "
     "one. list_markets says which currency each market is priced in. Numbers are decimal "
     "text, never floating point. Times are UTC instants in ISO 8601."
@@ -137,17 +161,33 @@ class Market(BaseModel):
 
 
 class ProposalOutcome(BaseModel):
-    """What the rules said to one proposal. `accepted` is the answer.
-    Accepted: `transition_id` names its place in the audit history.
-    Refused: `summary` says why in one line and `refusal` carries the
-    rule, the comparison that failed and the values it was reading.
-    `related_parameters` names the arguments of the call that the refusing
-    rule reads (absent for an invariant): where to look first, not a
-    verdict on which one is wrong."""
+    """What became of one proposal. `outcome` is the ledger's answer:
 
-    accepted: bool
+    - accepted: it is on the record, for good. `transition_id` names its
+      place in the audit history. Nothing that happens afterwards changes
+      this answer.
+    - refused: nothing was recorded. `summary` says why in one line and
+      `refusal` carries the rule, the comparison that failed and the
+      values it was reading. `related_parameters` names the arguments of
+      the call that the refusing rule reads (absent for an invariant):
+      where to look first, not a verdict on which one is wrong.
+    - unknown: the ledger's answer was lost, so it may be on the record.
+      Finding it in audit_history settles it: it was accepted. Not
+      finding it settles nothing, because a change can reach the history
+      late. Never send it again on that ground: tell a person.
+
+    `accepted` is the same answer as true, false or (unknown) null.
+    `reads_show_it` is a separate matter, and only for an accepted
+    proposal: whether the tools that read trades, positions and
+    valuations show it already. False means they may be behind for a
+    moment. audit_history is never behind them, but an accepted change
+    can be missing from it too for a while."""
+
+    outcome: Literal["accepted", "refused", "unknown"]
+    accepted: bool | None
     actor: str
     transition_id: str | None = None
+    reads_show_it: bool | None = None
     summary: str | None = None
     refusal: Rejection | None = Field(default=None, discriminator="kind")
     related_parameters: list[str] | None = None
@@ -230,19 +270,60 @@ def require_declared_agent(client: GlasshouseClient, *, org: str, actor: str) ->
         )
 
 
-def _outcome(at: Desk, outcome: envelopes.Committed | envelopes.Rejected) -> ProposalOutcome:
-    """The rules' answer to a proposal, as the data a tool returns: a
-    refusal with its rule and figures, or the place in the audit history."""
+def _proposed(at: Desk, act: str, args: dict[str, object]) -> ProposalOutcome:
+    """Put one act to the ledger and say what became of it.
+
+    The ledger's answer is the only one there is. Once it has committed,
+    nothing that fails later may be reported as the act having failed;
+    when its answer is lost, that is said, and never guessed at. What is
+    left to raise is a proposal known not to have been recorded."""
+    try:
+        outcome = at.client.propose(act, at.actor, args, explain_on_reject=True)
+    except Exception as failed:
+        if isinstance(failed, MorphologError) and not isinstance(failed, MorphologOutcomeUnknown):
+            # The binary said so, or never started. Its words can hold the
+            # command line, so they go to the log.
+            log.exception("agents.nothing_recorded", act=act, actor=at.actor, org=at.org)
+            raise ToolError(f"nothing was recorded: {_failure(failed)}") from failed
+        # Anything else proves nothing either way.
+        log.exception("agents.outcome_unknown", act=act, actor=at.actor, org=at.org)
+        return ProposalOutcome(
+            outcome="unknown",
+            accepted=None,
+            actor=at.actor,
+            summary=(
+                f"the ledger's answer was lost, so this may be on the record. {SETTLE_AN_UNKNOWN}"
+            ),
+        )
     if isinstance(outcome, envelopes.Rejected):
         explained = outcome.explanation
         return ProposalOutcome(
+            outcome="refused",
             accepted=False,
             actor=at.actor,
             summary=why(explained) or outcome.reason,
             refusal=flatten_rejection(explained.rejection if explained else None),
             related_parameters=outcome.related_parameters,
         )
-    return ProposalOutcome(accepted=True, actor=at.actor, transition_id=outcome.transition_id)
+    return ProposalOutcome(
+        outcome="accepted",
+        accepted=True,
+        actor=at.actor,
+        transition_id=outcome.transition_id,
+        # The read tools answer from the projections: bring them up, so
+        # the agent's next read sees its own act whichever process runs
+        # the projector, and say so if they could not be.
+        reads_show_it=reads_show(at.client, at.engine, outcome.transition_id),
+    )
+
+
+def _failure(failed: MorphologError) -> str:
+    """Why a proposal did not reach the record, and what to do."""
+    if failed.retriable:
+        return "another change got in the way; send it again"
+    if isinstance(failed, MorphologRequestError):
+        return f"the ledger could not take it ({failed.code})"
+    return "the ledger could not be reached"
 
 
 class _Given(ArgModelBase, extra="forbid"):
@@ -269,13 +350,7 @@ def _tools(desk: Callable[[], Desk], offer: Offer) -> Iterator[Tool]:
 
     def propose(**given: str) -> ProposalOutcome:
         at = desk()
-        args = arguments_for(at, given)
-        outcome = at.client.propose(offer.act, at.actor, args, explain_on_reject=True)
-        if isinstance(outcome, envelopes.Committed):
-            # The read tools answer from the projections: the agent's next
-            # read sees its own act whichever process runs the projector.
-            catch_up(at.client, at.engine)
-        return _outcome(at, outcome)
+        return _proposed(at, offer.act, arguments_for(at, given))
 
     def ask(**given: str) -> WouldBe:
         at = desk()
@@ -468,7 +543,9 @@ def build_server(desk: Callable[[], Desk]) -> MCPServer:
         """The accepted changes that touch this organisation, newest
         first: who made each, by which rule, and the facts it added or
         withdrew. Narrow to one actor to see what it did. Refusals are not
-        here; see recent_refusals."""
+        here; see recent_refusals. A change that is here was accepted. One
+        that is not here may still have been: it can arrive late, and only
+        the newest `limit` are given (20 unless you ask, 500 at most)."""
         at = desk()
         entries = (
             entry

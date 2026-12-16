@@ -36,12 +36,14 @@ from glasshouse.agents import (
     require_declared_agent,
 )
 from glasshouse.api import fills, mandates
+from glasshouse.api.deps import build_client, build_engine
 from glasshouse.commit import (
     MODEL_FILE,
     VIEWS_SCHEMA,
     Committed,
     GlasshouseClient,
     MorphologError,
+    MorphologOutcomeUnknown,
     Rejected,
     apply_views,
     one_moment,
@@ -119,8 +121,17 @@ def _run_import(
         report = import_curves(client, store, text, org=org, actor=actor)
     print(report.render())
     if project:
-        engine = sa.create_engine(engine_url(db))
-        print(f"projected: applied {catch_up(client, engine)} transition(s)")
+        try:
+            applied = catch_up(client, sa.create_engine(engine_url(db)))
+        except Exception as behind:  # noqa: BLE001 - the rows above are recorded whatever fails here
+            log.warning("cli.behind_after_import", error=type(behind).__name__, detail=str(behind))
+            print(
+                "not projected: the rows above stand, but the screens do not show them yet. "
+                "Run `project` to bring them up.",
+                file=sys.stderr,
+            )
+            return
+        print(f"projected: applied {applied} transition(s)")
 
 
 def _committed_or_exit(
@@ -159,13 +170,15 @@ def _already_recorded(client: GlasshouseClient, given: dict[str, str]) -> bool:
     return True
 
 
-def _facts(client: GlasshouseClient, act: str, given: dict[str, str], done: Committed) -> Any:
-    """What an act's answer says beyond what was typed."""
+def _facts(act: str, done: Committed) -> Any:
+    """What an act's answer says beyond what was typed. Taken from the
+    ledger's own answer, never read back: the act is on the record, and a
+    read that failed now would report it as a failure."""
     if act == "set_position_limit":
         stood = next((c.args[2] for c in done.retracted_claims), None)
         return {"was": f" (was {stood.amount} MW)" if isinstance(stood, Quantity) else ""}
     if act == "record_fill":
-        kinds = sorted(fills.breaches_of(client, org=given["org"], trade=given["trade"]))
+        kinds = sorted(str(c.args[3]) for c in done.asserted_claims if c.predicate == "Breach")
         return {"breaches": f"breaches: {', '.join(kinds)}" if kinds else "no breach"}
     return {"lapsed": lapsed(done)}
 
@@ -183,7 +196,7 @@ def _offer_act(offer: Offer) -> None:
         if offer.act == "record_fill" and _already_recorded(client, given):
             return
         done = _committed_or_exit(client, offer.act, actor, args)
-        said = offer.done.format(**given, actor=actor, **_facts(client, offer.act, given, done))
+        said = offer.done.format(**given, actor=actor, **_facts(offer.act, done))
         print(f"{said}; transition {done.transition_id}")
 
     options: dict[str, Any] = {
@@ -371,10 +384,11 @@ def mcp_command(
     ] = "",
     database_url: DatabaseUrl = "",
 ) -> None:
-    settings = get_settings()
-    db = _db(database_url)
-    engine = sa.create_engine(engine_url(db))
-    client = _client(db)
+    # The hosted door's client and engine, so that neither can leave an
+    # agent waiting without end for an answer.
+    settings = get_settings().model_copy(update={"database_url": _db(database_url)})
+    engine = build_engine(settings)
+    client = build_client(settings)
     served = org or settings.demo_org
     try:
         require_declared_agent(client, org=served, actor=actor)
@@ -591,7 +605,8 @@ def main(argv: list[str] | None = None) -> int:
     `SystemExit`); we catch that for the code, and catch the operational
     failures a command raises (a rejected header, an unreadable file, a
     binary or batch abort, a refused setting) to log one structured event
-    and return 1.
+    and return 1. A proposal whose outcome is unknown returns 3: it is
+    neither refused nor known to have failed.
     """
     configure_logging(_logging_settings())
     effective = sys.argv[1:] if argv is None else argv
@@ -599,6 +614,15 @@ def main(argv: list[str] | None = None) -> int:
         get_command(app).main(args=effective)
     except SystemExit as exit_:
         return int(exit_.code) if isinstance(exit_.code, int) else 0
+    except MorphologOutcomeUnknown as unknown:
+        log.warning("cli.outcome_unknown", command=effective[0], detail=str(unknown))
+        print(
+            "unknown: the ledger's answer was lost, so this may be on the record. If the audit "
+            "history shows it, it was accepted. If not, that proves nothing, because a change "
+            "can appear there late: establish what happened before trying again.",
+            file=sys.stderr,
+        )
+        return 3
     except (
         ImportFormatError,
         MorphologError,

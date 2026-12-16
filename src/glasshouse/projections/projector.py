@@ -67,6 +67,9 @@ log = get_logger("glasshouse.projector")
 # has six. A year in quarter-hours is 35,136 rows, so they go in batches.
 POSITION_BATCH = 10_000
 CURSOR = "needle"
+#: How long a caller whose change is already committed waits for another
+#: projector before it is told the read tables are behind.
+AFTER_COMMIT_PATIENCE_MS = 5_000
 
 # Predicates whose claims become projection rows. Retracting one of
 # these is impossible under the current model (they are append only);
@@ -581,15 +584,22 @@ def _values(table: sa.Table, row: tuple[object, ...]) -> dict[str, object]:
     return dict(zip((column.name for column in table.c), row, strict=True))
 
 
-def catch_up(client: GlasshouseClient, engine: sa.Engine) -> int:
+def catch_up(client: GlasshouseClient, engine: sa.Engine, *, patience_ms: int = 0) -> int:
     """Apply every transition after the cursor, one app-schema
     transaction per fetched page. Returns the number of transitions
     applied. Safe to run concurrently: the advisory lock serialises
     projectors, and the page is fetched under the authoritative cursor
-    inside the locked transaction."""
+    inside the locked transaction. `patience_ms` bounds the wait for
+    another projector's lock (0 waits for as long as it takes); past it,
+    PostgreSQL's lock timeout is raised."""
     applied = 0
     while True:
         with engine.begin() as connection:
+            if patience_ms:
+                connection.execute(
+                    sa.text("SELECT set_config('lock_timeout', :wait, true)"),
+                    {"wait": str(patience_ms)},
+                )
             # One writer per page: the transaction-scoped advisory lock
             # serialises concurrent projectors, and reading the cursor
             # after acquiring it (then fetching against that cursor)
@@ -631,6 +641,40 @@ def catch_up(client: GlasshouseClient, engine: sa.Engine) -> int:
             cursor=last.transition_id,
         )
         applied += len(page)
+
+
+def reads_show(client: GlasshouseClient, engine: sa.Engine, transition_id: str) -> bool:
+    """Bring the read tables up to a transition the ledger has committed,
+    and say whether they show it now.
+
+    It never raises: the change is on the record, so nothing that goes
+    wrong here may reach the caller as the change having failed. And it
+    checks, where a `catch_up` that returned proves nothing: the log
+    withholds a transition while a writer before it is still in flight."""
+    try:
+        catch_up(client, engine, patience_ms=AFTER_COMMIT_PATIENCE_MS)
+    except Exception:
+        log.exception("projector.behind_after_commit", transition_id=transition_id)
+    try:
+        with engine.connect() as connection:
+            cursor = connection.execute(
+                sa.select(projection_progress.c.transition_id).where(
+                    projection_progress.c.name == CURSOR
+                )
+            ).scalar_one_or_none()
+        # The cursor is at the transition, or at one the log has after it.
+        return cursor == transition_id or (
+            cursor is not None
+            and any(row.transition_id == cursor for row in client.audit_named(after=transition_id))
+        )
+    except Exception as unknown:  # noqa: BLE001 - not knowing is an answer here
+        log.warning(
+            "projector.position_unknown",
+            transition_id=transition_id,
+            error=type(unknown).__name__,
+            detail=str(unknown),
+        )
+        return False
 
 
 @dataclass(frozen=True)

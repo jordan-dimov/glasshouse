@@ -161,7 +161,8 @@ def capture(book: str, trade: str, direction: str, quantity: str) -> models.Capt
 
 
 def breaches_of(client: GlasshouseClient, trade: str) -> set[str]:
-    return fills.breaches_of(client, org=ORG, trade=trade)
+    where = {"org": ORG, "trade": trade}
+    return {breach.kind for breach in client.read(models.BreachClaim, where=where)}
 
 
 def holding(client: GlasshouseClient, instruction: str) -> Decimal | None:

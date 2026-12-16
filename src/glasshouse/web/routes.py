@@ -765,8 +765,8 @@ def imports_commit(
     applied: int | None
     try:
         applied = catch_up(client, engine)
-    except (MorphologError, sa.exc.SQLAlchemyError) as lag:
-        log.warning("web.import_projection_lagged", org=org, error=str(lag))
+    except Exception:
+        log.exception("web.import_projection_lagged", org=org)
         applied = None
     try:
         chrome = _chrome(engine, org, "imports")
