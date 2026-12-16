@@ -29,7 +29,7 @@ from glasshouse.api.schemas import (
     BlotterTrade,
     BookScope,
     OverviewSummary,
-    PositionHour,
+    PositionPeriod,
     Problem,
     TradeTermsVersion,
     TradeValuation,
@@ -108,7 +108,7 @@ def list_positions(
         datetime | None, Query(description="period_start < end (no offset means UTC)")
     ] = None,
     past: PastDep = None,
-) -> list[PositionHour]:
+) -> list[PositionPeriod]:
     # A window bound with no offset is UTC, here and not in the database
     # session: the live and the as-of path must read it as one instant.
     return queries.list_positions(

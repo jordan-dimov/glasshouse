@@ -84,38 +84,37 @@ def figures(compared: envelopes.Compared | None, branches: list[envelopes.Compar
     return None
 
 
-# A quantifier's binder over a collection (`forall h in hours:`), not one
+# A quantifier's binder over a collection (`forall h in windows:`), not one
 # over a claim pattern (`forall cap in PositionLimit(..)`), whose value the
 # comparison already shows.
 _BINDER = re.compile(r"\b(?:forall|exists)\s+(\w+)\s+in\s+\w+\s*:")
 
-# The hour a limit rule broke in, and the day the book was read on. The
-# limit gates call definitions that check only the hours where the book
-# changes (`keeps_each_side` and its wrappers in the rule file), and the
+# The instant a limit rule broke from, and the day the book was read on.
+# The limit gates call definitions that check only the instants where the
+# book changes (`keeps_each_side` and its wrappers in the rule file), and the
 # ledger reports the witness of the definition that refused, where the
-# hour is always bound as `h` and the day as `as_of`. A limit rule is
+# instant is always bound as `h` and the day as `as_of`. A limit rule is
 # checked on the act's own date and on every later date the book changes
 # (`keeps_each_side_from`), so the day can be a later one than the act's.
 # The gate's own text names no quantifier for either, so they are named
-# here. The day is shown only beside the hour: other rules take an
+# here. The day is shown only beside the instant: other rules take an
 # `as_of` argument of their own (a curve's), which the comparison
 # already explains.
-LIMIT_HOUR = "h"
+LIMIT_FROM = "h"
 LIMIT_DAY = "as_of"
 
 
 def witnessed(rule_text: str, witness: list[envelopes.WitnessBinding]) -> str:
     """Where the refused rule failed, for the line a desk reads: of the
     bindings the ledger reports beside the comparison (every variable in
-    scope, the proposal's own arguments and the whole hour grid among
-    them), only the binders of the rule's quantifiers over collections and,
-    for a limit, the day and the hour it broke on (`LIMIT_DAY`,
-    `LIMIT_HOUR`), rendered as
+    scope, the proposal's own arguments among them), only the binders of
+    the rule's quantifiers over collections and, for a limit, the day and
+    the instant it broke on (`LIMIT_DAY`, `LIMIT_FROM`), rendered as
     `(as_of = 2026-06-01, h = 2026-07-01T08:00:00+00:00)`.
     The full witness is on the API for a screen to use."""
-    binders = set(_BINDER.findall(rule_text)) | {LIMIT_HOUR}
+    binders = set(_BINDER.findall(rule_text)) | {LIMIT_FROM}
     shown = [b for b in witness if b.var in binders]
-    if any(b.var == LIMIT_HOUR for b in shown):
+    if any(b.var == LIMIT_FROM for b in shown):
         shown = [b for b in witness if b.var == LIMIT_DAY][:1] + shown
     if not shown:
         return ""

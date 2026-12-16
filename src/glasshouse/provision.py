@@ -1,15 +1,15 @@
 """`glasshouse provision`: non-destructive first-boot provisioning.
 
 The idempotent steps a fresh (or already-provisioned) database needs
-before the web service can serve: migrate the app schema to head,
-initialise the governed schema if absent (`init --skip-if-exists`),
-bring that governed schema up to the binary's own version (`migrate`),
-reconcile the managed indexes and planner statistics the programme's
-keyed loads and compiled checks seek through (`provision indexes
---prune`) and apply the sealed inspection views. This is
-the web service's pre-deploy command (DESIGN section 13: migrations and
-the Morpholog bootstrap run in a pre-deploy step, never at app startup)
-and is safe to run on every deploy: both migrations no-op when current,
+before the web service can serve: initialise the governed schema if
+absent (`init --skip-if-exists`), bring that governed schema up to the
+binary's own version (`migrate`), check the rules fit what the ledger
+holds, migrate the app schema to head, reconcile the managed indexes and
+planner statistics the programme's keyed loads and compiled checks seek
+through (`provision indexes --prune`) and apply the sealed inspection
+views. This is the web service's pre-deploy command (DESIGN section 13:
+migrations and the Morpholog bootstrap run in a pre-deploy step, never
+at app startup) and is safe to run on every deploy: both migrations no-op when current,
 the init skips an existing schema, the index plan keeps what is already
 right, and the committed view script re-applies and re-seals.
 
@@ -43,7 +43,7 @@ from alembic.config import Config
 from psycopg.errors import DependentObjectsStillExist
 
 from alembic import command
-from glasshouse.commit import MODEL_FILE, GlasshouseClient, apply_views
+from glasshouse.commit import MODEL_FILE, GlasshouseClient, apply_views, models
 from glasshouse.commit.morpholog_client import envelopes
 from glasshouse.commit.morpholog_client.envelopes import (
     LeastPrivilege,
@@ -158,6 +158,25 @@ def fit_check(client: GlasshouseClient) -> envelopes.CheckReport:
     return report
 
 
+def check_markets_have_periods(client: GlasshouseClient) -> None:
+    """Refuse a ledger from before markets declared a delivery period
+    (#116). Its facts still fit the rules one by one, so `fit_check`
+    passes it, but nothing in it says how long a period is: positions and
+    values could not be worked out from it."""
+    periods = {(claim.org, claim.market) for claim in client.read(models.MarketPeriodClaim)}
+    without = sorted(
+        f"{claim.market} ({claim.org})"
+        for claim in client.read(models.MarketCurrencyClaim)
+        if (claim.org, claim.market) not in periods
+    )
+    if without:
+        raise ProvisionError(
+            "this ledger was written before markets declared the length of their delivery "
+            f"periods, and these have none: {', '.join(without)}. There is no upgrade path; "
+            "re-seed with `seed --reset`, which wipes it (docs/development.md, Upgrading)"
+        )
+
+
 def alembic_config(database_url: str, *, ini: Path = ALEMBIC_INI) -> Config:
     """The Alembic configuration, refused loudly when the bundle is
     absent: provisioning runs from the source checkout or the Docker
@@ -208,11 +227,13 @@ def run_provision(
     *,
     least_privilege: bool = False,
 ) -> ProvisionReport:
-    """The whole operation, in dependency order: app schema first (the
-    migration owns the TimescaleDB extension), then the governed schema,
-    then the programme checked against the claims it holds, then the
-    managed indexes, then the inspection views over it."""
-    command.upgrade(alembic_config(database_url), "head")
+    """The whole operation, in order: the governed schema, then the
+    programme checked against the claims it holds, then the app schema,
+    then the managed indexes, then the inspection views. The app schema
+    waits for the check because its migrations drop and make again the
+    read tables: a ledger these rules cannot serve is refused while the
+    release that can serve it still has its own."""
+    bundle = alembic_config(database_url)
     client = GlasshouseClient(str(MODEL_FILE), database_url)
     init_report = client.init(skip_if_exists=True, least_privilege=least_privilege)
     # `init` provisions but never alters, so a governed schema laid down by
@@ -226,6 +247,8 @@ def run_provision(
     # The schema is current; now the programme must fit what the ledger
     # holds, before any index is planned for it or any write resumes.
     fit_check(client)
+    check_markets_have_periods(client)
+    command.upgrade(bundle, "head")
     # `init` lays down the schema but not the managed indexes, and a
     # migration can rekey every one of them (v0.0.12's 017 did), so the
     # plan runs after both, every deploy. Without it every keyed load

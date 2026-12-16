@@ -181,7 +181,7 @@ def test_why_leads_with_the_named_rule_and_the_values_it_compared() -> None:
     # From v0.0.16 the codec keeps a quantity's unit, and the line a desk
     # reads carries it: the rule compares megawatts, so the refusal says so.
     assert why(zero) == "would break invariant quantity_is_positive: 0 MW > 0 MW does not hold"
-    # A per-hour limit's refusal: the ledger's witness carries every
+    # A limit's refusal: the ledger's witness carries every
     # binding in scope (the proposal's arguments, the cap, the day the
     # book was read on, the whole hour grid); the desk's line shows the
     # day and the hour it broke in.
@@ -192,7 +192,7 @@ def test_why_leads_with_the_named_rule_and_the_values_it_compared() -> None:
                 "rejected": {
                     "kind": "gate",
                     "gate": "(forall cap in PositionLimit(org, book, cap): forall h in hours: ...)",
-                    "rule": "hour_within_limit",
+                    "rule": "position_within_limit",
                     "statement_kind": "require",
                     "directly_missing_claims": [],
                     "compared": {
@@ -227,7 +227,7 @@ def test_why_leads_with_the_named_rule_and_the_values_it_compared() -> None:
         }
     )
     assert why(over_limit) == (
-        "hour_within_limit: 13 MW <= 10 MW does not hold"
+        "position_within_limit: 13 MW <= 10 MW does not hold"
         " (as_of = 2026-06-03, h = 2026-07-01T10:00:00+00:00)"
     )
     assert wire_text([dt.datetime(2026, 7, 1, 10, tzinfo=dt.UTC)]) == "[2026-07-01T10:00:00+00:00]"

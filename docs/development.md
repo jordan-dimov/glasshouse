@@ -48,11 +48,11 @@ Run as `uv run python -m glasshouse.cli <command>`; every command has `--help`.
 
 | Command | What it does |
 |---|---|
-| `provision` | Non-destructive first boot, safe on every deploy: migrate the app schema, initialise and migrate the ledger's schema, check the rules fit the ledger, build the managed indexes, apply the inspection views. |
+| `provision` | Non-destructive first boot, safe on every deploy: initialise and migrate the ledger's schema, check the rules fit the ledger, migrate the app schema, build the managed indexes, apply the inspection views. |
 | `seed` | Load the demo book and verify it. `--reset` wipes first; it is refused in production, in dev on anything but a local database, and on a database a newer release has written (`--allow-downgrade` overrides that last one, for a [deliberate rollback](operations/upgrading-morpholog.md#rollback)). A plain `seed` refuses a ledger that already has history. |
 | `import-trades` | Import a trades CSV (`book,trade,trade_date,counterparty,market,direction,quantity,price,delivery_start,delivery_end`). Bad rows are quarantined and explained, never coerced. `--preview` commits nothing. |
-| `import-curves` | Import a curves CSV (`market,as_of,version,period_start,price`). Prices are in the currency of the market named. |
-| `set-limit` | Set or replace a book's cap on its net position in any delivery hour. |
+| `import-curves` | Import a curves CSV (`market,as_of,version,period_start,price`), one price per delivery period of the market. Prices are in the currency of the market named. |
+| `set-limit` | Set or replace a book's cap on its net position, in MW at any time. |
 | `project` | Bring the read tables up to date with the ledger. `--follow` runs it as a worker. |
 | `verify` | Check that the operational database still agrees with the ledger (six independent checks). The exit code says whether it does. |
 | `checkpoint` | Record a tamper-evidence checkpoint over the audit log. |
@@ -88,7 +88,7 @@ Interactive documentation is served at `/docs` on a running server. Every read t
 |---|---|
 | `GET /orgs`, `/overview` | The organisations, and one organisation's books, values per currency and system state. |
 | `GET /trades`, `/trades/{trade}/terms` | Trades as they stand, and every version of one trade. |
-| `GET /positions` | Net MW per book, market and delivery hour. |
+| `GET /positions` | Net MW per book, market and delivery period, with each period's start and end. |
 | `GET /valuations` | Each valuation, naming the curve and trade version it used. |
 | `GET /markets`, `/curves`, `/curves/diff` | Markets, curve versions, and what changed between two versions. |
 | `GET /instructions` | Open orders and what each holds under its book's limit. |
@@ -115,7 +115,7 @@ Operational logs go to stderr, leaving stdout as the command line's data channel
 
 ## Provisioning
 
-`glasshouse provision` is the whole sequence and is idempotent; the deployed service runs it as its pre-deploy step. By hand the order is: the Alembic migration (the app schema), `morpholog init` then `morpholog migrate` (the ledger's schema), `morpholog check --strict --database-url` (the rules fit the claims the ledger holds), `morpholog provision indexes` (the indexes and planner statistics the ledger's reads use; `init` does not build them), then `glasshouse apply-views`.
+`glasshouse provision` is the whole sequence and is idempotent; the deployed service runs it as its pre-deploy step. By hand the order is: `morpholog init` then `morpholog migrate` (the ledger's schema), `morpholog check --strict --database-url` (the rules fit the claims the ledger holds), the Alembic migration (the app schema), `morpholog provision indexes` (the indexes and planner statistics the ledger's reads use; `init` does not build them), then `glasshouse apply-views`.
 
 `glasshouse verify`'s `views` check fails until the views step has run, by design: the inspection views are part of what it checks. The app needs them too: it reads limits, instructions, breaches, mandates and the business date through them, and says the ledger cannot be read until they are there.
 
@@ -123,17 +123,42 @@ Operational logs go to stderr, leaving stdout as the command line's data channel
 
 Pull, then run `glasshouse provision`. It applies any schema change and is safe to run every time.
 
-A change to the rule file is different. If it changes the shape of a fact the ledger already holds, an existing ledger no longer fits the rules and `provision` refuses it by name. One such change has been made so far, as a clean break, because no ledger was being kept anywhere: the only one was the demo's, which is re-seeded every night.
+A change to the rule file is different. If it changes the shape of a fact the ledger already holds, or needs a new fact beside an old one, an existing ledger no longer fits the rules and `provision` refuses it by name. The first kind is caught by the general check; the second needs a check of its own in `provision.py`. Two such changes have been made so far, as clean breaks, because no ledger was being kept anywhere: the only one was the demo's, which is re-seeded every night.
 
 - **Currencies (November 2026).** A valuation gained a `currency` field and every market must now be declared with its currency. A database from before this has no upgrade path. Re-seed it: `uv run python -m glasshouse.cli seed --reset`.
+
+- **Delivery periods (December 2026).** Every market must now be declared with the length of its delivery periods. The read tables changed with it: `position_hour` became `position_period` and `market_currency` became `declared_market`. A database from before this has no upgrade path: `provision` refuses it, names the markets, and leaves its read tables as they were. Re-seed it the same way.
 
 - **Instructions (November 2026).** New facts only; nothing existing changed shape, so an older database still fits. But the right to place instructions is granted by the seed, so re-seed to try them.
 
 A clean break will not be acceptable once someone keeps a ledger. From the first kept ledger onwards, a change to the shape of a recorded fact needs an upgrade path that keeps the old record readable, and a change without one should not be merged.
 
+## Delivery periods
+
+A market is declared once, with its currency (below) and the length of its delivery periods in minutes: 60, 30 or 15 (`declare_market` in the rule file). The length is never changed.
+
+- A trade, an amendment or an instruction starts and ends where a delivery period of its market does. Anything else is refused by `delivery_is_whole_periods`. Periods are counted in UTC from 1970, so every hour, half-hour and quarter-hour of every European market is one.
+- A curve has one price for each period, with no gaps. A curve in periods of another length is refused before it is stored, and a curve in a CSV is quarantined with the reason.
+- A position is in MW per period. A valuation multiplies MW by the length of the period in hours, because prices are per MWh.
+- A position limit is in MW at every instant, so it means the same in every market. A trade that breaks it in one half-hour is refused, and the refusal names that half-hour.
+- The days the clocks change are longer or shorter by themselves: a British day has 46, 48 or 50 half-hours. `tests/test_dst.py` checks every half-hour of two years against the settlement periods in the [`commodities`](https://pypi.org/project/commodities/) library.
+
+What it costs, measured on 15/12/2026 on a laptop, before and after the change (one capped book of 100 one-month trades; the median of three runs of each):
+
+| | Hourly, before | Hourly | Half-hourly | Quarter-hourly |
+|---|---|---|---|---|
+| Record a one-month trade | 132 ms | 133 ms | 133 ms | 133 ms |
+| Check a one-year trade against the limit | 469 ms | 459 ms | 466 ms | 469 ms |
+| Bring the position table up to date with 115 trades | 5.8 s | 6.0 s | 11.8 s | 23.2 s |
+| Rebuild all the read tables from the ledger | 6.3 s | 6.6 s | 13.3 s | 26.5 s |
+
+Recording a trade costs the same whatever the period, because the rules look only at the times the book changes, not at every period. Updating the position table grows with the number of periods, since it has one row for each.
+
+This is the length of one delivery period, not a product. Base and peak blocks, gate closures and auctions are not modelled.
+
 ## Currencies
 
-A market is declared once, with the currency it is priced in (`declare_market` in the rule file). That declaration is the only place a currency comes from. A trade's price and a curve's prices are per MWh in their market's currency, and a valuation states its currency, which the ledger checks against the market's. A trade or a curve in a market that has not been declared is refused.
+A market's declaration also names the currency it is priced in. That declaration is the only place a currency comes from. A trade's price and a curve's prices are per MWh in their market's currency, and a valuation states its currency, which the ledger checks against the market's. A trade or a curve in a market that has not been declared is refused.
 
 Every price and valuation is returned with a `currency` field, by the API, the MCP tools and the screens. Nothing is added across currencies: the overview gives one total per currency. There is no conversion and no exchange rate.
 
@@ -170,7 +195,7 @@ It passes only if the record is intact and complete, the checkpoint and rule fil
 An instruction is an intention to buy or sell that has not happened yet, such as an order sent to market. From the moment it is placed it holds room under its book's position limit, so a trade or another instruction cannot take that room. `/instructions?org=...` lists them; the Positions screen shows what is held; agents place and cancel them through MCP ([mcp.md](mcp.md)).
 
 - Open buys count towards the bought side of the limit and open sells towards the sold side. They are never set against each other.
-- Each side is judged on its own, with what open instructions hold counted as if they filled. A trade that would take a side past the cap, or further past it, is refused by `hour_within_limit`, an instruction by `instruction_fits_under_limit`. The figures are how far that side would reach and how far it may.
+- Each side is judged on its own, with what open instructions hold counted as if they filled. A trade that would take a side past the cap, or further past it, is refused by `position_within_limit`, an instruction by `instruction_fits_under_limit`. The figures are how far that side would reach and how far it may.
 - An instruction holds its room until it is cancelled, rejected or filled, or until its `valid_until` passes: the room rule reads the act's decision time (`decided_at`, passed down as `now`), so time passing frees the room by itself, and a preview is judged at the instant it is asked. Its lapse still has to be recorded: `lapse_overdue_instructions` records every lapse in a book in one act (CLI `lapse-instructions`, MCP tool of the same name), and the demo profile runs it every minute for books with something overdue (`glasshouse/sweep.py`).
 - A book can require approval (`require_approval`). An instruction there is approved or rejected by someone who holds `MayApprove` in the book and did not place it. The approval is recorded; it is not enforced on the market.
 - A fill the market reports is recorded by a reconciling service (`MayRecordFills`, CLI `record-fill`). It books the trade and reduces what the instruction holds, and is booked even when it breaks a rule, with each breach recorded in the same act: `limit` (only when it takes a side past the cap or further past it, not when it uses room its instruction already held), `unapproved`, `after_end`, `price`, `overfill`. `GET /breaches` and the Positions screen list the unanswered ones; `answer-breach` answers one (`MayAnswerBreach`, never the trader who placed the instruction). An answer is a decision, not its execution: an `unwind` or `cap_raised` answer leaves the breach off the unanswered list whether or not the unwind or the new cap has happened, so the list is "breaches nobody has looked at", never "breaches resolved". Following a decision through to the act that carries it out is not built yet.
@@ -190,4 +215,4 @@ The answer is computed by replaying the ledger's history up to that instant thro
 - Read at the present, it matches the live tables whenever the projector has caught up with the ledger. If the projector is behind, the as-of read is the more recent of the two.
 - It shows the past as today's code reads it. If the way positions are computed ever changes, an old moment will be recomputed the new way.
 
-Each as-of request replays the whole history, and the work grows with the number of delivery hours as well as the number of transitions. That is fine for the demo book and has not been measured on a large one.
+Each as-of request replays the whole history, and the work grows with the number of delivery periods as well as the number of transitions. That is fine for the demo book and has not been measured on a large one.

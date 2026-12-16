@@ -54,6 +54,7 @@ def test_every_price_and_mark_names_its_currency(app: TestClient) -> None:
     assert {t["trade"]: t["currency"] for t in trades if t["book"] == GB_BOOK} == {
         "G-001": "GBP",
         "G-002": "GBP",
+        "G-003": "GBP",
     }
     # A mark states its own currency, and it is its trade's.
     traded_in = {t["trade"]: t["currency"] for t in trades}
@@ -72,12 +73,12 @@ def test_totals_are_one_per_currency_and_the_german_figures_stand(app: TestClien
     # 287.5 EUR is the German total from before currencies, to the cent;
     # the two fills of the seed's Thursday (hours 22-24, marked against
     # the corrected curve) add 69 and 34.
-    assert totals == {"EUR": (8, "390.5"), "GBP": (2, "140")}
+    assert totals == {"EUR": (8, "390.5"), "GBP": (3, "153.50")}
     assert [v["currency"] for v in overview["valuations"]] == ["EUR", "GBP"]
     assert "8 trades valued in EUR" in page
-    assert "2 trades valued in GBP" in page
+    assert "3 trades valued in GBP" in page
     # No figure anywhere adds the two.
-    assert "427.5" not in page
+    assert "544" not in page
 
 
 def test_curves_say_what_their_prices_are_in(app: TestClient) -> None:
@@ -125,11 +126,12 @@ def test_an_agent_is_told_the_currency_of_every_price(seeded: GlasshouseClient) 
         engine.dispose()
     assert markets == {
         "result": [
-            {"market": "de-power", "currency": "EUR"},
-            {"market": GB_MARKET, "currency": "GBP"},
+            {"market": "de-power", "currency": "EUR", "delivery_minutes": 60},
+            {"market": GB_MARKET, "currency": "GBP", "delivery_minutes": 30},
         ]
     }
     assert [(t["trade"], t["price"], t["currency"]) for t in trades["result"]] == [
         ("G-001", "66", "GBP"),
         ("G-002", "80", "GBP"),
+        ("G-003", "75", "GBP"),
     ]

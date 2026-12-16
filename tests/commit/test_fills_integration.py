@@ -80,7 +80,7 @@ def ledger() -> GlasshouseClient:
     grants: list[object] = [
         models.EstablishLedgerRequest(login_role=login_role()),
         models.EstablishOrganisationRequest(org=ORG),
-        models.DeclareMarketRequest(org=ORG, market=MARKET, currency="EUR"),
+        models.DeclareMarketRequest(org=ORG, market=MARKET, currency="EUR", minutes=Decimal(60)),
         models.GrantLimitAuthorityRequest(principal="risk", org=ORG),
         models.GrantFillAuthorityRequest(principal="recon", org=ORG),
         models.GrantBreachAuthorityRequest(principal="risk", org=ORG),
@@ -247,7 +247,7 @@ def test_a_book_over_its_cap_goes_no_further_past_it_on_either_side(
 
     # Further out: refused, by trade or by instruction.
     further = refused(ledger, capture("breached", "B-UP", "buy", "1"), "trader")
-    assert further.rule == "hour_within_limit"
+    assert further.rule == "position_within_limit"
     assert further.compared is not None
     assert (wire_text(further.compared.left), wire_text(further.compared.right)) == (
         "131 MW",
@@ -260,8 +260,8 @@ def test_a_book_over_its_cap_goes_no_further_past_it_on_either_side(
     # the bought side comes back: +120 to -120 and +120 to -110 are both
     # refused, by trade or by an instruction to sell counted as if it
     # filled. +120 to -100 reaches the cap exactly.
-    assert asked(capture("breached", "B-FLIP", "sell", "240")) == "hour_within_limit"
-    assert asked(capture("breached", "B-CROSS", "sell", "230")) == "hour_within_limit"
+    assert asked(capture("breached", "B-FLIP", "sell", "240")) == "position_within_limit"
+    assert asked(capture("breached", "B-CROSS", "sell", "230")) == "position_within_limit"
     assert asked(capture("breached", "B-CAP", "sell", "220")) == "admissible"
     # (An instruction cannot be asked about: placing one reads the clock,
     # and `explain` has none. A refusal records nothing either.)
@@ -275,7 +275,7 @@ def test_a_book_over_its_cap_goes_no_further_past_it_on_either_side(
     committed(ledger, capture("breached", "B-DOWN", "sell", "50"), "trader")
     # Past flat and out the other side: -150 against the cap of 100.
     assert refused(ledger, capture("breached", "B-OVER", "sell", "220"), "trader").rule == (
-        "hour_within_limit"
+        "position_within_limit"
     )
 
 

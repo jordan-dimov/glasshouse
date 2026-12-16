@@ -89,15 +89,15 @@ Migrations are forward-only, so rolling back rebuilds the schema at the old vers
 
 A backup counts only once it has been restored, compared and run. All of this happens **before** any live service changes.
 
-**A plain `pg_restore` of the whole dump is not enough.** The dump carries TimescaleDB's own catalogue, which fits only the version that wrote it. On 13/12/2026 a dump from Render (TimescaleDB 2.23.0) restored into 2.30.1 printed errors, brought the ledger back whole and left `position_hour`, the one hypertable, empty. Compare the two versions first, with `SELECT installed_version, default_version FROM pg_available_extensions WHERE name = 'timescaledb'` on each side (an empty database has only the second). The steps below do not need them to match: they bring back only what cannot be rebuilt (the ledger and the curve prices) and let Glasshouse rebuild the rest. Followed as written on 14/12/2026 between those same two versions: 144 rows in six tables, none different.
+**A plain `pg_restore` of the whole dump is not enough.** The dump carries TimescaleDB's own catalogue, which fits only the version that wrote it. On 13/12/2026 a dump from Render (TimescaleDB 2.23.0) restored into 2.30.1 printed errors, brought the ledger back whole and left the one hypertable (then `position_hour`, now `position_period`) empty. Compare the two versions first, with `SELECT installed_version, default_version FROM pg_available_extensions WHERE name = 'timescaledb'` on each side (an empty database has only the second). The steps below do not need them to match: they bring back only what cannot be rebuilt (the ledger and the curve prices) and let Glasshouse rebuild the rest. Followed as written on 14/12/2026 between those same two versions: 144 rows in six tables, none different.
 
-**1. Take the dump and the rows to compare it with**, while nobody is writing:
+**1. Take the dump and the rows to compare it with**, while nobody is writing. The table names are the live release's: one from before delivery periods ([#116](https://github.com/jordan-dimov/glasshouse/issues/116)) has `position_hour` and `market_currency` in place of `position_period` and `declared_market`:
 
 ```sh
 export PGTZ=UTC
 rows() {  # rows <database url> <directory>
   mkdir -p "$2"
-  for t in blotter_trade trade_terms_version position_hour trade_valuation market_currency curve_payload_period; do
+  for t in blotter_trade trade_terms_version position_period trade_valuation declared_market curve_payload_period; do
     psql "$1" -v ON_ERROR_STOP=1 -qc "COPY (SELECT * FROM $t ORDER BY $t::text) TO STDOUT" > "$2/$t" || return 1
   done
 }

@@ -59,13 +59,14 @@ from glasshouse.commit.morpholog_client.models import (
     BusinessDateClaim,
     CorrectCurveRequest,
     CurveRegisteredClaim,
+    MarketPeriodClaim,
     OfficialCurveClaim,
     RegisterCurveRequest,
     TradeCapturedClaim,
     TradeTermsClaim,
 )
 from glasshouse.compute.amendment import amendment_request
-from glasshouse.compute.curves import HourlyCurve
+from glasshouse.compute.curves import PriceCurve
 from glasshouse.compute.store import CurveStore
 from glasshouse.compute.terms import terms_in_force_on
 from glasshouse.compute.valuation import mark_to_market
@@ -88,8 +89,9 @@ def register_curve_version(
     market: str,
     as_of: dt.date,
     version: str,
-    curve: HourlyCurve,
+    curve: PriceCurve,
 ) -> Outcome:
+    _check_period(morpholog, org=org, market=market, curve=curve)
     store.save(org=org, version=version, curve=curve)
     return _propose_anchored(
         morpholog,
@@ -113,8 +115,9 @@ def correct_curve_version(
     as_of: dt.date,
     prior_version: str,
     new_version: str,
-    curve: HourlyCurve,
+    curve: PriceCurve,
 ) -> Outcome:
+    _check_period(morpholog, org=org, market=market, curve=curve)
     store.save(org=org, version=new_version, curve=curve)
     return _propose_anchored(
         morpholog,
@@ -210,7 +213,7 @@ def correct_and_remark(
     as_of: dt.date,
     prior_version: str,
     new_version: str,
-    curve: HourlyCurve,
+    curve: PriceCurve,
 ) -> AtomicCommitted | AtomicRejected:
     """Correct a curve version and re-mark every trade captured on its
     market against the correction, as one decision. Each act carries its
@@ -229,6 +232,7 @@ def correct_and_remark(
     is skipped and logged, since the ledger's own rule says it is not
     valuable as of that date, and refusing the whole correction would
     punish it for a trade booked after the curve's date."""
+    _check_period(morpholog, org=org, market=market, curve=curve)
     # A correction re-marks only on the business date: marks are struck
     # against that day's curve, so correcting another day's prices leaves
     # today's marks where they are (and that day's marks as history).
@@ -366,9 +370,29 @@ def amend_and_remark(
     )
 
 
+def delivery_minutes(morpholog: GlasshouseClient, *, org: str, market: str) -> int | None:
+    """How long one delivery period is in a market, in minutes, or `None`
+    for a market nobody has declared."""
+    declared = morpholog.read(MarketPeriodClaim, where={"org": org, "market": market})
+    return int(declared[0].minutes) if declared else None
+
+
+def _check_period(morpholog: GlasshouseClient, *, org: str, market: str, curve: PriceCurve) -> None:
+    """Refuse a curve whose prices are not per delivery period of its
+    market. The ledger holds only the curve's hash, so it cannot see this
+    itself; let in, such a curve could value nothing. An undeclared
+    market is left to the ledger, which refuses it by name."""
+    declared = delivery_minutes(morpholog, org=org, market=market)
+    if declared is not None and declared != curve.minutes:
+        raise MarkingError(
+            f"market {market!r} in {org} trades in periods of {declared} minutes, and this "
+            f"curve has a price for every {curve.minutes}"
+        )
+
+
 def _anchored_curve(
     morpholog: GlasshouseClient, store: CurveStore, *, org: str, version: str
-) -> HourlyCurve:
+) -> PriceCurve:
     """The stored prices of a curve version, re-hashed against the hash
     the ledger admitted for it (`glasshouse verify` in miniature, on the
     read path where it is nearly free); a mismatch is a named refusal
@@ -377,7 +401,10 @@ def _anchored_curve(
         morpholog.read(CurveRegisteredClaim, where={"org": org, "version": version}),
         f"registration of curve version {version!r}",
     )
-    curve = store.load(org=org, version=version)
+    minutes = delivery_minutes(morpholog, org=org, market=registered.market)
+    if minutes is None:
+        raise MarkingError(f"market {registered.market!r} in {org} has no delivery period")
+    curve = store.load(org=org, version=version, minutes=minutes)
     if curve.payload_hash() != registered.payload_hash:
         raise MarkingError(
             f"payload for curve version {version!r} does not match its admitted "
@@ -387,7 +414,7 @@ def _anchored_curve(
     return curve
 
 
-def _mtm(captured: TradeCapturedClaim, terms: TradeTermsClaim, curve: HourlyCurve) -> Decimal:
+def _mtm(captured: TradeCapturedClaim, terms: TradeTermsClaim, curve: PriceCurve) -> Decimal:
     return mark_to_market(
         direction=captured.direction,
         quantity_mw=terms.quantity,  # declared Decimal[MW]; bare amount on the wire

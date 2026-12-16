@@ -75,6 +75,8 @@ If `MODEL_HASH` did not move, the deploy is the ordinary one. If it did, follow 
 
 **Currency is a fact, not a unit.** A Morpholog unit is fixed where a field is declared, so one field cannot be euros on one row and pounds on the next. A market declares its currency once, and `admit_valuation` looks it up.
 
+**The length of a delivery period is a fact.** A market declares it once, in minutes (`MarketPeriod`: 60, 30 or 15). It is a number rather than a duration, because an invariant that does arithmetic on time leaves the compiled route, and it is its own fact so that each claim says one thing. Whether an instant starts a period is arithmetic (`starts_a_period`: minutes since 1970, remainder nought). It is not a lookup in a grid of periods: `periods(...)` takes a step written in the rule file, so it would need one branch per length, and a year of half-hours is 17,568 points, past the size the strict check allows.
+
 **Power and energy.** There are no compound units. A mandate's energy is `(quantity / 1 MW) * hours * 1 MWh`.
 
 **Position limits.** [DESIGN.md](../DESIGN.md) section 14 says what the limit means and what it does not promise. Five points about how it is written:
@@ -82,7 +84,7 @@ If `MODEL_HASH` did not move, the deploy is the ordinary one. If it did, follow 
 - It is checked where the book can change, at the starts and ends of trades and instructions, not hour by hour. Between two such points the position does not change, so this caps the MW at every instant, whatever the length of the delivery periods.
 - Terms are looked up by organisation (`org_terms_in_force_on`), not through the generated selector. The generated one reads every organisation's trades, which made unrelated organisations collide and retry about seven times as often.
 - Each side is one comparison, so that a refusal reports its two figures: how far the side would reach, and how far it may.
-- `tests/commit/test_limit_differential_integration.py` compares the rule with a separate calculation that checks every hour.
+- `tests/commit/test_limit_differential_integration.py` compares the rule with a separate calculation that checks every half-hour.
 
 **Time.** Only an act can read the clock (`decided_at`); a definition takes the time as an argument. An instruction past its `valid_until` therefore stops holding room by itself. Recording its lapse is bookkeeping.
 
@@ -147,7 +149,3 @@ For many organisations writing at once, use `scripts/classroom_load.py`. Twenty 
 | Packs about one trade that prove nothing is missing ([morpholog#380](https://github.com/jordan-dimov/morpholog/issues/380)) | Upstream, for [#83](https://github.com/jordan-dimov/glasshouse/issues/83) |
 | A list of rows in one act | Valuing a whole book at once. On 14/12/2026, 300 marks took 0.5 s as rows in one act and 4.2 s as 300 acts decided together. Not for imports, where each row is its own decision, nor for curve prices, which stay outside the ledger under their hash. |
 | Units that combine, such as pence per therm ([morpholog#637](https://github.com/jordan-dimov/morpholog/issues/637)) | Upstream, for [#137](https://github.com/jordan-dimov/glasshouse/issues/137) |
-
-## Open question
-
-**Is a position limit a cap on MW at every instant, or on MWh over a delivery period?** Today it is MW at every instant, the stricter of the two. [#116](https://github.com/jordan-dimov/glasshouse/issues/116) needs the answer.

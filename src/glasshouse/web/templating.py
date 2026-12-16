@@ -61,13 +61,13 @@ def _ago(instant: dt.datetime | None, *, now: dt.datetime | None = None) -> str:
 # is a gloss, never a replacement, and a rule not listed here simply has
 # none.
 RULES_IN_PLAIN_WORDS = {
-    "hour_within_limit": (
+    "position_within_limit": (
         "Counting the instructions already open as if they filled, this would take the book "
-        "further past its position limit on one side in that hour."
+        "further past its position limit on one side at that time."
     ),
     "instruction_fits_under_limit": (
         "Counting the trades booked and the instructions already open as if they filled, this "
-        "would take the book further past its position limit on one side in that hour."
+        "would take the book further past its position limit on one side at that time."
     ),
     "may_instruct": "This name is not allowed to place or cancel instructions in that book.",
     "may_approve": "This name is not allowed to approve instructions in that book.",
@@ -105,7 +105,10 @@ RULES_IN_PLAIN_WORDS = {
     "curve_version_is_new": "A curve version with this name already exists.",
     "no_official_curve_yet": "That market already has prices for that day. Correct them instead.",
     "delivery_is_forward": "Delivery must end after it starts.",
-    "delivery_is_whole_hours": "Delivery must start and end on the hour.",
+    "delivery_is_whole_periods": (
+        "Delivery must start and end where a delivery period of that market does: on the hour, "
+        "and also at half past, or every quarter of an hour, where the market trades in those."
+    ),
     "delivery_is_at_most_a_year": "Delivery can last at most a year.",
     "actor_is_not_an_agent": (
         "This name is an agent. An agent does not do this; it trades only under a mandate."

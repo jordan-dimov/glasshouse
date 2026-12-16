@@ -16,7 +16,7 @@ from fastapi.testclient import TestClient
 
 from glasshouse.api.app import create_app
 from glasshouse.commit import MODEL_FILE, Committed, GlasshouseClient
-from glasshouse.compute.curves import HourlyCurve
+from glasshouse.compute.curves import PriceCurve
 from glasshouse.compute.marking import correct_curve_version
 from glasshouse.compute.store import CurveStore
 from glasshouse.seed import CURVE_V1, CURVE_V2, ORG
@@ -101,8 +101,8 @@ def test_the_sample_shows_an_acceptance_a_refusal_and_a_mistake(ui: TestClient) 
     assert preview.status_code == 200
     assert "2 would be accepted, 1 would be refused, 1 could not be read" in preview.text
     # The refusal is said in plain words, with the rule's own line kept.
-    assert "further past its position limit on one side in that hour." in preview.text
-    assert "hour_within_limit:" in preview.text
+    assert "further past its position limit on one side at that time." in preview.text
+    assert "position_within_limit:" in preview.text
     assert "Nothing has been recorded" in preview.text
     assert after == before
     # The file offered for download is the one previewed.
@@ -175,7 +175,7 @@ def test_a_refused_curve_commit_does_not_consume_the_version_id(
 
     # The proper correction path now reuses the id with corrected bytes.
     day = dt.datetime(2026, 7, 1, tzinfo=dt.UTC)
-    corrected = HourlyCurve(
+    corrected = PriceCurve(
         tuple((day + dt.timedelta(hours=h), Decimal(str(90 + h))) for h in range(24))
     )
     client_direct = GlasshouseClient(str(MODEL_FILE), DB, binary=str(BINARY))

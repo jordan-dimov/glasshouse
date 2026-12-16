@@ -42,8 +42,8 @@ from glasshouse.commit import GlasshouseClient, MorphologError
 from glasshouse.projections.projector import replay
 from glasshouse.projections.tables import (
     blotter_trade,
-    market_currency,
-    position_hour,
+    declared_market,
+    position_period,
     trade_valuation,
 )
 
@@ -150,18 +150,23 @@ def snapshot(
     replayed = replay(client, until=at)
     # A trade's price is in its market's currency, joined here from the
     # markets declared by then, as the live query joins the table.
-    currencies = {
-        (row["org"], row["market"]): row["currency"]
-        for row in _dicts(market_currency, replayed.tables["market_currency"])
+    # A position's delivery period is as long as its market's, joined the
+    # same way.
+    markets = {
+        (row["org"], row["market"]): row
+        for row in _dicts(declared_market, replayed.tables["declared_market"])
     }
     return Snapshot(
         at=at,
         transitions=replayed.transitions,
         trades=[
-            row | {"currency": currencies[row["org"], row["market"]]}
+            row | {"currency": markets[row["org"], row["market"]]["currency"]}
             for row in _dicts(blotter_trade, replayed.tables["blotter_trade"])
         ],
-        positions=_dicts(position_hour, replayed.tables["position_hour"]),
+        positions=[
+            row | {"delivery_minutes": markets[row["org"], row["market"]]["delivery_minutes"]}
+            for row in _dicts(position_period, replayed.tables["position_period"])
+        ],
         valuations=_dicts(trade_valuation, replayed.tables["trade_valuation"]),
     )
 

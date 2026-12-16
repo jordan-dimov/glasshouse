@@ -280,7 +280,7 @@ def test_the_book_cap_still_binds_a_mandated_trade(ledger: GlasshouseClient) -> 
     outcomes = [
         ledger.submit(trade(ALGO_MANDATE, hour=noon, quantity="2"), actor=ALGO) for _ in range(3)
     ]
-    assert getattr(outcomes[-1], "rule", None) == "hour_within_limit"
+    assert getattr(outcomes[-1], "rule", None) == "position_within_limit"
 
 
 def test_an_earlier_trade_date_does_not_take_a_mandated_trade_past_the_cap(
@@ -311,7 +311,7 @@ def test_an_earlier_trade_date_does_not_take_a_mandated_trade_past_the_cap(
         "alice",
     )
     outcome = refused(ledger, trade(name, hour=hour, quantity="2"), ALGO)
-    assert outcome.rule == "hour_within_limit"
+    assert outcome.rule == "position_within_limit"
 
 
 def test_a_person_may_amend_an_agents_trade_and_the_mandate_keeps_its_figure(
@@ -349,7 +349,7 @@ def test_a_person_may_amend_an_agents_trade_and_the_mandate_keeps_its_figure(
     # (and `actor_is_not_an_agent` stands behind that).
     assert refused(ledger, amend(up, "1", 1), ALGO).rule == "may_amend_trade"
     # A person is held to the book's cap: 30 MW is past spec-de's 25.
-    assert refused(ledger, amend(up, "30", 1), "alice").rule == "hour_within_limit"
+    assert refused(ledger, amend(up, "30", 1), "alice").rule == "position_within_limit"
     # And may go past the mandate: 5 MW an order (2 allowed) for two hours,
     # 10 MWh (6 in all), a price of 200 (150 at most). Or cut a trade back
     # to 0.5 MWh.

@@ -166,7 +166,9 @@ def _filler(database_url: str, orgs: list[str], max_attempts: int) -> Tally:
         try:
             for grant in (
                 models.EstablishOrganisationRequest(org=org),
-                models.DeclareMarketRequest(org=org, market="de-power", currency="EUR"),
+                models.DeclareMarketRequest(
+                    org=org, market="de-power", currency="EUR", minutes=Decimal(60)
+                ),
                 models.GrantCaptureAuthorityRequest(principal=actor, org=org, book=BOOK),
             ):
                 _retrying(
@@ -197,7 +199,9 @@ def _story(database_url: str, org: str, trades: int, max_attempts: int) -> Tally
     try:
         for request in (
             models.EstablishOrganisationRequest(org=org),
-            models.DeclareMarketRequest(org=org, market="de-power", currency="EUR"),
+            models.DeclareMarketRequest(
+                org=org, market="de-power", currency="EUR", minutes=Decimal(60)
+            ),
             models.GrantCaptureAuthorityRequest(principal=trader, org=org, book=BOOK),
             models.GrantCurveAuthorityRequest(principal=curator, org=org, market=MARKET),
             models.GrantValuationAuthorityRequest(principal=risk, org=org, book=BOOK),
@@ -397,9 +401,10 @@ def _binary_version(client: GlasshouseClient) -> str:
 
 
 # One grant of grant authority to the organisation's delegate (admitted
-# by establish_organisation), one capture grant, and ten captures (TradeCaptured plus
+# by establish_organisation), a market (its currency and its delivery
+# period), one capture grant, and ten captures (TradeCaptured plus
 # TradeTerms each) per filler organisation.
-CLAIMS_PER_FILLER = 1 + 1 + 10 * 2
+CLAIMS_PER_FILLER = 1 + 2 + 1 + 10 * 2
 
 
 def _warm(_: int) -> None:

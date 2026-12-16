@@ -34,7 +34,7 @@ from glasshouse.commit import (
     one_moment,
 )
 from glasshouse.commit.morpholog_client.envelopes import AtomicCommitted
-from glasshouse.compute.curves import HourlyCurve
+from glasshouse.compute.curves import PriceCurve
 from glasshouse.compute.marking import (
     MarkingError,
     business_date_of,
@@ -63,11 +63,11 @@ DAY_ONE = dt.datetime(2026, 7, 1, tzinfo=dt.UTC)
 DAY_TWO = dt.datetime(2026, 7, 2, tzinfo=dt.UTC)
 
 
-def _day_curve(day: dt.datetime, base: int = 80) -> HourlyCurve:
+def _day_curve(day: dt.datetime, base: int = 80) -> PriceCurve:
     """The curve published on `day`: prices for both delivery days, so a
     later day's curve still prices the trade (and prices it differently)."""
     shift = (day - DAY_ONE).days * 5
-    return HourlyCurve(
+    return PriceCurve(
         tuple((DAY_ONE + dt.timedelta(hours=h), Decimal(str(base + shift + h))) for h in range(48))
     )
 
@@ -88,7 +88,7 @@ def _desk(client: GlasshouseClient, store: CurveStore, org: str) -> None:
     its second day. No business date yet."""
     for grant in (
         models.EstablishOrganisationRequest(org=org),
-        models.DeclareMarketRequest(org=org, market=MARKET, currency="EUR"),
+        models.DeclareMarketRequest(org=org, market=MARKET, currency="EUR", minutes=Decimal(60)),
         models.GrantCaptureAuthorityRequest(principal="alice", org=org, book=BOOK),
         models.GrantCurveAuthorityRequest(principal="carol", org=org, market=MARKET),
         models.GrantValuationAuthorityRequest(principal="risk-engine", org=org, book=BOOK),
@@ -407,7 +407,11 @@ def test_a_trade_that_cannot_be_valued_is_counted_not_dropped(
     _desk(client, store, org)
     _second_trade(client, org)
     committed(
-        client, models.DeclareMarketRequest(org=org, market="fr-power", currency="EUR"), "bootstrap"
+        client,
+        models.DeclareMarketRequest(
+            org=org, market="fr-power", currency="EUR", minutes=Decimal(60)
+        ),
+        "bootstrap",
     )
     for trade, market, trade_date in (
         ("NO-CURVE", "fr-power", TRADE_DATE),

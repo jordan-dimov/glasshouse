@@ -20,7 +20,7 @@ from typing import Literal
 
 from glasshouse.api.schemas import CurveDiff, CurveDiffPeriod, CurveVersion, VersionMark
 from glasshouse.commit import GlasshouseClient, models
-from glasshouse.compute.curves import HourlyCurve
+from glasshouse.compute.curves import CurveError, PriceCurve
 from glasshouse.compute.store import CurveStore, StoreError
 
 _PREDICATES = (
@@ -29,6 +29,7 @@ _PREDICATES = (
     "CurveSupersedes",
     "TradeValued",
     "MarketCurrency",
+    "MarketPeriod",
 )
 
 
@@ -51,7 +52,7 @@ class CurveIntegrityError(RuntimeError):
 
 
 class _Snapshot:
-    """The five curve-relevant predicates decoded from ONE named read -
+    """The six curve-relevant predicates decoded from ONE named read -
     one ledger snapshot, whatever commits mid-render."""
 
     def __init__(self, client: GlasshouseClient) -> None:
@@ -77,6 +78,14 @@ class _Snapshot:
                 models.MarketCurrencyClaim.from_named(row.args)
                 for row in rows
                 if row.predicate == "MarketCurrency"
+            )
+        }
+        self.minutes = {
+            (claim.org, claim.market): int(claim.minutes)
+            for claim in (
+                models.MarketPeriodClaim.from_named(row.args)
+                for row in rows
+                if row.predicate == "MarketPeriod"
             )
         }
         self.valued = [
@@ -112,13 +121,16 @@ def list_curve_versions(
     marks = [m for m in snapshot.valued if m.org == org]
 
     versions = []
+    minutes = snapshot.minutes[org, market] if registered else 0
     for claim in sorted(registered, key=lambda c: c.version):
         verdict: Literal["ok", "mismatch", "missing"]
         try:
-            stored = store.load(org=org, version=claim.version)
+            stored = store.load(org=org, version=claim.version, minutes=minutes)
             verdict = "ok" if stored.payload_hash() == claim.payload_hash else "mismatch"
         except StoreError:
             verdict = "missing"
+        except CurveError:
+            verdict = "mismatch"
         struck = [m for m in marks if m.curve_version == claim.version]
         status: Literal["official", "superseded", "registered"]
         if claim.version in official:
@@ -132,6 +144,7 @@ def list_curve_versions(
                 version=claim.version,
                 as_of=claim.as_of,
                 currency=snapshot.currencies[org, market],
+                delivery_minutes=minutes,
                 status=status,
                 payload_hash=claim.payload_hash,
                 payload=verdict,
@@ -144,9 +157,9 @@ def list_curve_versions(
     return versions
 
 
-def _diff_periods(base: HourlyCurve, compare: HourlyCurve) -> list[CurveDiffPeriod]:
-    """Period-by-period price comparison. Curves are hour-aligned by
-    construction, so alignment is `period_start` equality; a period
+def _diff_periods(base: PriceCurve, compare: PriceCurve) -> list[CurveDiffPeriod]:
+    """Period-by-period price comparison. Both are in the market's delivery
+    periods, so alignment is `period_start` equality; a period
     absent from one side carries no delta (the function stays total even
     though the comparability rule keeps same-date curves together)."""
     base_prices: dict[dt.datetime, Decimal] = dict(base.periods)
@@ -199,13 +212,18 @@ def curve_diff(
             "different business dates; a correction comparison needs one date"
         )
     try:
-        base_curve = store.load(org=org, version=base)
-        compare_curve = store.load(org=org, version=compare)
+        base_curve = store.load(org=org, version=base, minutes=snapshot.minutes[org, market])
+        compare_curve = store.load(org=org, version=compare, minutes=snapshot.minutes[org, market])
     except StoreError as absent:
         raise CurveIntegrityError(
             f"a registered payload is missing for {org}/{market}: {absent}. "
             "The app schema disagrees with the ledger; run glasshouse verify."
         ) from absent
+    except CurveError as malformed:
+        raise CurveIntegrityError(
+            f"a registered payload is not a curve of {org}/{market}: {malformed}. "
+            "The app schema disagrees with the ledger; run glasshouse verify."
+        ) from malformed
     marks = [m for m in snapshot.valued if m.org == org and m.curve_version in (base, compare)]
     return CurveDiff(
         org=org,

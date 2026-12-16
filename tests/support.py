@@ -49,6 +49,7 @@ from glasshouse.commit.morpholog_client import MODEL_HASH, MORPHOLOG_VERSION, PR
 from glasshouse.commit.morpholog_client.adapter import Request
 from glasshouse.compute.store import CurveStore, engine_url
 from glasshouse.compute.store import metadata as payload_metadata
+from glasshouse.projections.tables import RETIRED
 from glasshouse.projections.tables import metadata as projection_metadata
 from glasshouse.seed import seed_demo
 
@@ -101,6 +102,8 @@ def provision(database_url: str = DB) -> sa.Engine:
         connection.execute(sa.text("DROP SCHEMA IF EXISTS morpholog_views CASCADE"))
         payload_metadata.drop_all(connection)
         projection_metadata.drop_all(connection)
+        for table in RETIRED:
+            connection.execute(sa.text(f"DROP TABLE IF EXISTS {table}"))
         connection.execute(sa.text("DROP TABLE IF EXISTS alembic_version"))
     config = Config(str(ROOT / "alembic.ini"))
     config.set_main_option("sqlalchemy.url", engine_url(database_url))

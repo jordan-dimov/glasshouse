@@ -8,7 +8,7 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from glasshouse.compute.curves import HourlyCurve
+from glasshouse.compute.curves import PriceCurve
 from glasshouse.compute.valuation import ValuationError, mark_to_market
 
 T0 = dt.datetime(2026, 7, 1, tzinfo=dt.UTC)
@@ -21,8 +21,8 @@ quantities = st.decimals(
 )
 
 
-def curve_of(price_list: list[Decimal], start: dt.datetime = T0) -> HourlyCurve:
-    return HourlyCurve(tuple((start + dt.timedelta(hours=i), p) for i, p in enumerate(price_list)))
+def curve_of(price_list: list[Decimal], start: dt.datetime = T0) -> PriceCurve:
+    return PriceCurve(tuple((start + dt.timedelta(hours=i), p) for i, p in enumerate(price_list)))
 
 
 def test_a_worked_example_by_hand() -> None:
@@ -148,11 +148,61 @@ def test_each_dishonest_input_is_refused_by_name() -> None:
     end = T0 + dt.timedelta(hours=3)
     with pytest.raises(ValuationError, match="timezone-aware"):
         mark(T0.replace(tzinfo=None), end)
-    with pytest.raises(ValuationError, match="start is not hour-aligned"):
+    with pytest.raises(ValuationError, match="start is not where a 60-minute period"):
         mark(T0 + dt.timedelta(minutes=30), end)
-    with pytest.raises(ValuationError, match="end is not hour-aligned"):
+    with pytest.raises(ValuationError, match="end is not where a 60-minute period"):
         mark(T0, T0 + dt.timedelta(hours=2, minutes=30))
     with pytest.raises(ValuationError, match="end must follow"):
         mark(T0, T0)
     with pytest.raises(ValuationError, match="end must follow"):
         mark(T0, T0 - dt.timedelta(hours=1))
+
+
+@pytest.mark.parametrize("minutes", [30, 15])
+@given(
+    strike=prices,
+    curve_prices=st.lists(prices, min_size=1, max_size=24),
+    quantity=quantities,
+)
+def test_shorter_periods_at_the_same_prices_are_worth_the_same(
+    minutes: int, strike: Decimal, curve_prices: list[Decimal], quantity: Decimal
+) -> None:
+    # A price is per MWh, so cutting each hour into halves or quarters at
+    # the hour's own price changes nothing. Counting each of them as an
+    # hour would double or quadruple the value.
+    end = T0 + dt.timedelta(hours=len(curve_prices))
+    per_hour = 60 // minutes
+    finer = PriceCurve(
+        tuple(
+            (T0 + n * dt.timedelta(minutes=minutes), curve_prices[n // per_hour])
+            for n in range(len(curve_prices) * per_hour)
+        ),
+        minutes,
+    )
+    hourly, shorter = (
+        mark_to_market(
+            direction="buy",
+            quantity_mw=quantity,
+            price=strike,
+            delivery_start=T0,
+            delivery_end=end,
+            curve=curve,
+        )
+        for curve in (curve_of(curve_prices), finer)
+    )
+    assert shorter == hourly
+
+
+def test_one_half_hour_by_hand() -> None:
+    # 6 MW for half an hour is 3 MWh, bought 2.50 under the curve: 7.50.
+    value = mark_to_market(
+        direction="buy",
+        quantity_mw=Decimal("6"),
+        price=Decimal("75"),
+        delivery_start=T0 + dt.timedelta(minutes=30),
+        delivery_end=T0 + dt.timedelta(hours=1),
+        curve=PriceCurve(
+            ((T0, Decimal("70")), (T0 + dt.timedelta(minutes=30), Decimal("77.5"))), 30
+        ),
+    )
+    assert value == Decimal("7.50")

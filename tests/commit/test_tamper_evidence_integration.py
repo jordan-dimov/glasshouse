@@ -9,6 +9,7 @@ Same gating and provisioning contract as the other integration legs.
 """
 
 import json
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
@@ -41,7 +42,9 @@ def anchored() -> GlasshouseClient:
     for request in (
         models.EstablishLedgerRequest(login_role=login_role()),
         models.EstablishOrganisationRequest(org=ORG),
-        models.DeclareMarketRequest(org=ORG, market="de-power", currency="EUR"),
+        models.DeclareMarketRequest(
+            org=ORG, market="de-power", currency="EUR", minutes=Decimal(60)
+        ),
         models.GrantCaptureAuthorityRequest(principal="alice", org=ORG, book=BOOK),
     ):
         assert isinstance(client.submit(request, actor="bootstrap"), Committed)

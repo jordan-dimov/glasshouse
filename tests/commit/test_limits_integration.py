@@ -1,10 +1,9 @@
-"""The per-hour position limit against the real binary: a book's cap on
-its net position holds in every delivery hour a trade touches, computed
-from the trade's own window (`periods(delivery_start, delivery_end,
-duration(PT1H))`, morpholog#563, v0.0.16). What is proved here is the
-gate's arithmetic and its refusal: the sum over the book's terms in
-force, signed by direction, plus the proposal, within the cap either way
-round, hour by hour, with the refusal naming the hour; alignment and the
+"""The position limit against the real binary: a book's cap on its net
+position holds at every instant a trade delivers, checked where the book
+changes. What is proved here is the gate's arithmetic and its refusal:
+the sum over the book's terms in force, signed by direction, plus the
+proposal, within the cap either way round, with the refusal naming the
+time it breaks from; alignment to the market's delivery periods and the
 window bound; an uncapped book trading freely; a changed cap taking
 effect; and the same gate on an amendment, the amended trade's own prior
 terms left out of the sum.
@@ -67,7 +66,9 @@ def ledger() -> GlasshouseClient:
     for grant in (
         models.EstablishLedgerRequest(login_role=login_role()),
         models.EstablishOrganisationRequest(org=ORG),
-        models.DeclareMarketRequest(org=ORG, market="de-power", currency="EUR"),
+        models.DeclareMarketRequest(
+            org=ORG, market="de-power", currency="EUR", minutes=Decimal(60)
+        ),
         models.GrantCaptureAuthorityRequest(principal="alice", org=ORG, book=CAPPED),
         models.GrantCaptureAuthorityRequest(principal="alice", org=ORG, book=UNCAPPED),
         models.GrantLimitAuthorityRequest(principal="risk", org=ORG),
@@ -116,7 +117,7 @@ def test_the_cap_holds_in_every_hour_then_changes_then_caps_the_amendment(
         _capture("L-002", "buy", "5", 10, 14), actor="alice", explain_on_reject=True
     )
     refused = _refusal(over)
-    assert refused.rule == "hour_within_limit"
+    assert refused.rule == "position_within_limit"
     assert refused.compared is not None
     assert (refused.compared.left, refused.compared.op, refused.compared.right) == (
         values.Quantity(Decimal("13"), "MW"),
@@ -125,7 +126,7 @@ def test_the_cap_holds_in_every_hour_then_changes_then_caps_the_amendment(
     )
     assert {b.var: b.value for b in refused.witness}["h"] == DAY + dt.timedelta(hours=10)
     assert why(over.explanation) == (  # type: ignore[union-attr]
-        "hour_within_limit: 13 MW <= 10 MW does not hold"
+        "position_within_limit: 13 MW <= 10 MW does not hold"
         " (as_of = 2026-06-01, h = 2026-07-01T10:00:00+00:00)"
     )
     # Selling nets the position down: 5 MW sold over 10-14 leaves hours
@@ -143,7 +144,7 @@ def test_the_cap_holds_in_every_hour_then_changes_then_caps_the_amendment(
     short = ledger.submit(
         _capture("L-005", "sell", "6", 12, 14), actor="alice", explain_on_reject=True
     )
-    assert _refusal(short).rule == "hour_within_limit"
+    assert _refusal(short).rule == "position_within_limit"
     assert (
         "11 MW <= 10 MW does not hold (as_of = 2026-06-01, h = 2026-07-01T12:00:00+00:00)"
         in why(
@@ -198,7 +199,7 @@ def test_the_cap_holds_in_every_hour_then_changes_then_caps_the_amendment(
 
     over = ledger.submit(amend("L-002/v-over", "18"), actor="alice", explain_on_reject=True)
     refused = _refusal(over)
-    assert refused.rule == "hour_within_limit"
+    assert refused.rule == "position_within_limit"
     assert (
         "21 MW <= 20 MW does not hold (as_of = 2026-06-02, h = 2026-07-01T10:00:00+00:00)"
         in why(
@@ -218,25 +219,25 @@ def test_the_cap_holds_in_every_hour_then_changes_then_caps_the_amendment(
         _capture("L-006", "buy", "1", 10, 11), trade_date=TRADE_DATE + dt.timedelta(days=1)
     )
     refused_later = ledger.submit(later, actor="alice", explain_on_reject=True)
-    assert _refusal(refused_later).rule == "hour_within_limit"
+    assert _refusal(refused_later).rule == "position_within_limit"
     assert "21 MW <= 20 MW does not hold" in why(
         refused_later.explanation  # type: ignore[union-attr]
     )
     earlier = ledger.submit(
         _capture("L-007", "buy", "13", 10, 11), actor="alice", explain_on_reject=True
     )
-    assert _refusal(earlier).rule == "hour_within_limit"
+    assert _refusal(earlier).rule == "position_within_limit"
     assert "21 MW <= 20 MW does not hold" in why(earlier.explanation)  # type: ignore[union-attr]
 
 
-def test_the_window_is_bounded_and_whole_hours(ledger: GlasshouseClient) -> None:
+def test_the_window_is_bounded_and_whole_periods(ledger: GlasshouseClient) -> None:
     # A trade starting at half past meets one hour more than its length
     # holds (grid alignment, the compute zone's own rule now the
     # ledger's); a window over a leap year is beyond any product here.
     skewed = ledger.submit(
         _capture("L-010", "buy", "1", 20, 22, minutes=30), actor="alice", explain_on_reject=True
     )
-    assert _refusal(skewed).rule == "delivery_is_whole_hours"
+    assert _refusal(skewed).rule == "delivery_is_whole_periods"
     too_long = ledger.submit(
         _capture("L-011", "buy", "1", 0, 24 * 367), actor="alice", explain_on_reject=True
     )
@@ -293,11 +294,11 @@ def test_an_earlier_trade_date_is_held_to_the_cap_on_every_later_day(
     committed(ledger, capture("B-001", "8", d), "alice")
     # 8 MW more on the same date: 16 MW, refused.
     same_day = refused(ledger, capture("B-002", "8", d), "alice")
-    assert same_day.rule == "hour_within_limit"
+    assert same_day.rule == "position_within_limit"
     # The same trade dated the day before is 8 MW on that day and 16 MW
     # from D on. Refused, and the refusal names the day it broke on.
     day_before = refused(ledger, capture("B-002", "8", d - dt.timedelta(days=1)), "alice")
-    assert day_before.rule == "hour_within_limit"
+    assert day_before.rule == "position_within_limit"
     assert "16 MW <= 10 MW does not hold" in why(day_before.explanation)
     rejection = _refusal(day_before)
     assert {b.var: b.value for b in rejection.witness}["as_of"] == d
@@ -320,7 +321,7 @@ def test_an_earlier_trade_date_is_held_to_the_cap_on_every_later_day(
         ),
         "alice",
     )
-    assert amended.rule == "hour_within_limit"
+    assert amended.rule == "position_within_limit"
     assert "13 MW <= 10 MW does not hold" in why(amended.explanation)
 
     # An instruction placed on a date before D: the book holds 1 MW then
@@ -414,13 +415,13 @@ def test_an_amendment_is_held_to_the_cap_where_its_earlier_terms_delivered(
     # window itself (6 MW short) fits.
     book_of("moved-de", ("M-S", "sell", "6", 8, 12), ("M-L", "buy", "14", 8, 12))
     moved = refused(ledger, amend("M-S", "6", 14, 18), "alice")
-    assert moved.rule == "hour_within_limit"
+    assert moved.rule == "position_within_limit"
     assert why(moved.explanation) == (
-        "hour_within_limit: 14 MW <= 10 MW does not hold"
+        "position_within_limit: 14 MW <= 10 MW does not hold"
         " (as_of = 2026-06-11, h = 2026-07-01T08:00:00+00:00)"
     )
     # Shortening it to 10-12 does the same over 08-10.
-    assert refused(ledger, amend("M-S", "6", 10, 12), "alice").rule == "hour_within_limit"
+    assert refused(ledger, amend("M-S", "6", 10, 12), "alice").rule == "position_within_limit"
     # Its new quantity counts only where it delivers: widened to 06-12, the
     # sale is 6 MW short over 06-08 and the book still 8 MW over 08-12.
     committed(ledger, amend("M-S", "6", 6, 12), "alice")
@@ -448,9 +449,9 @@ def test_an_amendment_is_held_to_the_cap_where_its_earlier_terms_delivered(
         "alice",
     )
     held = refused(ledger, amend("R-S", "6", 14, 18), "alice")
-    assert held.rule == "hour_within_limit"
+    assert held.rule == "position_within_limit"
     assert why(held.explanation) == (
-        "hour_within_limit: 15 MW <= 10 MW does not hold"
+        "position_within_limit: 15 MW <= 10 MW does not hold"
         " (as_of = 2026-06-11, h = 2026-07-01T08:00:00+00:00)"
     )
 
@@ -462,7 +463,7 @@ def test_an_amendment_is_held_to_the_cap_where_its_earlier_terms_delivered(
     book_of("flipped-de", ("F-L", "buy", "12", 8, 12), ("F-S", "sell", "24", 8, 12))
     flipped = refused(ledger, amend("F-S", "24", 8, 10), "alice")
     assert why(flipped.explanation) == (
-        "hour_within_limit: 12 MW <= 10 MW does not hold"
+        "position_within_limit: 12 MW <= 10 MW does not hold"
         " (as_of = 2026-06-11, h = 2026-07-01T10:00:00+00:00)"
     )
     # An hour the act leaves as it stands is admitted as it is: the

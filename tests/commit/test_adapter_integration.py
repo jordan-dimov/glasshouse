@@ -129,7 +129,9 @@ def test_the_needle_lifecycle(morpholog: GlasshouseClient) -> None:
     for grant in (
         models.EstablishLedgerRequest(login_role=login_role()),
         models.EstablishOrganisationRequest(org=ORG),
-        models.DeclareMarketRequest(org=ORG, market="de-power", currency="EUR"),
+        models.DeclareMarketRequest(
+            org=ORG, market="de-power", currency="EUR", minutes=Decimal(60)
+        ),
         models.GrantCaptureAuthorityRequest(principal="alice", org=ORG, book=BOOK),
         models.GrantCurveAuthorityRequest(principal="carol", org=ORG, market=MARKET),
         models.GrantValuationAuthorityRequest(principal="risk-engine", org=ORG, book=BOOK),

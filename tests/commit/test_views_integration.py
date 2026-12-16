@@ -9,6 +9,7 @@ Same gating and provisioning contract as the other integration legs.
 
 import filecmp
 import subprocess
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
@@ -45,7 +46,9 @@ def applied() -> sa.Engine:
     for request in (
         models.EstablishLedgerRequest(login_role=login_role()),
         models.EstablishOrganisationRequest(org=ORG),
-        models.DeclareMarketRequest(org=ORG, market="de-power", currency="EUR"),
+        models.DeclareMarketRequest(
+            org=ORG, market="de-power", currency="EUR", minutes=Decimal(60)
+        ),
         models.GrantCaptureAuthorityRequest(principal="alice", org=ORG, book=BOOK),
     ):
         assert isinstance(client.submit(request, actor="bootstrap"), Committed)
@@ -105,7 +108,7 @@ def test_the_applied_surface_seals_itself(applied: sa.Engine) -> None:
     # inventory: 31 base and 5 derived predicate views plus the catalogue.
     client = GlasshouseClient(str(MODEL_FILE), DB, binary=str(BINARY))
     verdict = client.audit_verify(views_schema=VIEWS_SCHEMA).views
-    assert verdict == envelopes.ViewsIntact(views_checked=45)
+    assert verdict == envelopes.ViewsIntact(views_checked=46)
 
 
 def test_applying_does_not_leak_autocommit(applied: sa.Engine) -> None:

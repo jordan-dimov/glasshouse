@@ -12,8 +12,11 @@ timestamps with a `Z` suffix, prices in plain decimal form (no
 exponent), compact JSON. Anything that stores or re-hashes a payload
 goes through `canonical_bytes`; there is no second serialisation.
 
-v0 is hourly: contiguous, hour-aligned UTC periods. Quarter-hour and
-block shapes arrive with the product pack work that needs them.
+A curve has one price per delivery period of its market: 60, 30 or 15
+minutes, as the market was declared (`MarketPeriod`). The length is not
+in the canonical form, because it is the market's fact and not the
+curve's: whoever loads a curve says it, and prices that do not step by it
+are refused.
 """
 
 from __future__ import annotations
@@ -24,19 +27,33 @@ import json
 from dataclasses import dataclass
 from decimal import Decimal
 
-HOUR = dt.timedelta(hours=1)
+EPOCH = dt.datetime(1970, 1, 1, tzinfo=dt.UTC)
 
 
 class CurveError(ValueError):
-    """The payload is not a well-formed hourly curve."""
+    """The payload is not a well-formed curve."""
+
+
+def starts_a_period(at: dt.datetime, step: dt.timedelta) -> bool:
+    """Does a delivery period of this length start at this instant? The
+    rule file's definition of the same name: counted from the epoch, in
+    UTC."""
+    return (at - EPOCH) % step == dt.timedelta(0)
 
 
 @dataclass(frozen=True, slots=True)
-class HourlyCurve:
-    """Contiguous hourly prices: `periods[i]` is the price for the UTC
-    hour starting at its timestamp."""
+class PriceCurve:
+    """Contiguous prices: `periods[i]` is the price for the delivery
+    period of `minutes` starting at its timestamp. A wrong `minutes`
+    cannot pass quietly for a curve of two prices or more: they would
+    not be contiguous."""
 
     periods: tuple[tuple[dt.datetime, Decimal], ...]
+    minutes: int = 60
+
+    @property
+    def step(self) -> dt.timedelta:
+        return dt.timedelta(minutes=self.minutes)
 
     def __post_init__(self) -> None:
         if not self.periods:
@@ -45,12 +62,14 @@ class HourlyCurve:
         for start, _price in self.periods:
             if start.tzinfo is None:
                 raise CurveError(f"period start must be timezone-aware: {start!r}")
-            if (start.minute, start.second, start.microsecond) != (0, 0, 0):
-                raise CurveError(f"period start must be hour-aligned: {start.isoformat()}")
-            if previous is not None and start != previous + HOUR:
+            if not starts_a_period(start, self.step):
                 raise CurveError(
-                    f"periods must be contiguous hourly steps: {previous.isoformat()} "
-                    f"is not followed by {start.isoformat()}"
+                    f"no {self.minutes}-minute delivery period starts at {start.isoformat()}"
+                )
+            if previous is not None and start != previous + self.step:
+                raise CurveError(
+                    f"periods must be contiguous steps of {self.minutes} minutes: "
+                    f"{previous.isoformat()} is not followed by {start.isoformat()}"
                 )
             previous = start
 
@@ -60,19 +79,19 @@ class HourlyCurve:
 
     @property
     def end(self) -> dt.datetime:
-        """Exclusive end: the instant after the last delivered hour."""
-        return self.periods[-1][0] + HOUR
+        """Exclusive end: the instant the last period ends."""
+        return self.periods[-1][0] + self.step
 
-    def price_at(self, hour_start: dt.datetime) -> Decimal:
-        """The price for the hour starting at `hour_start`; raises
+    def price_at(self, at: dt.datetime) -> Decimal:
+        """The price for the delivery period holding the instant `at`; raises
         `CurveError` outside the curve's span (a valuation never
         silently extrapolates)."""
-        if not self.start <= hour_start < self.end:
+        if not self.start <= at < self.end:
             raise CurveError(
                 f"curve covers [{self.start.isoformat()}, {self.end.isoformat()}); "
-                f"no price for {hour_start.isoformat()}"
+                f"no price for {at.isoformat()}"
             )
-        index = int((hour_start - self.start) / HOUR)
+        index = (at - self.start) // self.step
         return self.periods[index][1]
 
     def canonical_bytes(self) -> bytes:

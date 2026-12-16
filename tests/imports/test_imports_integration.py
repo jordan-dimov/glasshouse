@@ -7,6 +7,7 @@ immutability stops re-registration before the ledger is asked).
 Same gates and provisioning contract as the other integration legs."""
 
 import re
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
@@ -51,7 +52,12 @@ def provisioned(cli_binary: None) -> None:
     for grant, actor in (
         (models.EstablishLedgerRequest(login_role=login_role()), "bootstrap"),
         (models.EstablishOrganisationRequest(org=ORG), "bootstrap"),
-        (models.DeclareMarketRequest(org=ORG, market="de-power", currency="EUR"), "bootstrap"),
+        (
+            models.DeclareMarketRequest(
+                org=ORG, market="de-power", currency="EUR", minutes=Decimal(60)
+            ),
+            "bootstrap",
+        ),
         (models.GrantCaptureAuthorityRequest(principal="alice", org=ORG, book=BOOK), "bootstrap"),
         (models.GrantCurveAuthorityRequest(principal="carol", org=ORG, market=MARKET), "bootstrap"),
     ):

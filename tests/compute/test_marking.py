@@ -13,13 +13,14 @@ from typing import cast
 import pytest
 
 from glasshouse.commit import GlasshouseClient, MorphologError, MorphologOutcomeUnknown
-from glasshouse.compute.curves import HourlyCurve
+from glasshouse.compute import marking
+from glasshouse.compute.curves import PriceCurve
 from glasshouse.compute.marking import register_curve_version
 from glasshouse.compute.store import CurveStore
 from tests.support import fake_binary
 
 START = dt.datetime(2026, 7, 1, tzinfo=dt.UTC)
-CURVE = HourlyCurve(tuple((START + dt.timedelta(hours=h), Decimal("70")) for h in range(24)))
+CURVE = PriceCurve(tuple((START + dt.timedelta(hours=h), Decimal("70")) for h in range(24)))
 
 
 @dataclass
@@ -27,11 +28,18 @@ class RecordingStore:
     saved: list[str] = field(default_factory=list)
     discarded: list[str] = field(default_factory=list)
 
-    def save(self, *, org: str, version: str, curve: HourlyCurve) -> None:
+    def save(self, *, org: str, version: str, curve: PriceCurve) -> None:
         self.saved.append(version)
 
     def discard(self, *, org: str, version: str) -> None:
         self.discarded.append(version)
+
+
+@pytest.fixture(autouse=True)
+def _hourly_market(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The stand-in binary has one canned reply, the proposal's: what the
+    market declared is answered here."""
+    monkeypatch.setattr(marking, "delivery_minutes", lambda *_args, **_where: 60)
 
 
 def _register(binary: Path, store: RecordingStore) -> object:
@@ -109,3 +117,13 @@ def test_an_undecodable_reply_keeps_the_payload(tmp_path: Path) -> None:
     with pytest.raises(MorphologOutcomeUnknown):
         _register(binary, store)
     assert (store.saved, store.discarded) == (["acme-energy/crv-1"], [])
+
+
+def test_a_curve_of_another_period_is_refused_before_anything_is_stored(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(marking, "delivery_minutes", lambda *_args, **_where: 30)
+    store = RecordingStore()
+    with pytest.raises(marking.MarkingError, match=r"periods of 30 minutes.*every 60"):
+        _register(fake_binary(tmp_path, ""), store)
+    assert (store.saved, store.discarded) == ([], [])

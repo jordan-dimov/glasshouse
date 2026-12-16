@@ -15,13 +15,13 @@ Every new function arrives one of three ways: as rules in [the one rule file](..
 
 | Function | State | Notes |
 |---|---|---|
-| Capture a fixed-price power trade | Has | By CSV import, command line or MCP. An agent only under a mandate. Whole hours only. |
+| Capture a fixed-price power trade | Has | By CSV import, command line or MCP. An agent only under a mandate. Delivery starts and ends where a delivery period of the market does. |
 | Amend a trade, keeping the old version | Has | A new version beside the old one; nothing is overwritten. |
 | Enter a trade on the screen | Planned | [#119](https://github.com/jordan-dimov/glasshouse/issues/119) |
 | Open orders that hold room under a limit | Has | Called instructions. Placed and cancelled by people, over MCP or the command line; an agent is refused. An overdue one holds no room; its lapse is recorded by a sweep, which the hosted demo runs every minute. |
 | Approval of an order by a second person | Has | The approver must hold the right and must not be whoever placed it. Recorded, not enforced on the market. |
 | Recording fills from the market, and breaches | Has | A reconciling service records each fill from the command line. The fill is booked even when it breaks a rule, and the breach is recorded with it: the limit broken, no approval, the order already ended, a worse price than its limit, more than it held. A book over its limit trades only back towards flat. Risk answers each breach, never the trader behind it; an answer records the decision, not that it was carried out. One execution is booked once, and a repeat with other figures is reported as a conflict. No HTTP endpoint records a fill yet, and an execution id is not yet scoped to the exchange or broker that issued it. |
-| Delivery periods of 15 and 30 minutes | Planned | [#116](https://github.com/jordan-dimov/glasshouse/issues/116). Needed for Great Britain and for intraday. |
+| Delivery periods of 60, 30 and 15 minutes | Has | Each market declares its own, once. Trades, orders, curves, positions and limits keep to it. The days the clocks change need no special handling. |
 | Labels on trades (strategy, desk, customer) | Planned | [#128](https://github.com/jordan-dimov/glasshouse/issues/128) |
 | Counterparties with legal identity and agreements | Planned | [#117](https://github.com/jordan-dimov/glasshouse/issues/117). A counterparty is a bare name today. |
 | Trades in from an exchange's or broker's own file | Planned | [#127](https://github.com/jordan-dimov/glasshouse/issues/127). Waiting for a real file to work from. |
@@ -30,7 +30,7 @@ Every new function arrives one of three ways: as rules in [the one rule file](..
 
 | Function | State | Notes |
 |---|---|---|
-| Price curves with versions and corrections | Has | Hourly. A correction adds a version; the old one and every valuation made from it are kept. |
+| Price curves with versions and corrections | Has | One price per delivery period of the market. A correction adds a version; the old one and every valuation made from it are kept. |
 | Each market priced in its own currency | Has | EUR, GBP, NOK, SEK, DKK, PLN, RON. Never added together. |
 | A business date, so a curve can be registered every day | Has | Each organisation rolls its business date forward by an act (`roll-business-date`); valuations use that day's official curves, and a mark against another day's curve is refused. The Overview shows the date and totals only that day's values. Restating a past day under corrected prices is not built. |
 | Published index prices (day-ahead and the like) | Planned | Part of [#124](https://github.com/jordan-dimov/glasshouse/issues/124). |
@@ -40,7 +40,7 @@ Every new function arrives one of three ways: as rules in [the one rule file](..
 
 | Function | State | Notes |
 |---|---|---|
-| Position per book and delivery hour | Has | |
+| Position per book and delivery period | Has | |
 | Valuation against the curve, naming what it used | Has | Every value records the exact curve version and trade version. |
 | The book as it stood at a past moment | Has | Trades, positions and valuations. Other screens: [#41](https://github.com/jordan-dimov/glasshouse/issues/41). |
 | Prove the day's totals to an outsider | Has | A receipt anyone can check offline, with no database, over the whole record up to a checkpoint. |
@@ -53,8 +53,8 @@ Every new function arrives one of three ways: as rules in [the one rule file](..
 
 | Function | State | Notes |
 |---|---|---|
-| A position limit per book and hour, enforced before a trade is recorded | Has | Checked in every hour the trade, amendment or order changes, on its date and every later one. The refusal names the rule, the day, the hour and the figures. |
-| Which hours stand over the current limit | Planned | [#157](https://github.com/jordan-dimov/glasshouse/issues/157): a lowered limit applies to the next trade and re-judges nothing, and a fill is booked whatever it breaks, so a book can stand over its limit. |
+| A position limit per book, enforced before a trade is recorded | Has | A cap on MW at every instant, whatever the length of the market's delivery periods. Checked wherever the trade, amendment or order changes the book, on its date and every later one. The refusal names the rule, the day, the time it breaks and the figures. |
+| Which delivery periods stand over the current limit | Planned | [#157](https://github.com/jordan-dimov/glasshouse/issues/157): a lowered limit applies to the next trade and re-judges nothing, and a fill is booked whatever it breaks, so a book can stand over its limit. |
 | Open orders counted against the limit | Has | Buys and sells are never set against each other. |
 | More kinds of limit, switched on by a desk | Planned | [#129](https://github.com/jordan-dimov/glasshouse/issues/129): trade size, market, notional value, labels. |
 | A limit on exposure to one counterparty | Planned | Part of [#117](https://github.com/jordan-dimov/glasshouse/issues/117). |
@@ -124,7 +124,7 @@ Every new function arrives one of three ways: as rules in [the one rule file](..
 
 No dates. This is the order things are meant to be built in, and it can change.
 
-1. Shorter delivery periods ([#116](https://github.com/jordan-dimov/glasshouse/issues/116)), with the rules engine's next release. Fills and breaches ([#114](https://github.com/jordan-dimov/glasshouse/issues/114)) and the business date ([#44](https://github.com/jordan-dimov/glasshouse/issues/44)) are done.
+1. Shorter delivery periods, fills and breaches ([#114](https://github.com/jordan-dimov/glasshouse/issues/114)) and the business date ([#44](https://github.com/jordan-dimov/glasshouse/issues/44)) are done.
 2. What else changes the shape of the record, while no ledger is being kept: counterparties as facts ([#117](https://github.com/jordan-dimov/glasshouse/issues/117)). Withdrawing a permission ([#115](https://github.com/jordan-dimov/glasshouse/issues/115)) belongs here too.
 3. What lets a desk start: figures out to Excel ([#118](https://github.com/jordan-dimov/glasshouse/issues/118)), a trade ticket ([#119](https://github.com/jordan-dimov/glasshouse/issues/119)), running beside what you have ([#120](https://github.com/jordan-dimov/glasshouse/issues/120)).
 4. From trade to cash: fees ([#122](https://github.com/jordan-dimov/glasshouse/issues/122)), the settlement statement ([#123](https://github.com/jordan-dimov/glasshouse/issues/123)), then the product packs ([#124](https://github.com/jordan-dimov/glasshouse/issues/124), [#125](https://github.com/jordan-dimov/glasshouse/issues/125), [#126](https://github.com/jordan-dimov/glasshouse/issues/126)).

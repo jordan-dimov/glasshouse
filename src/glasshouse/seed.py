@@ -48,7 +48,7 @@ from glasshouse.commit import (
 from glasshouse.commit.morpholog_client import Request
 from glasshouse.commit.morpholog_client.envelopes import AtomicCommitted, ReplayConsistent
 from glasshouse.commit.rule_versions import RULE_VERSIONS
-from glasshouse.compute.curves import HourlyCurve
+from glasshouse.compute.curves import PriceCurve
 from glasshouse.compute.marking import (
     amend_and_remark,
     correct_and_remark,
@@ -60,6 +60,7 @@ from glasshouse.compute.store import metadata as payload_metadata
 from glasshouse.compute.terms import terms_version_id
 from glasshouse.config import Environment, Settings, get_settings
 from glasshouse.projections import rebuild
+from glasshouse.projections.tables import RETIRED
 from glasshouse.projections.tables import metadata as projection_metadata
 from glasshouse.provision import ALEMBIC_INI, ProvisionError, alembic_config, reconcile_indexes
 from glasshouse.verify import verify
@@ -78,12 +79,16 @@ ORG = "acme-energy"
 MARKET = "de-power"
 CURRENCY = "EUR"
 BOOKS = ("spec-de", "hedge-de")
-# A second market in another currency, small on purpose: British power
-# in pounds, one book, one curve, two whole-hour trades and their marks.
-# It is there so that two currencies sit side by side in every screen
-# and total, not to tell a story of its own.
+# How long a delivery period is in each market, in minutes.
+MARKET_MINUTES = Decimal(60)
+# A second market in another currency and in half-hours, small on
+# purpose: British power in pounds, one book, one curve, three trades and
+# their marks. It is there so that two currencies and two lengths of
+# delivery period sit side by side in every screen and total, not to tell
+# a story of its own.
 GB_MARKET = "gb-power"
 GB_CURRENCY = "GBP"
+GB_MINUTES = Decimal(30)
 GB_BOOK = "spec-gb"
 GB_CURVE = "crv-gb-2026-07-01-v1"
 # The actor an MCP client acts as by default (`GLASSHOUSE_MCP_ACTOR`,
@@ -100,8 +105,8 @@ ALGO_MANDATE = "M-ALGO"
 ALGO_MODEL = "example-strategy-1"
 ALGO_MAX_ORDER = Decimal("2")
 ALGO_MAX_VOLUME = Decimal("20")  # MWh
-# The per-hour position cap of each book, in MW.
-LIMITS = {"spec-de": Decimal("25"), "hedge-de": Decimal("20")}
+# The position cap of each book, in MW.
+LIMITS = {"spec-de": Decimal("25"), "hedge-de": Decimal("20"), GB_BOOK: Decimal("15")}
 # Two versions, deliberately non-overlapping ids (neither is a substring
 # of the other, so tests may count occurrences without aliasing).
 CURVE_V1 = "crv-2026-07-01-v1"
@@ -124,7 +129,7 @@ AMENDMENT_EFFECTIVE = AS_OF
 
 # The official German curve: 24 hourly prices, 70 EUR/MWh at midnight
 # rising by one each hour - dull on purpose, so every mark is checkable by eye.
-CURVE = HourlyCurve(
+CURVE = PriceCurve(
     tuple((DAY + dt.timedelta(hours=hour), Decimal(str(70 + hour))) for hour in range(24))
 )
 
@@ -132,22 +137,28 @@ CURVE = HourlyCurve(
 # hour identical - so the two-version diff shows exactly four changed
 # rows, and T-001's mark moves from -220 to -100 (still negative: the
 # screens keep a loud number to show).
-CORRECTED_CURVE = HourlyCurve(
+CORRECTED_CURVE = PriceCurve(
     tuple(
         (DAY + dt.timedelta(hours=hour), Decimal(str(70 + hour + (3 if 8 <= hour < 12 else 0))))
         for hour in range(24)
     )
 )
 
-# The British curve: 24 hourly prices, 60 GBP/MWh at midnight rising by
-# one each hour.
-GB_PRICES = HourlyCurve(
-    tuple((DAY + dt.timedelta(hours=hour), Decimal(str(60 + hour))) for hour in range(24))
+# The British curve: 48 half-hourly prices, 60 GBP/MWh at midnight rising
+# by half a pound each half-hour.
+GB_PRICES = PriceCurve(
+    tuple(
+        (DAY + half * dt.timedelta(minutes=30), 60 + half * Decimal("0.5")) for half in range(48)
+    ),
+    minutes=30,
 )
-_GB_TRADES: tuple[tuple[str, str, str, str, str, int, int], ...] = (
+# G-003 is for a single half-hour: 6 MW bought at 75 from 17:30, where the
+# curve says 77.5, so it is worth 6 x 0.5 x 2.5 = 7.50 GBP.
+_GB_TRADES: tuple[tuple[str, str, str, str, str, float, float], ...] = (
     # (trade, counterparty, direction, quantity, price, start hour, end hour)
     ("G-001", "albion-power", "buy", "10", "66", 7, 11),
     ("G-002", "albion-power", "sell", "4", "80", 16, 20),
+    ("G-003", "albion-power", "buy", "6", "75", 17.5, 18),
 )
 
 # Six German trades: both books, both directions, two counterparties, at least
@@ -323,6 +334,8 @@ def reset_app_state(engine: sa.Engine, database_url: str) -> None:
         connection.execute(sa.text("DROP SCHEMA IF EXISTS morpholog_views CASCADE"))
         payload_metadata.drop_all(connection)
         projection_metadata.drop_all(connection)
+        for table in RETIRED:
+            connection.execute(sa.text(f"DROP TABLE IF EXISTS {table}"))
         connection.execute(sa.text("DROP TABLE IF EXISTS alembic_version"))
     command.upgrade(config, "head")
 
@@ -383,9 +396,9 @@ def seed_demo(
             for who in ("alice", "demo")
             for book in (*BOOKS, GB_BOOK)
         ),
-        # Each market is declared with the currency it is priced in
-        # before anything trades in it: the one place a currency comes
-        # from.
+        # Each market is declared with the currency it is priced in and
+        # the length of its delivery periods before anything trades in
+        # it: the one place either comes from.
         # A second pair of eyes: instructions in the speculative book need
         # approval, and risk and the demo login may give it in any book.
         models.RequireApprovalRequest(org=ORG, book=AGENT_BOOK),
@@ -394,8 +407,12 @@ def seed_demo(
             for who in ("risk-manager", "demo")
             for book in (*BOOKS, GB_BOOK)
         ),
-        models.DeclareMarketRequest(org=ORG, market=MARKET, currency=CURRENCY),
-        models.DeclareMarketRequest(org=ORG, market=GB_MARKET, currency=GB_CURRENCY),
+        models.DeclareMarketRequest(
+            org=ORG, market=MARKET, currency=CURRENCY, minutes=MARKET_MINUTES
+        ),
+        models.DeclareMarketRequest(
+            org=ORG, market=GB_MARKET, currency=GB_CURRENCY, minutes=GB_MINUTES
+        ),
         models.GrantCaptureAuthorityRequest(principal="alice", org=ORG, book=GB_BOOK),
         models.GrantCurveAuthorityRequest(principal="carol", org=ORG, market=GB_MARKET),
         models.GrantValuationAuthorityRequest(principal="risk-engine", org=ORG, book=GB_BOOK),
@@ -417,10 +434,10 @@ def seed_demo(
     )
     for grant in grants:
         _committed(client.submit(grant, actor="bootstrap"))
-    # Each book's per-hour position cap, set by risk before the desk
+    # Each book's position cap, set by risk before the desk
     # trades: wide enough for the story below (spec-de peaks at 20 MW
     # net, hedge-de at 15 MW short), tight enough that the workbench can
-    # show a refusal that names the hour.
+    # show a refusal that names when.
     for book, cap in LIMITS.items():
         _committed(
             client.submit(

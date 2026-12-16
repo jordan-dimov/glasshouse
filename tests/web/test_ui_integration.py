@@ -51,10 +51,13 @@ def test_positions_open_with_each_book_against_its_limit(ui: TestClient) -> None
     assert "2026-07-01 12:00Z" in row
     assert 'class="numeric">25<' in row
     assert 'class="numeric">5<' in row
-    # The British book has no cap, and the screen says so.
-    assert "no limit" in limits
-    # The summary and the valuations come before the long hourly table.
-    assert page.index("What each trade is worth") < page.index("Position hour by hour")
+    # spec-gb peaks at 10 MW in the morning, the cap is 15.
+    british = limits[limits.index("<td>spec-gb</td>") :]
+    british = british[: british.index("</tr>")]
+    assert "2026-07-01 07:00Z" in british
+    assert 'class="numeric">5<' in british
+    # The summary and the valuations come before the long table of periods.
+    assert page.index("What each trade is worth") < page.index("Position period by period")
     # No internal record id takes up a column.
     assert '<th scope="col">Transition</th>' not in page
 
@@ -76,8 +79,8 @@ def test_the_curves_screen_shows_the_prices_in_use(ui: TestClient) -> None:
         german = client.get("/ui/curves", params={"org": ORG, "market": "de-power"}).text
     assert "Prices in use: crv-gb-2026-07-01-v1" in page
     assert "Price (GBP per MWh)" in page
-    assert 'class="numeric">60<' in page  # midnight
-    assert 'class="numeric">83<' in page  # 23:00
+    assert 'class="numeric">60.0<' in page  # midnight
+    assert 'class="numeric">83.5<' in page  # 23:30, the last half-hour
     # One version: nothing to compare, so no compare controls.
     assert "Compare the two versions" not in page
     # Two versions: the one in use against the one it replaced is chosen.
