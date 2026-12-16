@@ -21,9 +21,12 @@ import io
 from collections.abc import Mapping, Sequence
 from decimal import InvalidOperation
 
+import sqlalchemy as sa
+
 from glasshouse.commit import (
     EXACT_DECIMALS,
     GlasshouseClient,
+    MorphologError,
     MorphologOutcomeUnknown,
     MorphologRequestError,
     envelopes,
@@ -150,13 +153,6 @@ def import_curves(
             # version stops here, before the ledger is even asked.
             outcomes.append(RowOutcome(ref, ERROR, str(immutable)))
             continue
-        except MorphologRequestError as refused:
-            # The binary's own statement that this curve's proposal was
-            # not recorded (the flow has already given the version id
-            # back). Per curve, like every other outcome: the curves
-            # before it stand, the ones after it still run.
-            outcomes.append(RowOutcome(ref, ERROR, f"{refused.code}: {refused}"))
-            continue
         except MorphologOutcomeUnknown as unknown:
             # COMMIT may have landed (the payload is kept for that
             # reason): the row is unknown, never an error, and the
@@ -164,6 +160,21 @@ def import_curves(
             outcomes.append(
                 RowOutcome(ref, UNKNOWN, f"{unknown} - read the record before re-submitting")
             )
+            continue
+        except MorphologError as failed:
+            # Known not to be recorded: the binary said so, or never ran
+            # (the flow has already given the version id back). Per curve,
+            # like every other outcome: the curves before it stand and must
+            # be reported, and the ones after it still run.
+            code = f"{failed.code}: " if isinstance(failed, MorphologRequestError) else ""
+            outcomes.append(RowOutcome(ref, ERROR, f"{code}{failed}"))
+            continue
+        except sa.exc.SQLAlchemyError as failed:
+            # The price store failed, before the proposal or while clearing
+            # up after a refusal: either way nothing was recorded.
+            log.exception("imports.curve_store_failed", org=org, version=version)
+            name = type(failed).__name__
+            outcomes.append(RowOutcome(ref, ERROR, f"its prices could not be stored ({name})"))
             continue
         match outcome:
             case envelopes.Committed(transition_id=transition_id):
