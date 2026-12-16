@@ -12,19 +12,23 @@ import pytest
 import sqlalchemy as sa
 
 from glasshouse.commit import Committed, GlasshouseClient, models
-from glasshouse.compute.marking import amend_and_remark, value_trade
-from glasshouse.compute.store import CurveStore
+from glasshouse.commit.morpholog_client.envelopes import AtomicCommitted
+from glasshouse.compute.curves import PriceCurve
+from glasshouse.compute.marking import amend_and_remark, correct_and_remark, value_trade
+from glasshouse.compute.store import CurveStore, StoreError
 from glasshouse.compute.terms import terms_version_id
 from glasshouse.compute.valuation import ValuationError
-from glasshouse.seed import DAY, ORG
+from glasshouse.seed import AS_OF, DAY, ORG
 from tests.support import committed, needs_live_stack, seeded_ledger
 
 pytestmark = needs_live_stack
 BOOK, NOON = "spec-de", DAY + dt.timedelta(hours=12)
 
 
-@pytest.fixture(scope="module")
+@pytest.fixture
 def stack() -> Iterator[tuple[GlasshouseClient, sa.Engine]]:
+    """A ledger for each test: one trade that cannot be valued stops every
+    later correction of its market."""
     client, engine = seeded_ledger()
     yield client, engine
     engine.dispose()
@@ -100,3 +104,48 @@ def test_a_value_the_ledger_cannot_hold_is_refused_by_name_and_nothing_is_record
             effective_from=dt.date(2026, 7, 1),
         )
     assert (versions(client, "EX-3"), marks(client, "EX-3")) == (1, [])
+
+
+def test_a_correction_with_one_value_that_does_not_fit_changes_nothing(
+    stack: tuple[GlasshouseClient, sa.Engine],
+) -> None:
+    client, engine = stack
+    store = CurveStore(engine)
+
+    def standing() -> tuple[object, ...]:
+        """The official curves, every curve version, every valuation, and
+        how many changes have ever been accepted."""
+        return (
+            {(c.market, c.as_of, c.version) for c in client.read(models.OfficialCurveClaim)},
+            {c.version for c in client.read(models.CurveRegisteredClaim)},
+            sorted(repr(v) for v in client.read(models.TradeValuedClaim)),
+            len(client.audit_named()),
+        )
+
+    def corrected(version: str) -> object:
+        german = client.read(models.OfficialCurveClaim, where={"org": ORG, "market": "de-power"})
+        (official,) = [c for c in german if c.as_of == AS_OF]
+        prices = store.load(org=ORG, version=official.version, minutes=60).periods
+        return correct_and_remark(
+            client,
+            store,
+            curve_actor="carol",
+            valuation_actor="risk-engine",
+            org=ORG,
+            market="de-power",
+            as_of=AS_OF,
+            prior_version=official.version,
+            new_version=version,
+            curve=PriceCurve(tuple((at, price + 1) for at, price in prices), 60),
+        )
+
+    # The same correction goes through until one trade cannot be valued.
+    assert isinstance(corrected("ex-fits"), AtomicCommitted)
+    captured(client, "EX-4", "0.12345678901234567", "80.01234567890123456")
+    before = standing()
+    with pytest.raises(ValuationError, match="trade 'EX-4'"):
+        corrected("ex-does-not-fit")
+    assert standing() == before
+    # Nor is a set of prices left behind under the version that never was.
+    with pytest.raises(StoreError):
+        store.load(org=ORG, version="ex-does-not-fit", minutes=60)
