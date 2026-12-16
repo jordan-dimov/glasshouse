@@ -113,6 +113,36 @@ Three zones, one law: the unit of governance is the lifecycle event, not the dat
 
 **The read-side law (the design's quiet superpower).** Every table in the app schema is one of exactly two things: a **projection** -- derived state carrying the transition id it came from, rebuilt at any time by replaying the log from zero -- or a **hash-anchored payload** -- bulk content (the curve price arrays) whose hash was admitted in a governed claim. Projection schema changes are therefore handled by rebuild and backfill rather than manual historical mutation; deploying one is still a deploy (DDL for the new shape, a replay, a verified cutover), but it is never an archaeology project, because the ledger, not the projection, is the history. (TimescaleDB continuous aggregates are simply projections maintained by the database instead of the projector -- derived and rebuildable, so they obey the same law.)
 
+### Products: one trade, several delivery intervals (designed, not built)
+
+German peak for March 2027 is 08:00 to 20:00 on 23 weekdays: 23 separate windows, and one deal. Base is one window. Today a trade's terms hold exactly one start and one end, so peak could only be entered as 23 trades ([#173](https://github.com/jordan-dimov/glasshouse/issues/173)).
+
+**A delivery is a fact of its own, and a trade names it.** A delivery is a market and one or more windows. Each window is whole delivery periods of the market, none overlap, and together they span at most a year. It is declared once, all its windows in one act, and never changed. A trade's terms and an instruction name a delivery where they now hold a start and an end. So the commercial trade keeps one identity, one price, one entry in the audit history and one breach, however many windows it has. Base, peak, off-peak and weekends differ only in their windows, and no rule knows their names.
+
+- **Where the windows come from.** Outside the ledger: the `commodities` library knows each exchange's hours. The windows themselves are on the record, so a later release of the library cannot change what an old trade delivers. The ledger checks the shape of a delivery. It cannot check that something called peak is peak, so declaring one needs its own permission, and an agent never has it.
+- **An ordinary window still works.** A trade given a start and an end gets a delivery of one window, declared in the same submission when it is new.
+- **Amending.** New terms name another delivery, which replaces the whole set. Dropping one day is a delivery without that day. The trade is still the same trade.
+- **Filling.** A fill takes some or all of the MW, over the whole delivery of its instruction. A fill for only some of the windows is not a partial fill: the desk instructs those windows separately.
+- **The limit** is still MW at every instant. It is checked at each start and end of a window, in the act or in the book, that falls where the act delivers, so a gap between two windows uses no room.
+- **A mandate** counts the energy of every window, and all of them must lie inside its dates.
+- **Positions and valuations** are still worked out per delivery period, over the periods of every window. A curve needs prices for those periods only.
+
+The alternative was to copy the windows into each trade's terms. Sharing them is simpler to amend, and cheaper, because the same month of peak is in the book once and not once for each trade.
+
+**What it costs.** Measured on 16/12/2026 on a laptop in a trial that is not merged: one capped book of 100 trades, spread over twelve months of base and of peak, and the time to check one more.
+
+| One more trade | Windows | Delivery shared | Windows copied per trade |
+|---|---|---|---|
+| Base, a month | 1 | 0.31 s | 0.33 s |
+| Peak, a month | 23 | 0.24 s | 0.34 s |
+| Peak, a quarter | 64 | 0.47 s | 0.73 s |
+| Peak, a year | 261 | 2.1 s | 3.8 s |
+| Base, a year | 1 | 2.3 s | 2.5 s |
+
+Declaring a month of peak takes 0.15 s, and a year 1.4 s, once. In a book that holds only base, recording a trade costs what it does today (0.16 s), and checking a year goes from 0.13 to 0.19 s. A year is slow in a book full of peak because the book changes more than 500 times in it. The whole rule file passes the strict check with this shape. On random books of trades, amendments and instructions, the limit agreed with an hour-by-hour count in all 565 decisions.
+
+It changes the shape of a trade's terms, so it is to be built before anyone keeps a ledger.
+
 ### Self-verification
 
 Because both read-side categories are mechanically checkable, the law yields a product pillar, not just a discipline: **`glasshouse verify`** (six independent legs) replays the projections and compares checksums, re-hashes the payloads against their admitted hashes, checks the deployed model hash against what the ledger was committed under, checks the **Merkle history tree** (Morpholog's tamper-evidence: the checkpointed prefix is consistent and unrewritten, anchored by `glasshouse checkpoint`), confirms the official inspection views still name the programme, and reports orphans and missing payloads. A portable evidence pack (`glasshouse evidence-export`) recomputes the same Merkle root **offline, with no database** (`glasshouse evidence-verify`). The promise it makes is concrete and rare: *you can prove, on demand, that the operational database still agrees with the governed ledger.* No ETRM ships that; here it falls out of one sentence of discipline, and it sits alongside import, P&L, corrections and audit as a headline capability.
