@@ -163,6 +163,15 @@ def test_an_assistant_with_no_mandate_books_nothing(desk: Desk) -> None:
         "market": "de-power",
         "trade_date": "2026-06-30",
     }
+    # On a new delivery the trade goes with its declaration as one
+    # decision, and the ledger refuses that first: reported as decided.
+    unused = "2026-07-02T05:00:00+00:00/2026-07-02T06:00:00+00:00"  # no other test's
+    fresh = call(assistant, "propose_trade", capture | {"delivery": unused})
+    assert fresh["accepted"] is False
+    assert fresh["refusal"]["rule"] == "may_trade_or_declare"
+    # On a delivery on the record the trade goes alone.
+    on_record = next(t for t in call(desk, "list_trades") if t["book"] == "hedge-de")
+    capture["delivery"] = on_record["delivery"]
     outcome = call(assistant, "propose_trade", capture)
     assert outcome["accepted"] is False
     assert outcome["refusal"]["rule"] == "may_capture_trade"
@@ -222,7 +231,7 @@ def test_the_cli_serves_the_same_tools_over_stdio(desk: Desk) -> None:
 
     names, limits = anyio.run(go)
     assert {"propose_trade", "trade_under_mandate"} <= names
-    assert len(names) == 23
+    assert len(names) == 24
     assert {"book": "spec-de", "cap_mw": "25"} in limits["result"]
 
 
@@ -288,3 +297,32 @@ def test_the_same_refusals_are_on_the_api_and_the_audit_screen(
     assert "SCREEN-1" not in page[page.index("<h2>Changes") :]
     # A short recent list on the first page, not repeated on every page.
     assert "Refused lately" not in older
+
+
+def test_every_door_shows_the_windows_of_a_delivery(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The seeded off-peak trade delivers in two windows of one day, not
+    # one stretch from the first start to the last end.
+    (offpeak,) = [t for t in call(desk, "list_trades") if t["trade"] == "P-003"]
+    named = offpeak["delivery"]
+    assert offpeak["windows"] == 2
+    tool = call(desk, "delivery", {"delivery": named})
+    assert len(tool["windows"]) == 2
+    assert tool["description"].startswith("offpeak")
+    monkeypatch.setenv("GLASSHOUSE_DATABASE_URL", DB)
+    monkeypatch.setenv("GLASSHOUSE_MORPHOLOG_BIN", str(BINARY))
+    monkeypatch.delenv("GLASSHOUSE_MCP_TOKEN", raising=False)
+    monkeypatch.delenv("GLASSHOUSE_DEMO_PASSWORD", raising=False)
+    with TestClient(create_app()) as client:
+        api = client.get(f"/deliveries/{named}", params={"org": ORG})
+        elsewhere = client.get(f"/deliveries/{named}", params={"org": "another-org"})
+        page = client.get(f"/ui/deliveries/{named}", params={"org": ORG})
+        trades = client.get("/ui/blotter", params={"org": ORG}).text
+    assert api.status_code == 200, api.text
+    assert api.json()["windows"] == tool["windows"]
+    assert elsewhere.status_code == 404
+    assert page.status_code == 200
+    assert page.text.count("<tr><td>") == 2
+    assert f"/ui/deliveries/{named.replace(':', '%3A')}" in trades
+    assert "(2 windows," in trades

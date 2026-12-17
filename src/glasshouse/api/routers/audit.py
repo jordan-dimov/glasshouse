@@ -14,12 +14,19 @@ from __future__ import annotations
 
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, HTTPException, Query
 
 from glasshouse.api import audit as audit_queries
-from glasshouse.api import fills, instructions, refusals
+from glasshouse.api import delivered, fills, instructions, refusals
 from glasshouse.api.deps import UNAVAILABLE, ClientDep, EngineDep
-from glasshouse.api.schemas import AuditEntry, BreachRow, InstructionRow, RefusalLog
+from glasshouse.api.schemas import (
+    AuditEntry,
+    BreachRow,
+    DeliveryView,
+    InstructionRow,
+    Problem,
+    RefusalLog,
+)
 from glasshouse.commit import one_moment
 
 router = APIRouter(tags=["audit"], responses=UNAVAILABLE)
@@ -64,6 +71,18 @@ def instruction_list(
     holds under its book's limit, and how each ended."""
     with one_moment(engine) as ledger:
         return instructions.list_instructions(ledger, org=org, book=book, open_only=open_only)
+
+
+@router.get("/deliveries/{delivery}", responses={404: {"model": Problem}})
+def delivery_lookup(org: str, delivery: str, engine: EngineDep) -> DeliveryView:
+    """One delivery of the organisation and every window it delivers in.
+    A trade or an instruction names its delivery by this id; a month of
+    peak is its working days' windows, not one stretch."""
+    with one_moment(engine) as ledger:
+        found = delivered.delivery(ledger, org=org, delivery=delivery)
+    if found is None:
+        raise HTTPException(status_code=404, detail=f"no delivery {delivery} in {org}")
+    return found
 
 
 @router.get("/breaches")

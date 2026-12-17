@@ -26,13 +26,14 @@ from typing import Annotated, Any
 from urllib.parse import quote
 
 import sqlalchemy as sa
-from fastapi import APIRouter, File, Form, Query, Request, Response, UploadFile
+from fastapi import APIRouter, File, Form, HTTPException, Query, Request, Response, UploadFile
 from fastapi.responses import RedirectResponse, StreamingResponse
 from pydantic import BaseModel
 
 from glasshouse.api import (
     asof,
     business_day,
+    delivered,
     fills,
     health,
     instructions,
@@ -938,6 +939,22 @@ def checkpoint_download(
         media_type="application/json",
         headers={"Content-Disposition": 'attachment; filename="glasshouse-checkpoint-anchor.json"'},
     )
+
+
+@router.get("/ui/deliveries/{delivery}")
+def delivery_screen(
+    request: Request, engine: EngineDep, delivery: str, org: str | None = None
+) -> Response:
+    """Every window of one delivery of the organisation: what a trade or
+    an order that names it delivers."""
+    if not org:
+        return RedirectResponse("/ui", status_code=303)
+    with one_moment(engine) as ledger:
+        found = delivered.delivery(ledger, org=org, delivery=delivery)
+    if found is None:
+        raise HTTPException(status_code=404, detail=f"no delivery {delivery} in {org}")
+    context = _chrome(engine, org, "blotter") | {"found": found}
+    return templates.TemplateResponse(request, "delivery.html", context)
 
 
 @router.get("/ui/positions")

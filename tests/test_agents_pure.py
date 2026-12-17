@@ -36,6 +36,7 @@ TOOLS = {
     "list_trades",
     "list_positions",
     "list_markets",
+    "delivery",
     "business_date",
     "position_limits",
     "explain_trade",

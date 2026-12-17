@@ -6,8 +6,9 @@ checked against an independent count: periods stepped out with
 `zoneinfo` from each exchange's published hours, never with the
 `commodities` library the product work-out uses.
 
-The month is March 2027, so the German and British clocks go forward
-inside it (28/03/2027) and a day of 23 hours is among the days delivered.
+The months are March and October 2027, so the German and British clocks
+go forward (28/03/2027) and back (31/10/2027) inside them, and days of 23
+and 25 hours are among the days delivered.
 
 Beside it, the guarantees the submission machinery owes every door: a
 dry run leaves no declaration behind, two desks asking for the same new
@@ -25,12 +26,22 @@ from zoneinfo import ZoneInfo
 
 import pytest
 import sqlalchemy as sa
+from typer.testing import CliRunner
 
+from glasshouse import cli
 from glasshouse.acts import UnreadableError, submission
 from glasshouse.acts.submission import UnanswerableError
-from glasshouse.api import fills
+from glasshouse.api import delivered, fills
 from glasshouse.api.instructions import list_instructions
-from glasshouse.commit import MODEL_FILE, Committed, GlasshouseClient, Rejected, models
+from glasshouse.commit import (
+    MODEL_FILE,
+    Committed,
+    GlasshouseClient,
+    MorphologOutcomeUnknown,
+    Rejected,
+    models,
+    one_moment,
+)
 from glasshouse.commit.views import apply_views
 from glasshouse.compute.amendment import amendment_request
 from glasshouse.compute.curves import PriceCurve
@@ -67,7 +78,7 @@ MARKETS = {
     "gb-power": (30, "ice_britain"),
     "de-quarters": (15, "eex_germany"),
 }
-BOOKS = ("shapes", "capped", "moved", "filled", "raced", "agent")
+BOOKS = ("shapes", "capped", "moved", "filled", "raced", "agent", "lost")
 CURVE = "crv-2027-03"
 STRIKE = Decimal("60")
 
@@ -87,26 +98,30 @@ def _day_bounds(
     return start.astimezone(UTC), end.astimezone(UTC)
 
 
-def _march() -> list[dt.date]:
-    return [dt.date(2027, 3, 1) + dt.timedelta(days=n) for n in range(31)]
+def _days(month: str) -> list[dt.date]:
+    first = dt.date.fromisoformat(f"{month}-01")
+    after = (first + dt.timedelta(days=32)).replace(day=1)
+    return [first + dt.timedelta(days=n) for n in range((after - first).days)]
 
 
-def expected_windows(convention: str, shape: str) -> list[tuple[dt.datetime, dt.datetime]]:
+def expected_windows(
+    convention: str, shape: str, month: str
+) -> list[tuple[dt.datetime, dt.datetime]]:
     """The product's windows from the exchange's published hours: EEX base
     is the German day, peak 08:00-20:00 on working days, off-peak the
     rest; ICE UK base is the British gas-style day from 23:00 the evening
     before, peak 07:00-19:00 on working days."""
     if convention == "eex_germany":
         zone, first, last = ZoneInfo("Europe/Berlin"), 8, 20
-        base = [_day_bounds(d, zone, 0, 24) for d in _march()]
+        base = [_day_bounds(d, zone, 0, 24) for d in _days(month)]
     else:
         zone, first, last = ZoneInfo("Europe/London"), 7, 19
         base = []
-        for d in _march():
+        for d in _days(month):
             start = dt.datetime.combine(d - dt.timedelta(days=1), dt.time(23), zone)
             end = dt.datetime.combine(d, dt.time(23), zone)
             base.append((start.astimezone(UTC), end.astimezone(UTC)))
-    peak = [_day_bounds(d, zone, first, last) for d in _march() if d.weekday() < 5]
+    peak = [_day_bounds(d, zone, first, last) for d in _days(month) if d.weekday() < 5]
     if shape == "base":
         return base
     if shape == "peak":
@@ -260,11 +275,13 @@ def named_by(client: GlasshouseClient, trade: str, org: str = ORG) -> str:
 
 # --- one mechanism, four kinds of trade ----------------------------------------
 
+# Both clock changes: forward on 28/03/2027 and back on 31/10/2027.
+MONTHS = {"2027-03": "2027-03-28", "2027-10": "2027-10-31"}
+# An ordinary window across each change, as UTC times of its day.
 ORDINARY = {
-    # Across the German clock change: 00:15-03:45 UTC on 28/03/2027.
-    "de-quarters": "2027-03-28T00:15:00+00:00/2027-03-28T03:45:00+00:00",
-    "gb-power": "2027-03-28T00:30:00+00:00/2027-03-28T03:30:00+00:00",
-    "de-power": "2027-03-28T00:00:00+00:00/2027-03-28T04:00:00+00:00",
+    "de-quarters": ("00:15", "03:45"),
+    "gb-power": ("00:30", "03:30"),
+    "de-power": ("00:00", "04:00"),
 }
 SHAPES = (("base", "buy", "2"), ("peak", "sell", "3"), ("offpeak", "buy", "1.5"))
 
@@ -277,25 +294,29 @@ def shaped(
     and valued: trade -> (market, direction, mw, minutes, periods)."""
     booked: dict[str, tuple[str, str, str, int, list[dt.datetime]]] = {}
     for market, (minutes, convention) in MARKETS.items():
-        for shape, direction, mw in SHAPES:
-            trade = f"{market}-{shape}"
+        for month, changes_on in MONTHS.items():
+            for shape, direction, mw in SHAPES:
+                trade = f"{market}-{shape}-{month}"
+                assert isinstance(
+                    capture(ledger, trade, market, direction, mw, f"{shape} {month}"), Committed
+                )
+                booked[trade] = (
+                    market,
+                    direction,
+                    mw,
+                    minutes,
+                    periods(expected_windows(convention, shape, month), minutes),
+                )
+            trade = f"{market}-ordinary-{month}"
+            start, end = (f"{changes_on}T{clock}:00+00:00" for clock in ORDINARY[market])
             assert isinstance(
-                capture(ledger, trade, market, direction, mw, f"{shape} 2027-03"), Committed
+                capture(ledger, trade, market, "sell", "4", f"{start}/{end}"), Committed
             )
-            booked[trade] = (
-                market,
-                direction,
-                mw,
-                minutes,
-                periods(expected_windows(convention, shape), minutes),
-            )
-        trade = f"{market}-ordinary"
-        assert isinstance(capture(ledger, trade, market, "sell", "4", ORDINARY[market]), Committed)
-        start, end = ORDINARY[market].split("/")
-        window = (dt.datetime.fromisoformat(start), dt.datetime.fromisoformat(end))
-        booked[trade] = (market, "sell", "4", minutes, periods([window], minutes))
+            window = (dt.datetime.fromisoformat(start), dt.datetime.fromisoformat(end))
+            booked[trade] = (market, "sell", "4", minutes, periods([window], minutes))
+        # One curve with no gaps, covering both months.
         everything = _steps(
-            dt.datetime(2027, 2, 28, 22, tzinfo=UTC), dt.datetime(2027, 4, 1, tzinfo=UTC), minutes
+            dt.datetime(2027, 2, 28, 22, tzinfo=UTC), dt.datetime(2027, 11, 1, tzinfo=UTC), minutes
         )
         curve = PriceCurve(tuple((p, price_at(p)) for p in everything), minutes=minutes)
         assert isinstance(
@@ -326,8 +347,10 @@ def test_every_product_delivers_the_periods_counted_independently(
     for trade, (_, _, _, minutes, expected) in shaped.items():
         recorded = periods(windows_of(ledger, named_by(ledger, trade)), minutes)
         assert recorded == expected, trade
-    # The 23-hour German day: base in quarter-hours has 31 * 24 - 1 hours.
-    assert len(shaped["de-quarters-base"][4]) == (31 * 24 - 1) * 4
+    # The 23- and 25-hour German days: base in quarter-hours has
+    # 31 * 24 - 1 hours in March and 31 * 24 + 1 in October.
+    assert len(shaped["de-quarters-base-2027-03"][4]) == (31 * 24 - 1) * 4
+    assert len(shaped["de-quarters-base-2027-10"][4]) == (31 * 24 + 1) * 4
 
 
 def test_positions_are_the_sum_of_every_window(
@@ -604,6 +627,100 @@ def test_several_windows_declared_under_another_id_are_refused(ledger: Glasshous
     assert isinstance(outcome, Rejected)
 
 
+def _declare_directly(
+    client: GlasshouseClient, named: str, windows: list[Window], description: str
+) -> Committed | Rejected:
+    """`declare_delivery` sent straight to the ledger, windows in the
+    order given: no Python puts them in order first."""
+    request = models.DeclareDeliveryRequest(
+        org=ORG,
+        delivery=named,
+        market="de-power",
+        first=min(w.starts for w in windows),
+        last=max(w.ends for w in windows),
+        description=description,
+        windows=[models.DeclareDeliveryWindowsItem(starts=w.starts, ends=w.ends) for w in windows],
+    )
+    return client.propose(request.TRANSFORMATION, "desk", request.to_args_named())
+
+
+def test_the_ledger_records_one_delivery_in_whatever_order_its_windows_come(
+    ledger: GlasshouseClient,
+) -> None:
+    windows = list(canonical(work_out("eex_germany", "peak", "2027-12").windows))
+    named = delivery_id(ORG, "de-power", tuple(windows))
+    shuffled = windows[1::2] + windows[0::2]
+    assert isinstance(_declare_directly(ledger, named, windows[::-1], "peak 2027-12"), Committed)
+    assert isinstance(_declare_directly(ledger, named, shuffled, "peak 2027-12"), Committed)
+    assert [d.delivery for d in deliveries(ledger)].count(named) == 1
+    assert windows_of(ledger, named) == [(w.starts, w.ends) for w in windows]
+
+
+@pytest.mark.parametrize(
+    ("second", "how"),
+    [((7, 12), "overlapping"), ((8, 12), "touching"), ((5, 7), "inside the first")],
+)
+def test_the_ledger_refuses_windows_that_overlap_or_touch(
+    ledger: GlasshouseClient, second: tuple[int, int], how: str
+) -> None:
+    day = dt.datetime(2028, 1, 4, tzinfo=UTC)
+    windows = [
+        Window(day + dt.timedelta(hours=4), day + dt.timedelta(hours=8)),
+        Window(day + dt.timedelta(hours=second[0]), day + dt.timedelta(hours=second[1])),
+        # Apart from both, so no window is the whole delivery.
+        Window(day + dt.timedelta(hours=20), day + dt.timedelta(hours=22)),
+    ]
+    # Under the id of exactly these windows, so the refusal is about
+    # their shape, whatever the ledger checks of the id.
+    outcome = _declare_directly(ledger, delivery_id(ORG, "de-power", tuple(windows)), windows, how)
+    assert isinstance(outcome, Rejected), how
+    assert outcome.rule == "windows_are_apart"
+
+
+class _AnswerLost:
+    """The live client, except that an atomic submission commits and its
+    answer is then lost on the way back."""
+
+    def __init__(self, client: GlasshouseClient) -> None:
+        self._client = client
+
+    def __getattr__(self, name: str) -> object:
+        return getattr(self._client, name)
+
+    def transact(self, acts: object, **options: object) -> object:
+        self._client.transact(acts, **options)  # type: ignore[arg-type]
+        raise MorphologOutcomeUnknown("the connection dropped after COMMIT")
+
+
+def test_a_lost_answer_after_a_real_commit_leaves_one_trade_and_one_delivery(
+    ledger: GlasshouseClient,
+) -> None:
+    # #174 over the ledger itself: the trade and its new delivery commit
+    # together, the answer is lost, and the caller hears unknown, never
+    # refused and never a second attempt that might book it twice.
+    with pytest.raises(MorphologOutcomeUnknown):
+        capture(
+            _AnswerLost(ledger),  # type: ignore[arg-type]
+            "L-1",
+            "de-power",
+            "buy",
+            "2",
+            "peak 2027-11",
+            book="lost",
+        )
+    named = delivery_id(ORG, "de-power", work_out("eex_germany", "peak", "2027-11").windows)
+    trades = ledger.read(models.TradeCapturedClaim, where={"org": ORG, "trade": "L-1"})
+    assert len(trades) == 1
+    assert [d.delivery for d in deliveries(ledger)].count(named) == 1
+    assert named_by(ledger, "L-1") == named
+    # Sending it again once the ledger answers: refused as already booked,
+    # on the delivery now on the record, and still one of each.
+    again = capture(ledger, "L-1", "de-power", "buy", "2", "peak 2027-11", book="lost")
+    assert isinstance(again, Rejected)
+    assert len(ledger.read(models.TradeCapturedClaim, where={"org": ORG, "trade": "L-1"})) == 1
+    assert [d.delivery for d in deliveries(ledger)].count(named) == 1
+
+
 # --- an agent, one window, under its mandate ----------------------------------------
 
 
@@ -680,3 +797,57 @@ def test_an_agent_cannot_put_a_product_of_several_windows_on_the_record(
     several = _under_mandate(ledger, "AG-3", "offpeak 2027-03-16", mandate)
     assert isinstance(several, Rejected)
     assert len(deliveries(ledger)) == before + 1
+
+
+def test_a_person_puts_a_product_on_the_record_for_an_agent_to_trade(
+    ledger: GlasshouseClient, engine: sa.Engine, mandate: str
+) -> None:
+    # Without booking a trade first: the person declares the product, the
+    # agent's trade then names it and declares nothing.
+    runner = CliRunner()
+    where = ["--org", ORG, "--database-url", DB]
+    declared = runner.invoke(
+        cli.app,
+        [
+            "declare-delivery",
+            "offpeak 2027-03-22",
+            "--market",
+            "de-power",
+            "--actor",
+            "desk",
+            *where,
+        ],
+    )
+    assert declared.exit_code == 0, declared.output
+    named = declared.output.strip()
+    again = runner.invoke(
+        cli.app,
+        [
+            "declare-delivery",
+            "offpeak 2027-03-22",
+            "--market",
+            "de-power",
+            "--actor",
+            "desk",
+            *where,
+        ],
+    )
+    assert again.output.strip() == f"{named} (already on the record)"
+    outcome = _under_mandate(ledger, "AG-4", "offpeak 2027-03-22", mandate)
+    assert isinstance(outcome, Committed), outcome
+    assert named_by(ledger, "AG-4") == named
+    (found,) = [d for d in deliveries(ledger) if d.delivery == named]
+    assert found.declared_by == "desk"
+    # Its windows, as every door reads them, and only in its organisation.
+    with one_moment(engine) as read:
+        shown = delivered.delivery(read, org=ORG, delivery=named)
+        elsewhere = delivered.delivery(read, org=OTHER, delivery=named)
+    assert shown is not None
+    assert elsewhere is None
+    assert [(w.starts, w.ends) for w in shown.windows] == windows_of(ledger, named)
+    assert len(shown.windows) == 2
+    assert shown.description is not None
+    assert shown.description.startswith("offpeak 2027-03-22")
+    listed = runner.invoke(cli.app, ["delivery", named, *where])
+    assert listed.exit_code == 0, listed.output
+    assert "2 window(s)" in listed.output

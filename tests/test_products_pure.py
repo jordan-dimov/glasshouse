@@ -11,7 +11,7 @@ import pytest
 
 from glasshouse.acts import submission
 from glasshouse.commit import MorphologOutcomeUnknown
-from glasshouse.commit.morpholog_client import values
+from glasshouse.commit.morpholog_client import envelopes, values
 from glasshouse.compute.deliveries import (
     ONE_WINDOW,
     Window,
@@ -19,6 +19,8 @@ from glasshouse.compute.deliveries import (
     delivery_id,
     read_window,
 )
+from glasshouse.imports import refused_why, trades
+from glasshouse.imports.report import ERROR, NOT_ATTEMPTED, QUARANTINED, REJECTED
 from glasshouse.packs.power_fixed_price.products import days_of, work_out
 
 UTC = dt.UTC
@@ -228,3 +230,117 @@ def test_a_lost_answer_to_an_atomic_submission_is_unknown_never_refused() -> Non
                 "trade_date": "2027-02-28",
             },
         )
+
+
+class _RefusesAtomically:
+    """A client whose atomic submission is refused, and which has no
+    other way to answer: a second question would fail the test."""
+
+    def read(self, kind: object, where: dict[str, str]) -> list[object]:
+        return []
+
+    def transact(self, acts: object) -> envelopes.AtomicRejected:
+        return envelopes.AtomicRejected(
+            act=2,
+            reason="gate position_within_limit refused",
+            rule="position_within_limit",
+            witness=[envelopes.WitnessBinding(var="h", value="2027-03-01T08:00:00+00:00")],
+            compared=envelopes.Compared(op="<=", left="12", right="10"),
+        )
+
+
+def test_an_atomic_refusal_is_reported_as_the_ledger_decided_it() -> None:
+    # The refusal carries its own rule, figures and place; the ledger is
+    # never asked again, which would read a later moment and could give
+    # another reason, or none.
+    outcome = submission.propose(
+        _RefusesAtomically(),  # type: ignore[arg-type]
+        "capture_trade",
+        "desk",
+        {
+            "org": "o",
+            "book": "b",
+            "trade": "T",
+            "counterparty": "c",
+            "market": "m",
+            "direction": "buy",
+            "version": "T/v1",
+            "quantity": "12",
+            "price": "1",
+            "delivery": "2027-03-01T07:00:00+00:00/2027-03-01T19:00:00+00:00",
+            "trade_date": "2027-02-28",
+        },
+        explain_on_reject=True,
+    )
+    assert isinstance(outcome, envelopes.Rejected)
+    assert outcome.explanation is None
+    assert outcome.rule == "position_within_limit"
+    assert outcome.compared == envelopes.Compared(op="<=", left="12", right="10")
+    assert [b.var for b in outcome.witness] == ["h"]
+    line = refused_why(outcome)
+    assert line.startswith("position_within_limit: 12 <= 10"), line
+    assert "h = 2027-03-01T08:00:00+00:00" in line
+
+
+def test_an_instant_finer_than_a_microsecond_is_refused_never_cut() -> None:
+    finer = "2027-03-01T07:00:00.0000001+00:00/2027-03-01T19:00:00+00:00"
+    with pytest.raises(ValueError, match="sub-microsecond"):
+        read_window(finer)
+    start, end = finer.split("/")
+    with pytest.raises(ValueError, match="sub-microsecond"):
+        trades.capture_request(_row(delivery_start=start, delivery_end=end), "o")
+
+
+def _row(**delivery: str) -> dict[str, str]:
+    return {
+        "book": "b",
+        "trade": "T",
+        "counterparty": "c",
+        "market": "m",
+        "direction": "buy",
+        "quantity": "1",
+        "price": "1",
+        "trade_date": "2027-02-28",
+        **delivery,
+    }
+
+
+def test_an_empty_delivery_quarantines_its_row_and_no_other() -> None:
+    header = sorted(trades.DELIVERY_COLUMNS)
+    lines = [",".join(header)]
+    for trade, delivery in (("T-1", "peak 2027-03"), ("T-2", ""), ("T-3", "base 2027-03")):
+        row = _row(delivery=delivery) | {"trade": trade}
+        lines.append(",".join(row[column] for column in header))
+    accepted, quarantined = trades.parse_trades("\n".join(lines) + "\n", org="o")
+    assert [request.trade for _, request in accepted] == ["T-1", "T-3"]
+    assert [(line, outcome.status) for line, outcome in quarantined] == [(3, QUARANTINED)]
+    assert "delivery is empty" in quarantined[0][1].detail
+
+
+@pytest.mark.parametrize(
+    ("declined", "status", "said"),
+    [
+        (
+            envelopes.Rejected(reason="gate refused", rule="may_trade_or_declare"),
+            REJECTED,
+            "its delivery was refused, so the trade was not sent: may_trade_or_declare",
+        ),
+        (
+            envelopes.BatchError(code="commit_outcome_unknown", error="connection lost"),
+            NOT_ATTEMPTED,
+            "the answer to its delivery's declaration was lost",
+        ),
+        (
+            envelopes.BatchError(code="serialization_failure", error="conflict"),
+            ERROR,
+            "its delivery could not be declared (serialization_failure",
+        ),
+    ],
+)
+def test_a_row_whose_delivery_was_not_declared_says_so(
+    declined: envelopes.Rejected | envelopes.BatchError, status: str, said: str
+) -> None:
+    # A declaration's fate is never dressed as a refusal of the trade.
+    outcome = trades._undeclared("line 2", declined)  # noqa: SLF001 - the import's one wording
+    assert outcome.status == status
+    assert outcome.detail.startswith(said), outcome.detail

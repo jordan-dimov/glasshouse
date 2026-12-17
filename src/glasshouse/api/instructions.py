@@ -26,7 +26,7 @@ from __future__ import annotations
 import datetime as dt
 from decimal import Decimal
 
-from glasshouse.api.delivered import windows_by_delivery
+from glasshouse.api.delivered import descriptions, windows_by_delivery
 from glasshouse.api.schemas import InstructionRow
 from glasshouse.commit import Moment, models
 
@@ -56,6 +56,7 @@ def list_instructions(
     at = now or dt.datetime.now(dt.UTC)
     where = {"org": org} if book is None else {"org": org, "book": book}
     windows = windows_by_delivery(ledger, org=org)
+    described = descriptions(ledger, org=org)
     listed = []
     for standing in ledger.read(models.InstructionStandingClaim, **where):
         delivered = windows[standing.delivery]
@@ -80,6 +81,8 @@ def list_instructions(
                 delivery=standing.delivery,
                 delivery_start=delivered[0].starts,
                 delivery_end=delivered[-1].ends,
+                windows=len(delivered),
+                description=described.get(standing.delivery),
                 placed_on=standing.placed_on,
                 valid_until=standing.valid_until,
                 proposer=standing.proposer,

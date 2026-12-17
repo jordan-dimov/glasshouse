@@ -853,6 +853,8 @@ transformation declare_delivery(org, delivery, market, first, last, description,
             require window_is_whole_periods: starts_a_period(s, minutes) and starts_a_period(e, minutes)
             require window_is_inside_the_delivery: s at_or_after first and e at_or_before last
             require more_than_one_window: not (s = first and e = last)
+            for (s2, e2) in windows:
+                require windows_are_apart: (s2 = s and e2 = e) or e2 strictly_before s or s2 strictly_after e
             admit DeliveryWindow(org, delivery, s, e)
 
 -- A person declares one window, to trade or instruct a start and an

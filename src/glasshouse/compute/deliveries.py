@@ -91,22 +91,22 @@ def _digest_set(rows: tuple[Window, ...]) -> str:
 
 
 def read_window(text: str) -> Window:
-    """`start/end`, two instants each with its offset (law 9: never
-    guessed), as one window. Raises ValueError saying what is wrong."""
+    """`start/end`, two RFC 3339 instants each with its offset (law 9:
+    never guessed), as one window. Raises ValueError saying what is
+    wrong."""
     parts = text.split("/")
     if len(parts) != 2:
         raise ValueError(f"must be start/end, two instants with their offsets, got {text!r}")
     instants: list[dt.datetime] = []
     for part in parts:
+        # The client's own reading of an instant: an offset is required,
+        # and a fraction finer than a microsecond is refused, never cut.
         try:
-            at = dt.datetime.fromisoformat(part.strip())
-        except ValueError:
-            at = None
-        if at is None or at.tzinfo is None:
+            instants.append(values.parse_timestamp(part.strip()))
+        except values.CodecError as wrong:
             raise ValueError(
                 "must be start/end, each an RFC 3339 instant with its offset, like "
-                f"2027-03-01T07:00:00+00:00/2027-03-01T19:00:00+00:00, got {text!r}"
-            )
-        instants.append(at)
+                f"2027-03-01T07:00:00+00:00/2027-03-01T19:00:00+00:00: {wrong}"
+            ) from None
     (window,) = canonical([(instants[0], instants[1])])
     return window

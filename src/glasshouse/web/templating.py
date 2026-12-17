@@ -115,6 +115,9 @@ RULES_IN_PLAIN_WORDS = {
         "A delivery's id is worked out from what it delivers; this id is not that of these times."
     ),
     "more_than_one_window": "A delivery of one window is declared with the trade that names it.",
+    "windows_are_apart": (
+        "The windows of one delivery may not overlap or touch: write touching windows as one."
+    ),
     "window_is_inside_the_delivery": (
         "Every window must lie between the delivery's first start and last end."
     ),

@@ -78,6 +78,8 @@ def held(
         delivery=delivery,
         delivery_start=first,
         delivery_end=last,
+        windows=len(WINDOWS[delivery]),
+        description=None,
         placed_on=TODAY,
         valid_until=T0,
         proposer="agent",

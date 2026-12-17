@@ -77,6 +77,8 @@ class FakeMoment(Moment):
     @override
     def read(self, model: Any, **where: str) -> Any:
         self.asked.append((model.PREDICATE, where))
+        if model is models.DeliveryDescriptionClaim:
+            return []
         return WINDOWS if model is models.DeliveryWindowClaim else ROWS
 
 
@@ -102,6 +104,7 @@ def test_status_and_what_is_held_come_from_the_ledgers_one_read() -> None:
     # The organisation is the database's to narrow by, not ours.
     assert ledger.asked == [
         ("DeliveryWindow", {"org": "acme-energy"}),
+        ("DeliveryDescription", {"org": "acme-energy"}),
         ("InstructionStanding", {"org": "acme-energy"}),
     ]
     # Each row spans its delivery, from the first window's start to the
@@ -128,5 +131,6 @@ def test_a_book_is_narrowed_by_the_database_too() -> None:
     instructions.list_instructions(ledger, org="acme-energy", book="hedge-de", now=NOW)
     assert ledger.asked == [
         ("DeliveryWindow", {"org": "acme-energy"}),
+        ("DeliveryDescription", {"org": "acme-energy"}),
         ("InstructionStanding", {"org": "acme-energy", "book": "hedge-de"}),
     ]

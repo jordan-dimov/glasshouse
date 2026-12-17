@@ -109,6 +109,23 @@ def plan(
     return Plan([declaration, (act, asked)], windows)
 
 
+def declaration(
+    client: GlasshouseClient, *, org: str, market: str, written: str
+) -> tuple[str, Act | None]:
+    """The id of the delivery `written` describes in a market, and the
+    act that puts it on the record by itself, without a trade, or None
+    when it is there already: how a person makes a product ready for
+    agents to trade. Raises UnreadableError when it cannot be read."""
+    try:
+        windows, description = _read(client, org, market, written)
+    except ValueError as wrong:
+        raise UnreadableError({"delivery": str(wrong)}) from wrong
+    named = delivery_id(org, market, windows)
+    if client.read(models.DeliveryClaim, where={"org": org, "delivery": named}):
+        return named, None
+    return named, _declaration("declare", {}, org, market, named, windows, description)
+
+
 def acts_for(client: GlasshouseClient, act: str, args: Mapping[str, object]) -> list[Act]:
     """`plan(...).acts`."""
     return plan(client, act, args).acts
@@ -123,7 +140,9 @@ def propose(
     explain_on_reject: bool = False,
 ) -> Committed | Rejected:
     """Propose `act` with whatever declaration it needs. Committed is the
-    act's own receipt; a refusal of either act is a Rejected.
+    act's own receipt; a refusal of either act is a Rejected, carrying
+    what the refusal states. Only a single act is explained, by the
+    ledger in the same decision (`explain_on_reject`).
 
     Two desks asking at once for the same delivery nobody has declared
     both send its declaration, and the ledger takes one and turns the
@@ -149,7 +168,7 @@ def propose(
             continue
         if isinstance(outcome, envelopes.AtomicCommitted):
             return outcome.acts[-1].outcome
-        return _refused(client, actor, acts, outcome, explain_on_reject=explain_on_reject)
+        return _refused(outcome)
     raise AssertionError("unreachable: the last attempt returns or raises")
 
 
@@ -199,13 +218,13 @@ def prepare_many(
 
 def declare_all(
     client: GlasshouseClient, actor: str, declarations: Sequence[Act], *, timeout: float | None
-) -> dict[str, Rejected]:
+) -> dict[str, Rejected | envelopes.BatchError]:
     """Declare deliveries ahead of the rows that name them, as one batch,
     each its own decision: what a person may do without a trade, since a
     delivery is a fact that changes nothing until something names it.
-    Returns the refusals by delivery id. A declaration that errored, or
-    whose answer was lost, is not one: the rows naming it go ahead, and
-    the ledger refuses any whose delivery is not there. A delivery another desk declared
+    Returns, by delivery id, every declaration that was not recorded or
+    whose answer was lost: the caller does not send the rows naming
+    them, and says why in the declaration's own words. A delivery another desk declared
     meanwhile is no refusal, because declaring it again changes nothing.
     So a row the ledger later refuses may leave its delivery declared,
     and nothing else. Operational failures raise as `propose_batch`
@@ -223,7 +242,7 @@ def declare_all(
     return {
         str(declarations[receipt.row - 1][1]["delivery"]): receipt.outcome
         for receipt in receipts
-        if isinstance(receipt.outcome, Rejected)
+        if not isinstance(receipt.outcome, Committed)
     }
 
 
@@ -244,27 +263,14 @@ def _explain_all(
     )
 
 
-def _refused(
-    client: GlasshouseClient,
-    actor: str,
-    acts: Sequence[Act],
-    outcome: envelopes.AtomicRejected,
-    *,
-    explain_on_reject: bool,
-) -> Rejected:
-    """A refusal of the pair, as a refusal of one act reads. Its
-    explanation, when asked for, comes from the same question asked again,
-    so it reads the ledger a moment later than the refusal did."""
-    explanation = None
-    if explain_on_reject:
-        try:
-            explanation = _explain_all(client, actor, acts[: outcome.act])
-        except UnanswerableError:
-            explanation = None
+def _refused(outcome: envelopes.AtomicRejected) -> Rejected:
+    """The atomic refusal as the refusal of one act reads, with what it
+    states and nothing more: its reason, rule, figures and witness. It is
+    never explained by asking the ledger again, which would read a later
+    moment and could give another reason, or none."""
     return Rejected(
         reason=outcome.reason,
         rule=outcome.rule,
-        explanation=explanation,
         witness=outcome.witness,
         compared=outcome.compared,
         compared_branches=outcome.compared_branches,

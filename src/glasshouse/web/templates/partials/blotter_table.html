@@ -1,4 +1,4 @@
-{% from "_macros.html" import num_cell, evidence, empty_state, badge %}
+{% from "_macros.html" import num_cell, evidence, empty_state, badge, delivery_cell %}
 {% if trades %}
 <div class="table-scroll">
   <table class="data-table" aria-label="Trades of {{ org }}">
@@ -27,7 +27,7 @@
         <td>{{ trade.direction }}</td>
         {{ num_cell(trade.quantity) }}
         <td class="numeric{% if trade.price < 0 %} neg{% endif %}">{{ trade.price }} {{ trade.currency }}</td>
-        <td>{% if trade.description %}{{ trade.description }}{% else %}{{ trade.delivery_start | window(trade.delivery_end) }}{% endif %}</td>
+        {{ delivery_cell(org, trade) }}
         <td>{{ trade.trade_date }}</td>
         <td><span class="mono" title="effective from {{ trade.effective_from }}">{{ trade.terms_version }}</span>{% if trade.amendment_count %} {{ badge("amended", "changed " ~ trade.amendment_count ~ " time" ~ ("s" if trade.amendment_count != 1 else "")) }}{% endif %}</td>
         <td title="record {{ trade.transition_id }}">{{ trade.actor }}, {{ trade.captured_at | utc }}</td>

@@ -47,6 +47,7 @@ from glasshouse.imports.report import (
     UNKNOWN,
     ImportReport,
     RowOutcome,
+    refused_why,
     why,
 )
 from glasshouse.logging import get_logger
@@ -92,7 +93,15 @@ def capture_request(row: dict[str, str], org: str) -> models.CaptureTradeRequest
         trade_date = dt.date.fromisoformat(row["trade_date"])
     except ValueError:
         raise ValueError(f"trade_date must be an ISO date, got {row['trade_date']!r}") from None
-    delivery = row.get("delivery") or _window(row["delivery_start"], row["delivery_end"])
+    if "delivery" in row:
+        delivery = row["delivery"].strip()
+        if not delivery:
+            raise ValueError(
+                "delivery is empty: give start/end, a product such as peak 2027-03, or the id "
+                "of a delivery on the record"
+            )
+    else:
+        delivery = _window(row["delivery_start"], row["delivery_end"])
     # The first terms version is effective from the trade date and takes
     # the app's version id convention; neither is a column, because
     # neither is the file's to choose.
@@ -118,14 +127,12 @@ def _window(start: str, end: str) -> str:
     a ValueError a desk can act on."""
     for text in (start, end):
         try:
-            at = dt.datetime.fromisoformat(text)
-        except ValueError:
-            at = None
-        if at is None or at.tzinfo is None:
+            values.parse_timestamp(text)
+        except values.CodecError as wrong:
             raise ValueError(
                 "delivery_start/delivery_end must be RFC 3339 instants with an offset from "
-                f"UTC, like 2026-07-01T12:00:00+00:00, got {start!r}/{end!r}"
-            )
+                f"UTC, like 2026-07-01T12:00:00+00:00: {wrong}"
+            ) from None
     return f"{start}/{end}"
 
 
@@ -158,6 +165,32 @@ class ImportIncompleteError(MorphologError):
     def __init__(self, report: ImportReport, cause: Exception) -> None:
         super().__init__(str(cause))
         self.report = report
+
+
+def _undeclared(ref: str, declined: envelopes.Rejected | envelopes.BatchError) -> RowOutcome:
+    """A row whose delivery was not declared, so the row was never sent:
+    said as the declaration's fate, never as a refusal of the trade."""
+    match declined:
+        case envelopes.Rejected():
+            return RowOutcome(
+                ref,
+                REJECTED,
+                f"its delivery was refused, so the trade was not sent: {refused_why(declined)}",
+            )
+        case envelopes.BatchError(code="commit_outcome_unknown", error=error):
+            return RowOutcome(
+                ref,
+                NOT_ATTEMPTED,
+                f"the answer to its delivery's declaration was lost ({error}), so the trade "
+                "was not sent; importing the file again is safe",
+            )
+        case envelopes.BatchError(code=code, error=error):
+            return RowOutcome(
+                ref,
+                ERROR,
+                f"its delivery could not be declared ({code}: {error}), so the trade was not "
+                "sent; importing the file again is safe",
+            )
 
 
 def _receipt_outcome(ref: str, outcome: object) -> RowOutcome:
@@ -236,11 +269,11 @@ def import_trades(
         raise ImportIncompleteError(_in_file_order(outcomes), failed) from failed
     accepted: list[tuple[int, submission.Act]] = []
     for line, act in ready:
-        refusal = declined.get(str(act[1]["delivery"]))
-        if refusal is None:
+        declined_as = declined.get(str(act[1]["delivery"]))
+        if declined_as is None:
             accepted.append((line, act))
         else:
-            outcomes.append((line, _receipt_outcome(f"line {line}", refusal)))
+            outcomes.append((line, _undeclared(f"line {line}", declined_as)))
     if accepted:
         # Annotated, not inferred: the batch row is a heterogeneous
         # envelope (two strings and an argument object), and inference

@@ -52,6 +52,8 @@ Run as `uv run python -m glasshouse.cli <command>`; every command has `--help`.
 | `seed` | Load the demo book and verify it. `--reset` wipes first; it is refused in production, in dev on anything but a local database, and on a database a newer release has written (`--allow-downgrade` overrides that last one, for a [deliberate rollback](operations/upgrading-morpholog.md#rollback)). A plain `seed` refuses a ledger that already has history. |
 | `import-trades` | Import a trades CSV (`book,trade,trade_date,counterparty,market,direction,quantity,price,delivery_start,delivery_end`, or one `delivery` column in place of the last two: `start/end` or a product such as `peak 2027-03`). The new deliveries the rows name are declared first, in one batch, then the rows go in another, each its own decision. Bad rows are quarantined and explained, never coerced. `--preview` commits nothing. |
 | `import-curves` | Import a curves CSV (`market,as_of,version,period_start,price`), one price per delivery period of the market. Prices are in the currency of the market named. |
+| `declare-delivery` | Put a delivery on the record without trading it (`start/end` or a product such as `peak 2027-03`), so that an agent may trade it. Prints its id. |
+| `delivery` | Every window of a delivery, by its id. |
 | `set-limit` | Set or replace a book's cap on its net position, in MW at any time. |
 | `project` | Bring the read tables up to date with the ledger. `--follow` runs it as a worker. |
 | `verify` | Check that the operational database still agrees with the ledger (six independent checks). The exit code says whether it does. |
@@ -92,6 +94,7 @@ Interactive documentation is served at `/docs` on a running server. Every read t
 | `GET /valuations` | Each valuation, naming the curve and trade version it used. |
 | `GET /markets`, `/curves`, `/curves/diff` | Markets, curve versions, and what changed between two versions. |
 | `GET /instructions` | Open orders and what each holds under its book's limit. |
+| `GET /deliveries/{id}` | Every window of a delivery a trade or an order names, within the organisation. |
 | `GET /audit` | Every accepted change, newest first. |
 | `GET /refusals` | Recent refused proposals. Not complete; see below. |
 | `POST /explain` | Whether a change would be accepted, and why not. Records nothing. |

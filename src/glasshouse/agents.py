@@ -57,13 +57,22 @@ from mcp.server.mcpserver.utilities.func_metadata import ArgModelBase, FuncMetad
 from pydantic import BaseModel, Field, create_model
 
 from glasshouse.acts import OFFERS, Offer, UnreadableError, arguments, submission
-from glasshouse.api import asof, business_day, instructions, mandates, queries, refusals
+from glasshouse.api import (
+    asof,
+    business_day,
+    delivered,
+    instructions,
+    mandates,
+    queries,
+    refusals,
+)
 from glasshouse.api import audit as audit_queries
 from glasshouse.api.routers.explain import flatten_rejection, refusal_of
 from glasshouse.api.schemas import (
     AuditEntry,
     BlotterTrade,
     BusinessDay,
+    DeliveryView,
     ExactDecimal,
     InstructionRow,
     PositionPeriod,
@@ -79,7 +88,7 @@ from glasshouse.commit import (
     one_moment,
 )
 from glasshouse.commit.morpholog_client import envelopes
-from glasshouse.imports.report import why
+from glasshouse.imports.report import refused_why, why
 from glasshouse.logging import get_logger
 from glasshouse.projections import reads_show
 
@@ -302,12 +311,11 @@ def _proposed(at: Desk, act: str, args: dict[str, object]) -> ProposalOutcome:
             ),
         )
     if isinstance(outcome, envelopes.Rejected):
-        explained = outcome.explanation
         return ProposalOutcome(
             outcome="refused",
             accepted=False,
             actor=at.actor,
-            summary=why(explained) or outcome.reason,
+            summary=refused_why(outcome),
             refusal=refusal_of(outcome),
             related_parameters=outcome.related_parameters,
         )
@@ -505,6 +513,19 @@ def build_server(desk: Callable[[], Desk]) -> MCPServer:
             (PositionLimit(book=limit.book, cap_mw=limit.cap) for limit in caps),
             key=lambda limit: limit.book,
         )
+
+    @server.tool()
+    def delivery(delivery: str) -> DeliveryView:
+        """Every window a delivery delivers in, by its id (a trade's or an
+        instruction's `delivery`). A product such as a month of peak is
+        its working days' windows, not one stretch from its first start
+        to its last end; nothing is delivered between windows."""
+        at = desk()
+        with one_moment(at.engine) as ledger:
+            found = delivered.delivery(ledger, org=at.org, delivery=delivery)
+        if found is None:
+            raise ToolError(f"no delivery {delivery} in this organisation")
+        return found
 
     @server.tool()
     def list_mandates(mine_only: bool = False) -> list[Mandate]:
