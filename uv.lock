@@ -219,14 +219,14 @@ wheels = [
 
 [[package]]
 name = "commodities"
-version = "0.8.0"
+version = "0.9.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "tzdata", marker = "sys_platform == 'win32'" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/6c/61/91a5f407972a4920d66148ee12316c22706118be6ed221cbbfab4205abdb/commodities-0.8.0.tar.gz", hash = "sha256:bb109ecc5b3b5b8fa7ce62c9c7dbb5d2611c91f93a73dc7366dbfd1bb8700f08", size = 36913, upload-time = "2026-12-16T15:13:09.912Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/21/0e/45248041a93b86af1e939e53fd7a25f51ffd4c09aa9fb340af59c8468b02/commodities-0.9.0.tar.gz", hash = "sha256:fce0ae4d0fbd935208aa103b35f5c8477b31e3a3d03186227bc05410eed10e13", size = 51182, upload-time = "2026-12-17T17:53:27.603Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/0e/37/0eb9125c93d5542f9d38cefecaa2697ea7d52c46d855c48e1cf5cbf1fdec/commodities-0.8.0-py3-none-any.whl", hash = "sha256:738474c399d052dcf6f426f1858190d1add38e3c4803b0596dbe26e6d6490c59", size = 39035, upload-time = "2026-12-16T15:13:08.93Z" },
+    { url = "https://files.pythonhosted.org/packages/68/b9/78ea0d0ebfcb3623c2525b197729d77d0d7a6d99e484350d669563c5499a/commodities-0.9.0-py3-none-any.whl", hash = "sha256:7e77d9121be6861dd39825601cedb805fc444908e941a82e0b9541401b5c9914", size = 52610, upload-time = "2026-12-17T17:53:26.573Z" },
 ]
 
 [[package]]
@@ -443,7 +443,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "alembic", specifier = ">=1.20.1" },
-    { name = "commodities", specifier = ">=0.8.0" },
+    { name = "commodities", specifier = ">=0.9.0" },
     { name = "fastapi", specifier = ">=0.168.0" },
     { name = "jinja2", specifier = ">=3.1" },
     { name = "mcp", specifier = ">=2.3.0" },
