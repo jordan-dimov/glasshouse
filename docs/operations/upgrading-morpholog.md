@@ -137,7 +137,7 @@ Restoring onto Render itself (into the live database, or a new one swapped in by
 
 ## Release-specific notes
 
-Only for releases a database may still have to cross. The demo is on v0.0.22, and notes for earlier releases are in this file's git history.
+Only for releases a database may still have to cross. The demo is on v0.0.23, and notes for earlier releases are in this file's git history.
 
 - **v0.0.23 (migrations 036 to 038, rules `39f9f26e`)**: deploy it in the order for a [model change](#model-changes), because the rules changed too. No fact changed shape, so a kept ledger can also be upgraded in place: `provision` took a ledger seeded by the previous release forward in about 3 s, its 84 changes rehearse the same, and a checkpoint saved before still verifies.
   - Before migrating a kept ledger, run `morpholog migrate --check`. It lists any claim held twice because one figure was written two ways (`1` and `1.0`), which migration 038 merges. If `audit verify` then says `respelt`, run `rehearse`: a decision made while both stood may have been wrong.
