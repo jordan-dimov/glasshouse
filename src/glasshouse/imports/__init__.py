@@ -10,7 +10,7 @@ missing content.
 """
 
 from glasshouse.imports.curves import import_curves, parse_curves, preview_curves
-from glasshouse.imports.report import ImportReport, RowOutcome, why
+from glasshouse.imports.report import ImportReport, RowOutcome, refused_why, why
 from glasshouse.imports.trades import (
     ImportFormatError,
     ImportIncompleteError,
@@ -30,5 +30,6 @@ __all__ = [
     "parse_trades",
     "preview_curves",
     "preview_trades",
+    "refused_why",
     "why",
 ]

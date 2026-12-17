@@ -47,7 +47,7 @@ def test_no_invariant_would_refuse_the_history_the_previous_rules_admitted() -> 
     }
     assert refusing == {}
     # Every invariant of the programme was scored, the new ones included.
-    assert len(report.invariants) == 58
+    assert len(report.invariants) == 67
 
 
 def test_the_gates_refuse_only_what_a_rule_change_meant_to_refuse() -> None:
@@ -55,10 +55,12 @@ def test_the_gates_refuse_only_what_a_rule_change_meant_to_refuse() -> None:
     # under today's programme. The record predates the armed ledger root
     # (#94), so its ten grants by an unestablished root are refused by
     # `may_grant_authority`, which is that change doing its job. It also
-    # predates declared markets: its six captures and one amendment (seven)
-    # and its first curve (one, and worded differently, so reported apart)
-    # are refused by `market_is_declared`, because no market in that record
-    # was ever declared. And it predates the business date (#44): its
+    # predates declared markets: its first curve is refused by
+    # `market_is_declared`, because no market in that record was ever
+    # declared. Its six captures and one amendment (seven) name a start
+    # and an end where today's acts name a delivery (#173), so they cannot
+    # be replayed at all (unreplayable, arity). And it predates the
+    # business date (#44): its
     # thirteen marks are refused by `business_date_is_set`, because nothing
     # in it ever rolled one. (Markets were changed while no ledger was
     # kept, and have no upgrade path for one.) Anything else here is a gate
@@ -69,7 +71,6 @@ def test_the_gates_refuse_only_what_a_rule_change_meant_to_refuse() -> None:
     assert report.transitions_replayed == 32
     assert {(refusal.rule, refusal.would_refuse) for refusal in report.refusals} == {
         ("may_grant_authority", 10),
-        ("market_is_declared", 7),
         ("market_is_declared", 1),
         ("business_date_is_set", 13),
     }
@@ -77,9 +78,10 @@ def test_the_gates_refuse_only_what_a_rule_change_meant_to_refuse() -> None:
     # Every mark in the record replays again: it was proposed without a
     # currency, and `admit_valuation` has looked the currency up itself
     # since the 0.0.19 adoption, so the call has
-    # its old shape. Nothing is unreplayable.
-    assert (totals.same, totals.would_reject, totals.unreplayable) == (1, 31, 0)
-    assert totals.unreplayable_because.arity == 0
+    # its old shape. Only the seven acts that named a start and an end
+    # are unreplayable.
+    assert (totals.same, totals.would_reject, totals.unreplayable) == (1, 24, 7)
+    assert totals.unreplayable_because.arity == 7
     # The exact-arithmetic check the v0.0.17 upgrade asks for: no recorded
     # proposal errors where `+`, `-` and `*` used to round, and none
     # decides to other claims.

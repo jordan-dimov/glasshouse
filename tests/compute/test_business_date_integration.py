@@ -53,6 +53,7 @@ from tests.support import (
     now,
     provision,
     refused,
+    window,
 )
 
 pytestmark = [needs_live_stack, pytest.mark.usefixtures("cli_binary")]
@@ -108,8 +109,7 @@ def _desk(client: GlasshouseClient, store: CurveStore, org: str) -> None:
             version=terms_version_id(f"{org}/DB-1", 1),
             quantity=Decimal("5"),
             price=Decimal("82"),
-            delivery_start=DAY_ONE + dt.timedelta(hours=8),
-            delivery_end=DAY_ONE + dt.timedelta(hours=10),
+            delivery=window(DAY_ONE + dt.timedelta(hours=8), DAY_ONE + dt.timedelta(hours=10)),
             trade_date=TRADE_DATE,
         ),
         "alice",
@@ -264,8 +264,7 @@ def _second_trade(client: GlasshouseClient, org: str) -> None:
             version=terms_version_id(f"{org}/DB-2", 1),
             quantity=Decimal("3"),
             price=Decimal("90"),
-            delivery_start=DAY_ONE + dt.timedelta(hours=12),
-            delivery_end=DAY_ONE + dt.timedelta(hours=14),
+            delivery=window(DAY_ONE + dt.timedelta(hours=12), DAY_ONE + dt.timedelta(hours=14)),
             trade_date=TRADE_DATE,
         ),
         "alice",
@@ -430,8 +429,7 @@ def test_a_trade_that_cannot_be_valued_is_counted_not_dropped(
                 version=terms_version_id(f"{org}/{trade}", 1),
                 quantity=Decimal("1"),
                 price=Decimal("80"),
-                delivery_start=DAY_ONE + dt.timedelta(hours=20),
-                delivery_end=DAY_ONE + dt.timedelta(hours=21),
+                delivery=window(DAY_ONE + dt.timedelta(hours=20), DAY_ONE + dt.timedelta(hours=21)),
                 trade_date=trade_date,
             ),
             "alice",

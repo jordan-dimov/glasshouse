@@ -15,7 +15,7 @@ if sys.version_info < (3, 12):
     )
 
 PROGRAM = "glasshouse"
-MODEL_HASH = "sha256:e06d68f20d79baa4d7e1dbf85cdc348436b61512829106f94b4014f72bbdbe20"
+MODEL_HASH = "sha256:0f01a1b0d33af6c103876203c03861ab9042235ea511abc536a1c18a325b6dfe"
 MORPHOLOG_VERSION = "0.0.23"
 PYTHON_FLOOR = (3, 12)
 

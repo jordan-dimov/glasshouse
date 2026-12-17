@@ -72,10 +72,11 @@ def test_totals_are_one_per_currency_and_the_german_figures_stand(app: TestClien
     totals = {v["currency"]: (v["trade_count"], v["total_mtm"]) for v in overview["valuations"]}
     # 287.5 EUR is the German total from before currencies, to the cent;
     # the two fills of the seed's Thursday (hours 22-24, marked against
-    # the corrected curve) add 69 and 34.
-    assert totals == {"EUR": (8, "390.5"), "GBP": (3, "153.50")}
+    # the corrected curve) add 69 and 34, and the day's base, peak and
+    # off-peak products 240, 72 and 198.
+    assert totals == {"EUR": (11, "900.5"), "GBP": (3, "153.50")}
     assert [v["currency"] for v in overview["valuations"]] == ["EUR", "GBP"]
-    assert "8 trades valued in EUR" in page
+    assert "11 trades valued in EUR" in page
     assert "3 trades valued in GBP" in page
     # No figure anywhere adds the two.
     assert "544" not in page
@@ -126,8 +127,19 @@ def test_an_agent_is_told_the_currency_of_every_price(seeded: GlasshouseClient) 
         engine.dispose()
     assert markets == {
         "result": [
-            {"market": "de-power", "currency": "EUR", "delivery_minutes": 60},
-            {"market": GB_MARKET, "currency": "GBP", "delivery_minutes": 30},
+            # Each with the exchange whose hours its products follow.
+            {
+                "market": "de-power",
+                "currency": "EUR",
+                "delivery_minutes": 60,
+                "convention": "eex_germany",
+            },
+            {
+                "market": GB_MARKET,
+                "currency": "GBP",
+                "delivery_minutes": 30,
+                "convention": "ice_britain",
+            },
         ]
     }
     assert [(t["trade"], t["price"], t["currency"]) for t in trades["result"]] == [

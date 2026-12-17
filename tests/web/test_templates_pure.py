@@ -78,6 +78,9 @@ def _sell(trade: str = "T-002") -> BlotterTrade:
         currency="EUR",
         delivery_start=T0,
         delivery_end=T0 + dt.timedelta(hours=2),
+        delivery="sha256:" + "0" * 64,
+        windows=1,
+        description=None,
         captured_at=T0,
         transition_id="txn-0123456789abcdef",
         actor="alice",
@@ -362,6 +365,8 @@ def test_the_imports_page_states_the_contracts_truthfully() -> None:
     assert curves_line in html
     assert set(trades_line.split(",")) == TRADE_COLUMNS
     assert set(curves_line.split(",")) == CURVE_COLUMNS
+    # And the one-column form, which also takes a product.
+    assert "peak 2027-03" in html
     assert "morpholog#" not in html  # no note for insiders on a visitor's screen
     assert "Not verified on a local copy" in html  # identity, said honestly
 

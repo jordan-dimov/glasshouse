@@ -19,8 +19,10 @@ from fastapi.testclient import TestClient
 from mcp import Client, StdioServerParameters
 from mcp.types import CallToolResult
 
+from glasshouse.acts import submission
 from glasshouse.agents import Desk, build_server
 from glasshouse.api.app import create_app
+from glasshouse.commit import Committed
 from glasshouse.compute.store import engine_url
 from glasshouse.seed import AGENT, ALGO, ALGO_MANDATE, ALGO_MODEL, ORG
 from tests.support import BINARY, DB, needs_live_stack, seeded_ledger
@@ -34,8 +36,7 @@ RELATED = [
     "trade",
     "direction",
     "quantity",
-    "delivery_start",
-    "delivery_end",
+    "delivery",
     "trade_date",
 ]
 HOUR = dt.datetime(2026, 7, 1, 12, tzinfo=dt.UTC)  # spec-de holds 20 MW here, cap 25
@@ -51,8 +52,7 @@ def trade(name: str, *, quantity: str = "2", direction: str = "buy") -> dict[str
         "direction": direction,
         "quantity": quantity,
         "price": "80",
-        "delivery_start": HOUR.isoformat(),
-        "delivery_end": (HOUR + dt.timedelta(hours=1)).isoformat(),
+        "delivery": f"{HOUR.isoformat()}/{(HOUR + dt.timedelta(hours=1)).isoformat()}",
     }
 
 
@@ -62,6 +62,14 @@ def desk() -> Any:
     the tests below read one story, each from its own trades."""
     client, engine = seeded_ledger()
     engine.dispose()
+    # The window the tests trade in is on the record before any of them
+    # runs, so asking about a trade in it never depends on which test
+    # booked there first (a new delivery cannot be asked about until
+    # morpholog#1028).
+    noon = trade("")["delivery"]
+    _, declaring = submission.declaration(client, org=ORG, market="de-power", written=noon)
+    if declaring is not None:
+        assert isinstance(client.propose(declaring[0], "demo", declaring[1]), Committed)
     reads = sa.create_engine(engine_url(DB))
     yield Desk(client=client, engine=reads, actor=ALGO, org=ORG, model=ALGO_MODEL)
     reads.dispose()
@@ -94,8 +102,14 @@ def test_the_book_is_read_through_the_tools_now_and_as_it_stood(desk: Desk) -> N
     }
     assert net_at_noon(desk) is not None
     # Before the first capture the book was empty, and the tool says so.
+    # The capture's delivery is declared in the same decision, just before
+    # it, so the moment before is the one before the declaration.
     tail = desk.client.audit_named()
-    first = next(i for i, row in enumerate(tail) if row.transformation_name == "capture_trade")
+    first = next(
+        i
+        for i, row in enumerate(tail)
+        if row.transformation_name in {"capture_trade", "declare_window", "declare_delivery"}
+    )
     before = tail[first - 1].ordering
     assert before is not None
     assert call(desk, "list_trades", {"as_of": before.ordered_at.isoformat()}) == []
@@ -159,6 +173,15 @@ def test_an_assistant_with_no_mandate_books_nothing(desk: Desk) -> None:
         "market": "de-power",
         "trade_date": "2026-06-30",
     }
+    # On a new delivery the trade goes with its declaration as one
+    # decision, and the ledger refuses that first: reported as decided.
+    unused = "2026-07-02T05:00:00+00:00/2026-07-02T06:00:00+00:00"  # no other test's
+    fresh = call(assistant, "propose_trade", capture | {"delivery": unused})
+    assert fresh["accepted"] is False
+    assert fresh["refusal"]["rule"] == "may_trade_or_declare"
+    # On a delivery on the record the trade goes alone.
+    on_record = next(t for t in call(desk, "list_trades") if t["book"] == "hedge-de")
+    capture["delivery"] = on_record["delivery"]
     outcome = call(assistant, "propose_trade", capture)
     assert outcome["accepted"] is False
     assert outcome["refusal"]["rule"] == "may_capture_trade"
@@ -218,7 +241,7 @@ def test_the_cli_serves_the_same_tools_over_stdio(desk: Desk) -> None:
 
     names, limits = anyio.run(go)
     assert {"propose_trade", "trade_under_mandate"} <= names
-    assert len(names) == 23
+    assert len(names) == 24
     assert {"book": "spec-de", "cap_mw": "25"} in limits["result"]
 
 
@@ -284,3 +307,32 @@ def test_the_same_refusals_are_on_the_api_and_the_audit_screen(
     assert "SCREEN-1" not in page[page.index("<h2>Changes") :]
     # A short recent list on the first page, not repeated on every page.
     assert "Refused lately" not in older
+
+
+def test_every_door_shows_the_windows_of_a_delivery(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The seeded off-peak trade delivers in two windows of one day, not
+    # one stretch from the first start to the last end.
+    (offpeak,) = [t for t in call(desk, "list_trades") if t["trade"] == "P-003"]
+    named = offpeak["delivery"]
+    assert offpeak["windows"] == 2
+    tool = call(desk, "delivery", {"delivery": named})
+    assert len(tool["windows"]) == 2
+    assert tool["description"].startswith("offpeak")
+    monkeypatch.setenv("GLASSHOUSE_DATABASE_URL", DB)
+    monkeypatch.setenv("GLASSHOUSE_MORPHOLOG_BIN", str(BINARY))
+    monkeypatch.delenv("GLASSHOUSE_MCP_TOKEN", raising=False)
+    monkeypatch.delenv("GLASSHOUSE_DEMO_PASSWORD", raising=False)
+    with TestClient(create_app()) as client:
+        api = client.get(f"/deliveries/{named}", params={"org": ORG})
+        elsewhere = client.get(f"/deliveries/{named}", params={"org": "another-org"})
+        page = client.get(f"/ui/deliveries/{named}", params={"org": ORG})
+        trades = client.get("/ui/blotter", params={"org": ORG}).text
+    assert api.status_code == 200, api.text
+    assert api.json()["windows"] == tool["windows"]
+    assert elsewhere.status_code == 404
+    assert page.status_code == 200
+    assert page.text.count("<tr><td>") == 2
+    assert f"/ui/deliveries/{named.replace(':', '%3A')}" in trades
+    assert "(2 windows," in trades

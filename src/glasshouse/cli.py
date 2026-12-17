@@ -28,14 +28,14 @@ import typer
 from pydantic import ValidationError
 from typer.main import get_command
 
-from glasshouse.acts import OFFERS, Offer, UnreadableError, arguments
+from glasshouse.acts import OFFERS, Offer, UnreadableError, arguments, submission
 from glasshouse.agents import (
     Desk,
     NotAnAgentError,
     build_server,
     require_declared_agent,
 )
-from glasshouse.api import fills, mandates
+from glasshouse.api import delivered, fills, mandates
 from glasshouse.api.deps import build_client, build_engine
 from glasshouse.commit import (
     MODEL_FILE,
@@ -66,7 +66,7 @@ from glasshouse.imports import (
     import_trades,
     preview_curves,
     preview_trades,
-    why,
+    refused_why,
 )
 from glasshouse.logging import configure_logging, get_logger
 from glasshouse.projections import catch_up, follow
@@ -140,9 +140,13 @@ def _committed_or_exit(
     """Propose one act; a refusal is printed in the ledger's own words
     (`refused: <rule>: ...`) and exits 1. A named gate's refusal also
     names the options it reads, so the typist knows where to look."""
-    outcome = client.propose(act, actor, args, explain_on_reject=True)
+    try:
+        outcome = submission.propose(client, act, actor, args, explain_on_reject=True)
+    except UnreadableError as malformed:
+        print(f"error: {malformed}", file=sys.stderr)
+        raise typer.Exit(code=2) from malformed
     if isinstance(outcome, Rejected):
-        print(f"refused: {why(outcome.explanation)}", file=sys.stderr)
+        print(f"refused: {refused_why(outcome)}", file=sys.stderr)
         if outcome.related_parameters:
             print(f"  reads: {', '.join(outcome.related_parameters)}", file=sys.stderr)
         raise typer.Exit(code=1)
@@ -224,7 +228,8 @@ for _offer in OFFERS["command"]:
 @app.command(
     "import-trades",
     help="Import a trades CSV (book,trade,trade_date,counterparty,market,direction,quantity,"
-    "price,delivery_start,delivery_end).",
+    "price, then delivery_start,delivery_end or one column delivery: start/end or a "
+    "product such as 'peak 2027-03').",
 )
 def import_trades_command(
     file: Annotated[Path, typer.Argument(help="the CSV file")],
@@ -323,6 +328,50 @@ def seed_command(
 ) -> None:
     report = run_seed(_db(database_url), reset=reset, allow_downgrade=allow_downgrade)
     print(report.render())
+
+
+@app.command(
+    "declare-delivery",
+    help="Put a delivery on the record without trading it, so agents may trade it: "
+    "start/end, or a product such as 'peak 2027-03'. Prints its id.",
+)
+def declare_delivery_command(
+    delivery: Annotated[str, typer.Argument(help="start/end, or a product like 'peak 2027-03'")],
+    org: Annotated[str, typer.Option(help="the organisation")],
+    market: Annotated[str, typer.Option(help="the market it is delivered in")],
+    actor: Annotated[str, typer.Option(help="who declares it")],
+    database_url: DatabaseUrl = "",
+) -> None:
+    client = _client(_db(database_url))
+    try:
+        named, act = submission.declaration(client, org=org, market=market, written=delivery)
+    except UnreadableError as malformed:
+        print(f"error: {malformed}", file=sys.stderr)
+        raise typer.Exit(code=2) from malformed
+    if act is not None:
+        _committed_or_exit(client, act[0], actor, act[1])
+    print(named if act is not None else f"{named} (already on the record)")
+
+
+@app.command("delivery", help="Every window a delivery delivers in, by its id.")
+def delivery_command(
+    delivery: Annotated[str, typer.Argument(help="the delivery's id, as a trade names it")],
+    org: Annotated[str, typer.Option(help="the organisation")],
+    database_url: DatabaseUrl = "",
+) -> None:
+    engine = sa.create_engine(engine_url(_db(database_url)))
+    try:
+        with one_moment(engine) as ledger:
+            found = delivered.delivery(ledger, org=org, delivery=delivery)
+    finally:
+        engine.dispose()
+    if found is None:
+        print(f"error: no delivery {delivery} in {org}", file=sys.stderr)
+        raise typer.Exit(code=1)
+    print(f"{found.market}  {found.description or 'declared by ' + found.declared_by}")
+    for window in found.windows:
+        print(f"{window.starts.isoformat()}/{window.ends.isoformat()}")
+    print(f"{len(found.windows)} window(s)")
 
 
 @app.command("mandates", help="Every agent's mandate, where it stands and how much is used.")

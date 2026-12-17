@@ -9,6 +9,22 @@ from glasshouse.api import instructions
 from glasshouse.commit import Moment, models
 
 NOW = dt.datetime(2026, 7, 1, 12, tzinfo=dt.UTC)
+DELIVERY = "sha256:" + "d" * 64
+#: The delivery the instructions name: two windows, read beside them.
+WINDOWS = [
+    models.DeliveryWindowClaim(
+        org="acme-energy",
+        delivery=DELIVERY,
+        starts=dt.datetime(2026, 7, 2, 6, tzinfo=dt.UTC),
+        ends=dt.datetime(2026, 7, 2, 18, tzinfo=dt.UTC),
+    ),
+    models.DeliveryWindowClaim(
+        org="acme-energy",
+        delivery=DELIVERY,
+        starts=dt.datetime(2026, 7, 1, 6, tzinfo=dt.UTC),
+        ends=dt.datetime(2026, 7, 1, 18, tzinfo=dt.UTC),
+    ),
+]
 
 
 def standing(
@@ -31,8 +47,7 @@ def standing(
         quantity=Decimal("4"),
         limit_price=Decimal("80"),
         currency="EUR",
-        delivery_start=dt.datetime(2026, 7, 2, tzinfo=dt.UTC),
-        delivery_end=dt.datetime(2026, 7, 2, 2, tzinfo=dt.UTC),
+        delivery=DELIVERY,
         placed_on=dt.date(2026, 7, 1),
         valid_until=valid_until,
         proposer="agent",
@@ -62,7 +77,9 @@ class FakeMoment(Moment):
     @override
     def read(self, model: Any, **where: str) -> Any:
         self.asked.append((model.PREDICATE, where))
-        return ROWS
+        if model is models.DeliveryDescriptionClaim:
+            return []
+        return WINDOWS if model is models.DeliveryWindowClaim else ROWS
 
 
 def test_status_and_what_is_held_come_from_the_ledgers_one_read() -> None:
@@ -85,7 +102,21 @@ def test_status_and_what_is_held_come_from_the_ledgers_one_read() -> None:
         "I-gone": ("not required", None),
     }
     # The organisation is the database's to narrow by, not ours.
-    assert ledger.asked == [("InstructionStanding", {"org": "acme-energy"})]
+    assert ledger.asked == [
+        ("DeliveryWindow", {"org": "acme-energy"}),
+        ("DeliveryDescription", {"org": "acme-energy"}),
+        ("InstructionStanding", {"org": "acme-energy"}),
+    ]
+    # Each row spans its delivery, from the first window's start to the
+    # last one's end, whatever order the windows were read in.
+    spans = {(row.delivery, row.delivery_start, row.delivery_end) for row in rows}
+    assert spans == {
+        (
+            DELIVERY,
+            dt.datetime(2026, 7, 1, 6, tzinfo=dt.UTC),
+            dt.datetime(2026, 7, 2, 18, tzinfo=dt.UTC),
+        )
+    }
 
 
 def test_open_only_keeps_what_still_holds_room() -> None:
@@ -98,4 +129,8 @@ def test_open_only_keeps_what_still_holds_room() -> None:
 def test_a_book_is_narrowed_by_the_database_too() -> None:
     ledger = FakeMoment()
     instructions.list_instructions(ledger, org="acme-energy", book="hedge-de", now=NOW)
-    assert ledger.asked == [("InstructionStanding", {"org": "acme-energy", "book": "hedge-de"})]
+    assert ledger.asked == [
+        ("DeliveryWindow", {"org": "acme-energy"}),
+        ("DeliveryDescription", {"org": "acme-energy"}),
+        ("InstructionStanding", {"org": "acme-energy", "book": "hedge-de"}),
+    ]

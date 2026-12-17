@@ -26,13 +26,14 @@ from typing import Annotated, Any
 from urllib.parse import quote
 
 import sqlalchemy as sa
-from fastapi import APIRouter, File, Form, Query, Request, Response, UploadFile
+from fastapi import APIRouter, File, Form, HTTPException, Query, Request, Response, UploadFile
 from fastapi.responses import RedirectResponse, StreamingResponse
 from pydantic import BaseModel
 
 from glasshouse.api import (
     asof,
     business_day,
+    delivered,
     fills,
     health,
     instructions,
@@ -591,17 +592,20 @@ def imports_preview(
 # for a half-hour in the British market (so in pounds), and one has a quantity
 # that is not a number. Previewing it shows an acceptance, a refusal by
 # a rule and a row set aside, which is the whole idea of the screen.
+# Its rows name deliveries the demo seed has declared (T-005's and
+# G-002's), so a preview can answer for them: a trade on a delivery not
+# yet on the record can be asked about once morpholog#1028 is released.
 SAMPLE_TRADES = (
     "book,trade,trade_date,counterparty,market,direction,quantity,price,"
     "delivery_start,delivery_end\n"
     "spec-de,S-001,2026-06-30,nordkraft,de-power,buy,2,80,"
-    "2026-07-01T12:00:00+00:00,2026-07-01T13:00:00+00:00\n"
+    "2026-07-01T12:00:00+00:00,2026-07-01T18:00:00+00:00\n"
     "spec-de,S-002,2026-06-30,nordkraft,de-power,buy,10,80,"
-    "2026-07-01T12:00:00+00:00,2026-07-01T13:00:00+00:00\n"
+    "2026-07-01T12:00:00+00:00,2026-07-01T18:00:00+00:00\n"
     "spec-gb,S-003,2026-06-30,albion-power,gb-power,sell,3,79,"
-    "2026-07-01T16:30:00+00:00,2026-07-01T17:00:00+00:00\n"
+    "2026-07-01T16:00:00+00:00,2026-07-01T20:00:00+00:00\n"
     "spec-de,S-004,2026-06-30,nordkraft,de-power,buy,ten,80,"
-    "2026-07-01T12:00:00+00:00,2026-07-01T13:00:00+00:00\n"
+    "2026-07-01T12:00:00+00:00,2026-07-01T18:00:00+00:00\n"
 )
 SAMPLE_FILENAME = "sample-trades.csv"
 
@@ -737,8 +741,10 @@ def imports_commit(
             "already committed come back as lawful rejections, never duplicates.",
         )
     except MorphologRequestError as refused:
-        # The binary's own statement that the batch was refused before
-        # its first row, by published code: nothing ran, nothing landed.
+        # The binary's own statement that the batch of trades was refused
+        # before its first row, by published code: no trade ran. A
+        # delivery declared ahead of the rows may stand, which changes
+        # nothing until a trade names it.
         # Only the trades path batches; a curves import proposes one
         # curve at a time and accounts for each, so a request error
         # cannot reach here from it - and if a future kind did, "nothing
@@ -752,7 +758,7 @@ def imports_commit(
             502,
             "The import was refused whole",
             f"The commit layer refused the batch before its first row ({refused.code}); "
-            "nothing was committed. Re-run the same file once the cause is fixed.",
+            "no trade was recorded. Re-run the same file once the cause is fixed.",
         )
     except MorphologError as failure:
         return _import_failed(request, org, kind, failure)
@@ -933,6 +939,22 @@ def checkpoint_download(
         media_type="application/json",
         headers={"Content-Disposition": 'attachment; filename="glasshouse-checkpoint-anchor.json"'},
     )
+
+
+@router.get("/ui/deliveries/{delivery}")
+def delivery_screen(
+    request: Request, engine: EngineDep, delivery: str, org: str | None = None
+) -> Response:
+    """Every window of one delivery of the organisation: what a trade or
+    an order that names it delivers."""
+    if not org:
+        return RedirectResponse("/ui", status_code=303)
+    with one_moment(engine) as ledger:
+        found = delivered.delivery(ledger, org=org, delivery=delivery)
+    if found is None:
+        raise HTTPException(status_code=404, detail=f"no delivery {delivery} in {org}")
+    context = _chrome(engine, org, "blotter") | {"found": found}
+    return templates.TemplateResponse(request, "delivery.html", context)
 
 
 @router.get("/ui/positions")

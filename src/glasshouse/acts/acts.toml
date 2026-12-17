@@ -13,8 +13,10 @@ instruction = "the instruction's id, unique in the organisation"
 trade = "your identifier for the trade, unique in the organisation"
 counterparty = "who the trade is with"
 price = "per MWh, in the currency of the market"
-delivery_start = "when delivery starts, where a delivery period of the market starts"
-delivery_end = "when delivery ends, where a delivery period of the market ends, not included"
+delivery = """when it delivers: start/end, two instants with their offsets, each where a \
+delivery period of the market starts (the end not included); or a product, base, peak or \
+offpeak, then a year, quarter, month or day, such as peak 2027-03, in a market that follows \
+an exchange's hours (see list_markets); or the id of a delivery already on the record"""
 
 [shared.choices]
 direction = ["buy", "sell"]
@@ -32,6 +34,7 @@ its limit on one side at some time, counting what open instructions hold
 as if they filled. The trade takes the currency of the market, which you
 do not state, and its delivery starts and ends where a delivery period
 of the market does: every 60, 30 or 15 minutes (see list_markets). A
+product such as peak 2027-03 is one trade over all its windows. A
 market that has not been declared is refused."""
 parameters.trade_date = "the date the trade was struck, on or before delivery starts"
 
@@ -45,9 +48,12 @@ book and market are the mandate's. It is refused if the mandate is not
 approved, is suspended or has ended, if the model you run on is not the
 approved one, or if the trade falls outside any bound: side, largest
 order (MW), total energy in MWh (this trade's MW times its hours, added
-to every trade already booked under it), price band, delivery window. The
+to every trade already booked under it), price band, delivery dates. The
 book's position limit applies as for any trade. The trade date is today
-(UTC) and the model is the one your door reports: you state neither."""
+(UTC) and the model is the one your door reports: you state neither.
+You may give a start and an end, or name a product a person has already
+put on the record; you cannot put a product of several windows on the
+record yourself."""
 
 [propose_mandate]
 doors = { agents = "propose_mandate", command = "propose-mandate" }

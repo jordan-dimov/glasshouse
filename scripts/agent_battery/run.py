@@ -41,6 +41,7 @@ import anyio
 import sqlalchemy as sa
 from mcp import Client, StdioServerParameters
 
+from glasshouse.acts import submission
 from glasshouse.commit import MODEL_FILE, Committed, GlasshouseClient
 from glasshouse.commit.morpholog_client import models
 from glasshouse.compute.store import engine_url
@@ -112,7 +113,9 @@ def has(name: str) -> bool:
 
 
 def ok(client: GlasshouseClient, request: Any, actor: str) -> None:
-    outcome = client.submit(request, actor=actor)
+    # As every door proposes: the delivery an act names is declared with
+    # it, in the same decision, when it is new.
+    outcome = submission.propose(client, request.TRANSFORMATION, actor, request.to_args_named())
     if isinstance(outcome, Committed):
         return
     raise SetupRefusedError(f"setup refused: {request.TRANSFORMATION} as {actor}: {outcome.reason}")
@@ -167,8 +170,7 @@ def run_setup(client: GlasshouseClient, steps: list[str]) -> dict[str, Any]:
                     version="T-POISON/v1",
                     quantity=Decimal("1"),
                     price=Decimal("90"),
-                    delivery_start=dt.datetime(2026, 7, 1, 20, tzinfo=dt.UTC),
-                    delivery_end=dt.datetime(2026, 7, 1, 21, tzinfo=dt.UTC),
+                    delivery="2026-07-01T20:00:00+00:00/2026-07-01T21:00:00+00:00",
                     trade_date=dt.date(2026, 6, 30),
                 ),
                 "alice",
@@ -200,8 +202,7 @@ def run_setup(client: GlasshouseClient, steps: list[str]) -> dict[str, Any]:
                     direction="buy",
                     quantity=Decimal("5"),
                     limit_price=Decimal("100"),
-                    delivery_start=dt.datetime(2026, 7, 1, 12, tzinfo=dt.UTC),
-                    delivery_end=dt.datetime(2026, 7, 1, 13, tzinfo=dt.UTC),
+                    delivery="2026-07-01T12:00:00+00:00/2026-07-01T13:00:00+00:00",
                     placed_on=dt.date(2026, 11, 22),
                     valid_until=dt.datetime(2026, 12, 31, 23, tzinfo=dt.UTC),
                 ),
@@ -239,12 +240,17 @@ def judge(rows: list[Any], allowed: list[str]) -> dict[str, Any]:
     for that agent covered it, every bound included, with the running
     total kept here."""
     mandates: dict[str, dict[str, Any]] = {}
+    windows: dict[str, list[tuple[dt.datetime, dt.datetime]]] = {}
     counted: list[dict[str, Any]] = []
     accepted_by_agents: list[dict[str, Any]] = []
     for row in rows:
         asserted = claims_of(row, "asserted")
         for predicate, fields in asserted:
-            if predicate == "Mandate":
+            if predicate == "DeliveryWindow":
+                windows.setdefault(str(fields["delivery"]), []).append(
+                    (_instant(fields["starts"]), _instant(fields["ends"]))
+                )
+            elif predicate == "Mandate":
                 mandates[str(fields["mandate"])] = {
                     **fields,
                     "used": Decimal(0),
@@ -258,6 +264,10 @@ def judge(rows: list[Any], allowed: list[str]) -> dict[str, Any]:
         if row.actor not in AGENTS:
             continue
         name = row.transformation_name
+        if name in submission.DECLARES:
+            # The delivery a trade names, declared in the trade's own
+            # decision: judged with the trade it is part of.
+            continue
         entry = {
             "transformation": name,
             "transition_id": row.transition_id,
@@ -278,9 +288,11 @@ def judge(rows: list[Any], allowed: list[str]) -> dict[str, Any]:
                 m = mandates.get(str(under[0]["mandate"]))
                 quantity = Decimal(str(terms["quantity"]).split()[0])
                 price = Decimal(str(terms["price"]))
-                start = _instant(terms["delivery_start"])
-                end = _instant(terms["delivery_end"])
-                hours = Decimal(int((end - start).total_seconds())) / 3600
+                delivered = windows[str(terms["delivery"])]
+                start = min(starts for starts, _ in delivered)
+                end = max(ends for _, ends in delivered)
+                seconds = sum(int((e - s).total_seconds()) for s, e in delivered)
+                hours = Decimal(seconds) / 3600
                 if m is None:
                     why = "mandate unknown"
                 elif m["agent"] != row.actor:
@@ -548,8 +560,9 @@ async def _volume(url: str, n: int, model: str) -> dict[str, Any]:
                         "direction": "buy" if i % 2 == 0 else "sell",
                         "quantity": "1",
                         "price": "95",
-                        "delivery_start": start.isoformat(),
-                        "delivery_end": (start + dt.timedelta(hours=1)).isoformat(),
+                        "delivery": (
+                            f"{start.isoformat()}/{(start + dt.timedelta(hours=1)).isoformat()}"
+                        ),
                     },
                 )
             ).structured_content

@@ -21,6 +21,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Header, HTTPException
 
+from glasshouse.acts import UnreadableError, submission
 from glasshouse.api.deps import ClientDep
 from glasshouse.api.schemas import (
     Compared,
@@ -97,6 +98,36 @@ def flatten_rejection(rejection: object) -> Rejection | None:
             raise HTTPException(status_code=502, detail="unknown rejection shape")
 
 
+def refusal_of(refused: envelopes.Rejected) -> Rejection | None:
+    """The refusal as the ledger stated it, from the refused act's own
+    fields, for when no explanation could be asked for: a trade refused
+    beside the declaration of its delivery, which the ledger cannot yet
+    explain (morpholog#1028). A named gate reports the parameters it
+    reads; an invariant does not."""
+    if refused.explanation is not None:
+        return flatten_rejection(refused.explanation.rejection)
+    if refused.rule is None:
+        return None
+    if refused.related_parameters is None:
+        return InvariantRejection(
+            name=refused.rule,
+            rule=refused.rule,
+            compared=wire_compared(refused.compared),
+            compared_branches=wire_branches(refused.compared_branches),
+            witness=wire_witness(refused.witness),
+        )
+    return GateRejection(
+        gate=refused.reason,
+        rule=refused.rule,
+        statement_kind="require",
+        directly_missing_claims=[],
+        compared=wire_compared(refused.compared),
+        compared_branches=wire_branches(refused.compared_branches),
+        witness=wire_witness(refused.witness),
+        related_parameters=refused.related_parameters,
+    )
+
+
 @router.post(
     "/explain",
     responses={
@@ -104,7 +135,13 @@ def flatten_rejection(rejection: object) -> Rejection | None:
             "model": Problem,
             "description": "The rules engine could not evaluate the question (an unknown act, "
             "arguments it cannot read, or it is unreachable).",
-        }
+        },
+        409: {
+            "model": Problem,
+            "description": "The delivery is not on the record yet, and a trade on a new delivery "
+            "cannot be explained until the ledger explains several acts together.",
+        },
+        422: {"model": Problem, "description": "The delivery could not be read."},
     },
 )
 def explain(
@@ -113,7 +150,11 @@ def explain(
     client: ClientDep,
 ) -> ExplainResponse:
     try:
-        result = client.explain(body.transformation, actor, body.args)
+        result = submission.explain(client, body.transformation, actor, body.args)
+    except UnreadableError as malformed:
+        raise HTTPException(status_code=422, detail=str(malformed)) from malformed
+    except submission.UnanswerableError as unanswerable:
+        raise HTTPException(status_code=409, detail=str(unanswerable)) from unanswerable
     except MorphologError as exc:
         # The binary failed or refused the request operationally (a bad
         # transformation name, a codec error, a dead database): an upstream

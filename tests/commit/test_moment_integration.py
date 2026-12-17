@@ -298,7 +298,7 @@ def test_views_whose_columns_changed_are_replaced(
     apply_views(engine)
     assert views_model_hash(engine) == MODEL_HASH
     verdict = client.audit_verify(views_schema=VIEWS_SCHEMA).views
-    assert verdict == envelopes.ViewsIntact(views_checked=45)
+    assert verdict == envelopes.ViewsIntact(views_checked=50)
     with one_moment(engine) as ledger:
         assert ledger.read(models.UnansweredBreachClaim, org=ORG)
 

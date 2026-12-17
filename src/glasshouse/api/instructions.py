@@ -26,6 +26,7 @@ from __future__ import annotations
 import datetime as dt
 from decimal import Decimal
 
+from glasshouse.api.delivered import descriptions, windows_by_delivery
 from glasshouse.api.schemas import InstructionRow
 from glasshouse.commit import Moment, models
 
@@ -38,9 +39,10 @@ def list_instructions(
     open_only: bool = False,
     now: dt.datetime | None = None,
 ) -> list[InstructionRow]:
-    """Every instruction of the organisation, from ONE read: the ledger's
-    own `InstructionStanding`, which works out what each holds, how it
-    ended and whether it is approved, so the facts behind it agree.
+    """Every instruction of the organisation, from the ledger's own
+    `InstructionStanding`, which works out what each holds, how it ended
+    and whether it is approved, so the facts behind it agree, with the
+    windows of the deliveries they name, read at the same moment.
 
     `status` is `open` while the instruction is valid and holds room;
     `overdue` once its `valid_until` has passed but nobody has recorded
@@ -53,8 +55,11 @@ def list_instructions(
     instructions holding room at `now`."""
     at = now or dt.datetime.now(dt.UTC)
     where = {"org": org} if book is None else {"org": org, "book": book}
+    windows = windows_by_delivery(ledger, org=org)
+    described = descriptions(ledger, org=org)
     listed = []
     for standing in ledger.read(models.InstructionStandingClaim, **where):
+        delivered = windows[standing.delivery]
         status = (
             ("open" if at <= standing.valid_until else "overdue")
             if standing.outcome == "open"
@@ -73,8 +78,11 @@ def list_instructions(
                 holding_mw=standing.holding if status == "open" else Decimal(0),
                 limit_price=standing.limit_price,
                 currency=standing.currency,
-                delivery_start=standing.delivery_start,
-                delivery_end=standing.delivery_end,
+                delivery=standing.delivery,
+                delivery_start=delivered[0].starts,
+                delivery_end=delivered[-1].ends,
+                windows=len(delivered),
+                description=described.get(standing.delivery),
                 placed_on=standing.placed_on,
                 valid_until=standing.valid_until,
                 proposer=standing.proposer,

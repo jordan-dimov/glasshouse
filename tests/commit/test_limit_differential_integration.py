@@ -41,10 +41,12 @@ from functools import partial
 
 import pytest
 
+from glasshouse.acts import submission
 from glasshouse.api import fills
 from glasshouse.commit import MODEL_FILE, Committed, GlasshouseClient, models
+from glasshouse.commit.morpholog_client.adapter import Request
 from glasshouse.compute.terms import terms_version_id
-from tests.support import BINARY, DB, committed, login_role, needs_live_stack
+from tests.support import BINARY, DB, committed, login_role, needs_live_stack, submit, window
 
 pytestmark = needs_live_stack
 
@@ -174,8 +176,7 @@ def _capture(
         version=terms_version_id(trade, 1),
         quantity=quantity,
         price=Decimal("80"),
-        delivery_start=_at(start),
-        delivery_end=_at(end),
+        delivery=window(_at(start), _at(end)),
         trade_date=ON + dt.timedelta(days=day),
     )
 
@@ -199,7 +200,7 @@ def _book(client: GlasshouseClient, rng: random.Random, book: str) -> tuple[Deci
         day = rng.randrange(DAYS)
         trade = f"{book}-T{n}"
         if isinstance(
-            client.submit(_capture(book, trade, side, quantity, start, end, day), actor="t"),
+            submit(client, _capture(book, trade, side, quantity, start, end, day), "t"),
             Committed,
         ):
             booked.append(Booked(trade, quantity if side == "buy" else -quantity, start, end, day))
@@ -208,7 +209,8 @@ def _book(client: GlasshouseClient, rng: random.Random, book: str) -> tuple[Deci
         # over its cap, which is where the ways back are tested.
         start, end = _window(rng)
         side = rng.choice(("buy", "sell"))
-        placed = client.submit(
+        placed = submit(
+            client,
             models.PlaceInstructionRequest(
                 org=ORG,
                 book=book,
@@ -217,12 +219,11 @@ def _book(client: GlasshouseClient, rng: random.Random, book: str) -> tuple[Deci
                 direction=side,
                 quantity=Decimal("1"),
                 limit_price=Decimal("90"),
-                delivery_start=_at(start),
-                delivery_end=_at(end),
+                delivery=window(_at(start), _at(end)),
                 placed_on=ON,
                 valid_until=dt.datetime.now(dt.UTC) + dt.timedelta(days=1),
             ),
-            actor="t",
+            "t",
         )
         if isinstance(placed, Committed):
             quantity = Decimal(rng.randrange(cap.to_integral_value().__int__(), 15))
@@ -243,7 +244,8 @@ def _book(client: GlasshouseClient, rng: random.Random, book: str) -> tuple[Deci
             )
     for n in range(rng.randrange(0, 3)):
         start, end = _window(rng)
-        client.submit(
+        submit(
+            client,
             models.PlaceInstructionRequest(
                 org=ORG,
                 book=book,
@@ -252,12 +254,11 @@ def _book(client: GlasshouseClient, rng: random.Random, book: str) -> tuple[Deci
                 direction=rng.choice(("buy", "sell")),
                 quantity=Decimal(rng.randrange(1, 5)),
                 limit_price=Decimal("90"),
-                delivery_start=_at(start),
-                delivery_end=_at(end),
+                delivery=window(_at(start), _at(end)),
                 placed_on=ON,
                 valid_until=dt.datetime.now(dt.UTC) + dt.timedelta(days=1),
             ),
-            actor="t",
+            "t",
         )
     return cap, booked
 
@@ -342,8 +343,7 @@ def _held_book(
             direction=side,
             quantity=held,
             limit_price=Decimal("90"),
-            delivery_start=_at(start),
-            delivery_end=_at(end),
+            delivery=window(_at(start), _at(end)),
             placed_on=ON,
             valid_until=dt.datetime.now(dt.UTC) + dt.timedelta(days=1),
         ),
@@ -381,8 +381,7 @@ def _sided_book(
             direction=other,
             quantity=held,
             limit_price=Decimal("90"),
-            delivery_start=_at(0),
-            delivery_end=_at(HOURS),
+            delivery=window(_at(0), _at(HOURS)),
             placed_on=ON,
             valid_until=dt.datetime.now(dt.UTC) + dt.timedelta(days=1),
         ),
@@ -451,24 +450,28 @@ def _moved_book(
 
 
 def _open(client: GlasshouseClient, book: str) -> list[Held]:
+    windows = {w.delivery: w for w in client.read(models.DeliveryWindowClaim, where={"org": ORG})}
     return [
         Held(
             o.direction,
             o.remaining,
-            (o.delivery_start - DAY) // PERIOD,
-            (o.delivery_end - DAY) // PERIOD,
+            (windows[o.delivery].starts - DAY) // PERIOD,
+            (windows[o.delivery].ends - DAY) // PERIOD,
         )
         for o in client.read(models.InstructionOpenClaim)
         if o.org == ORG and o.book == book
     ]
 
 
-def _verdict(client: GlasshouseClient, request: object) -> str:
-    answer = client.explain(
-        request.TRANSFORMATION,  # type: ignore[attr-defined]
-        "t",
-        request.to_args_named(),  # type: ignore[attr-defined]
-    )
+def _verdict(client: GlasshouseClient, request: Request) -> str:
+    """The gates' answer for the act alone. Its delivery is declared
+    first when it is new: a declaration changes no book, and the ledger
+    explains one act at a time until morpholog#1028."""
+    planned = submission.plan(client, request.TRANSFORMATION, request.to_args_named())
+    *declaration, (name, args) = planned.acts
+    for declared, declared_args in declaration:
+        assert isinstance(client.propose(declared, "t", declared_args), Committed)
+    answer = client.explain(name, "t", args)
     return "admissible" if answer.admissible else str(answer.rejection.rule)  # type: ignore[union-attr]
 
 
@@ -510,15 +513,14 @@ def test_the_gates_decide_as_every_hour_checked_one_by_one(ledger: GlasshouseCli
         open_ = _open(ledger, book)
         if target is not None:
             signed = quantity if target.signed > 0 else -quantity
-            request: object = models.AmendTradeRequest(
+            request: Request = models.AmendTradeRequest(
                 org=ORG,
                 trade=target.trade,
                 prior_version=terms_version_id(target.trade, 1),
                 new_version=terms_version_id(target.trade, 2),
                 quantity=quantity,
                 price=Decimal("80"),
-                delivery_start=_at(start),
-                delivery_end=_at(end),
+                delivery=window(_at(start), _at(end)),
                 effective_from=ON + dt.timedelta(days=day),
             )
             act = Booked(target.trade, signed, start, end, day)

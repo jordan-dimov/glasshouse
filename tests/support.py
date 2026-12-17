@@ -36,6 +36,7 @@ import sqlalchemy as sa
 from alembic.config import Config
 
 from alembic import command
+from glasshouse.acts import submission
 from glasshouse.commit import (
     MODEL_FILE,
     Committed,
@@ -146,17 +147,32 @@ def open_business_day(
     assert isinstance(client.submit(roll, actor=actor), Committed)
 
 
+def window(start: dt.datetime, end: dt.datetime) -> str:
+    """A delivery of one window as every door takes it: `start/end`."""
+    return f"{start.isoformat()}/{end.isoformat()}"
+
+
+def submit(client: GlasshouseClient, request: Request, actor: str) -> Committed | Rejected:
+    """Propose one act as the doors do (`acts.submission`): with the
+    declaration of the delivery it names, in the same decision, when that
+    delivery is new."""
+    return submission.propose(
+        client, request.TRANSFORMATION, actor, request.to_args_named(), explain_on_reject=True
+    )
+
+
 def committed(client: GlasshouseClient, request: Request, actor: str) -> Committed:
-    """Propose one act that must commit; anything else fails the test
-    with the ledger's own refusal in the message."""
-    outcome = client.submit(request, actor=actor, explain_on_reject=True)
+    """Propose one act that must commit, as the doors do; anything else
+    fails the test with the ledger's own refusal in the message."""
+    outcome = submit(client, request, actor)
     assert isinstance(outcome, Committed), outcome
     return outcome
 
 
 def refused(client: GlasshouseClient, request: Request, actor: str) -> Rejected:
-    """Propose one act that must be refused, and return the refusal."""
-    outcome = client.submit(request, actor=actor, explain_on_reject=True)
+    """Propose one act that must be refused, as the doors do, and return
+    the refusal."""
+    outcome = submit(client, request, actor)
     assert isinstance(outcome, Rejected), outcome
     return outcome
 

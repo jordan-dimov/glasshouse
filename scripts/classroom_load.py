@@ -67,6 +67,7 @@ from pathlib import Path
 
 import sqlalchemy as sa
 
+from glasshouse.acts import submission
 from glasshouse.commit import MODEL_FILE, Committed, GlasshouseClient, MorphologError, models
 from glasshouse.commit.morpholog_client import MORPHOLOG_VERSION
 from glasshouse.commit.morpholog_client.envelopes import AtomicCommitted
@@ -139,23 +140,25 @@ def _retrying[T](tally: Tally, kind: str, attempt: Callable[[], T], *, max_attem
 
 
 def _capture(client: GlasshouseClient, org: str, actor: str, trade: str, i: int) -> object:
-    return client.submit(
-        models.CaptureTradeRequest(
-            org=org,
-            book=BOOK,
-            trade=trade,
-            counterparty="cp-" + str(i % 3),
-            market=MARKET,
-            direction="buy" if i % 2 else "sell",
-            version=terms_version_id(trade, 1),
-            quantity=Decimal(str(5 + i)),
-            price=Decimal(str(80 + i)),
-            delivery_start=DAY + dt.timedelta(hours=i),
-            delivery_end=DAY + dt.timedelta(hours=i + 4),
-            trade_date=TRADE_DATE,
+    # As every door captures: the delivery's declaration goes with the
+    # trade, in one decision, the first time it is named.
+    request = models.CaptureTradeRequest(
+        org=org,
+        book=BOOK,
+        trade=trade,
+        counterparty="cp-" + str(i % 3),
+        market=MARKET,
+        direction="buy" if i % 2 else "sell",
+        version=terms_version_id(trade, 1),
+        quantity=Decimal(str(5 + i)),
+        price=Decimal(str(80 + i)),
+        delivery=(
+            f"{(DAY + dt.timedelta(hours=i)).isoformat()}/"
+            f"{(DAY + dt.timedelta(hours=i + 4)).isoformat()}"
         ),
-        actor=actor,
+        trade_date=TRADE_DATE,
     )
+    return submission.propose(client, request.TRANSFORMATION, actor, request.to_args_named())
 
 
 def _filler(database_url: str, orgs: list[str], max_attempts: int) -> Tally:
@@ -402,8 +405,9 @@ def _binary_version(client: GlasshouseClient) -> str:
 
 # One grant of grant authority to the organisation's delegate (admitted
 # by establish_organisation), a market, one capture grant, and ten
-# captures (TradeCaptured plus TradeTerms each) per filler organisation.
-CLAIMS_PER_FILLER = 1 + 1 + 1 + 10 * 2
+# captures per filler organisation, each with TradeCaptured and TradeTerms
+# and the Delivery and DeliveryWindow of its own window, declared with it.
+CLAIMS_PER_FILLER = 1 + 1 + 1 + 10 * 4
 
 
 def _warm(_: int) -> None:

@@ -41,7 +41,7 @@ def test_the_receipt_states_what_the_overview_shows(
 ) -> None:
     proof = prove_totals(ledger, tmp_path)
     proved = {(r.currency, r.total, r.valued) for r in proof.for_org(ORG)}
-    assert proved == {("EUR", Decimal("390.5"), 8), ("GBP", Decimal("153.5"), 3)}
+    assert proved == {("EUR", Decimal("900.5"), 11), ("GBP", Decimal("153.5"), 3)}
     shown = now(business_day.totals, org=ORG)
     assert {(s.currency, s.total_mtm, s.trade_count) for s in shown} == proved
     # The ledger's totals are the sum of the marks the per-trade read
@@ -54,7 +54,7 @@ def test_the_receipt_states_what_the_overview_shows(
         assert (tmp_path / name).is_file()
     readme = (tmp_path / README).read_text()
     assert "morpholog audit verify-receipt glasshouse.morph" in readme
-    assert "390.5" in readme
+    assert "900.5" in readme
     assert "confidential" in readme
 
 
@@ -102,7 +102,7 @@ def test_the_cli_and_the_overview_hand_over_the_same_proof(
         cli.app, ["prove-totals", str(tmp_path / "cli"), "--database-url", DB]
     )
     assert written.exit_code == 0, written.output
-    assert "EUR 390.5 (8 mark(s))" in written.output
+    assert "EUR 900.5 (11 mark(s))" in written.output
     receipt = json.loads((tmp_path / "cli" / RECEIPT).read_text())
     assert receipt["query"] == {"kind": "derived", "predicate": "BusinessDayTotal"}
 

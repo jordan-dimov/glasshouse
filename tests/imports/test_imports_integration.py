@@ -6,6 +6,7 @@ immutability stops re-registration before the ledger is asked).
 
 Same gates and provisioning contract as the other integration legs."""
 
+import datetime as dt
 import re
 from decimal import Decimal
 from pathlib import Path
@@ -14,15 +15,18 @@ import pytest
 
 from glasshouse import cli
 from glasshouse.commit import MODEL_FILE, Committed, GlasshouseClient, models
+from glasshouse.compute.deliveries import Window, delivery_id
 from tests.support import DB, login_role, needs_live_stack, provision
 
 ORG, BOOK, MARKET = "acme-energy", "spec-de", "de-power"
+JULY_1 = dt.datetime(2026, 7, 1, tzinfo=dt.UTC)
+JULY_2 = dt.datetime(2026, 7, 2, tzinfo=dt.UTC)
 
 TRADES = "\n".join(
     [
         "book,trade,trade_date,counterparty,market,direction,quantity,price,delivery_start,delivery_end",
         f"{BOOK},T-1,2026-06-30,stadtwerk-x,{MARKET},buy,10,86.25,2026-07-01T00:00:00Z,2026-07-02T00:00:00Z",
-        f"{BOOK},T-2,2026-06-30,stadtwerk-x,{MARKET},sell,5,84.00,2026-07-01T00:00:00Z,2026-07-02T00:00:00Z",
+        f"{BOOK},T-2,2026-06-30,stadtwerk-x,{MARKET},sell,5,84.00,2026-07-02T00:00:00Z,2026-07-03T00:00:00Z",
         f"{BOOK},T-3,2026-06-30,stadtwerk-x,{MARKET},long,5,84.00,2026-07-01T00:00:00Z,2026-07-02T00:00:00Z",
         f"{BOOK},T-1,2026-06-30,stadtwerk-x,{MARKET},buy,10,86.25,2026-07-01T00:00:00Z,2026-07-02T00:00:00Z",
     ]
@@ -60,6 +64,20 @@ def provisioned(cli_binary: None) -> None:
         ),
         (models.GrantCaptureAuthorityRequest(principal="alice", org=ORG, book=BOOK), "bootstrap"),
         (models.GrantCurveAuthorityRequest(principal="carol", org=ORG, market=MARKET), "bootstrap"),
+        # The first of July is on the record already, so asking about a
+        # trade on it is one act's question (the ledger answers a
+        # declaration and a trade together only from morpholog#1028). The
+        # second of July is new, and is declared by the import itself.
+        (
+            models.DeclareWindowRequest(
+                org=ORG,
+                delivery=delivery_id(ORG, MARKET, (Window(JULY_1, JULY_2),)),
+                market=MARKET,
+                starts=JULY_1,
+                ends=JULY_2,
+            ),
+            "alice",
+        ),
     ):
         assert isinstance(client.submit(grant, actor=actor), Committed)
 
@@ -97,6 +115,11 @@ def test_trades_import_partial_admission(
     client = GlasshouseClient(str(MODEL_FILE), DB)
     captured = {row.trade for row in client.read(models.TradeCapturedClaim)}
     assert captured == {"T-1", "T-2"}
+    # T-2's day was declared with it, in the same decision.
+    second = delivery_id(ORG, MARKET, (Window(JULY_2, JULY_2 + dt.timedelta(days=1)),))
+    (terms,) = client.read(models.TradeTermsClaim, where={"org": ORG, "trade": "T-2"})
+    assert terms.delivery == second
+    assert client.read(models.DeliveryClaim, where={"org": ORG, "delivery": second})
 
 
 def test_preview_as_an_ungranted_actor_refuses_everything_and_commits_nothing(

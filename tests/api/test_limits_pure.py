@@ -5,20 +5,39 @@ room is left there. Pure; that the ledger agrees is proven in
 import datetime as dt
 from decimal import Decimal, Inexact, localcontext
 from fractions import Fraction
+from typing import Any
 
 import pytest
 
-from glasshouse.api.limits import BookedTerms, LimitLine, against_limits
+from glasshouse.api import limits
+from glasshouse.api.limits import BookedTerms, LimitLine
 from glasshouse.api.schemas import InstructionRow
 from glasshouse.commit.decimals import exact_sums
+from glasshouse.compute.deliveries import Window
 
 T0 = dt.datetime(2026, 7, 1, tzinfo=dt.UTC)
 TODAY = dt.date(2026, 6, 30)
 CAPS = {"spec": Decimal("25")}
 
 
+#: The windows of the deliveries the instructions below name, as the
+#: read takes them from the ledger beside the instructions.
+WINDOWS: dict[str, tuple[Window, ...]] = {}
+
+
 def at(hour: int) -> dt.datetime:
     return T0 + dt.timedelta(hours=hour)
+
+
+def against_limits(
+    versions: list[BookedTerms], held: list[InstructionRow], caps: dict[str, Decimal], **asked: Any
+) -> list[LimitLine]:
+    return limits.against_limits(versions, held, caps, windows=WINDOWS, **asked)
+
+
+def windows(*spans: tuple[int, int]) -> tuple[Window, ...]:
+    """Windows from hour to hour."""
+    return tuple(Window(at(start), at(end)) for start, end in spans)
 
 
 def terms(
@@ -29,18 +48,23 @@ def terms(
     book: str = "spec",
     trade: str | None = None,
     effective_from: dt.date = TODAY,
+    spans: tuple[tuple[int, int], ...] = (),
 ) -> BookedTerms:
     return BookedTerms(
         book=book,
         trade=trade or f"{book}-{mw}-{start}",
         mw=Decimal(mw),
-        delivery_start=at(start),
-        delivery_end=at(start + hours),
+        windows=windows(*(spans or ((start, start + hours),))),
         effective_from=effective_from,
     )
 
 
-def held(direction: str, start: int, mw: str, hours: int = 1) -> InstructionRow:
+def held(
+    direction: str, start: int, mw: str, hours: int = 1, spans: tuple[tuple[int, int], ...] = ()
+) -> InstructionRow:
+    delivery = f"D-{start}-{hours}-{spans}"
+    WINDOWS[delivery] = windows(*(spans or ((start, start + hours),)))
+    first, last = WINDOWS[delivery][0].starts, WINDOWS[delivery][-1].ends
     return InstructionRow(
         org="acme",
         instruction=f"I-{direction}-{start}",
@@ -51,8 +75,11 @@ def held(direction: str, start: int, mw: str, hours: int = 1) -> InstructionRow:
         holding_mw=Decimal(mw),
         limit_price=Decimal("80"),
         currency="EUR",
-        delivery_start=at(start),
-        delivery_end=at(start + hours),
+        delivery=delivery,
+        delivery_start=first,
+        delivery_end=last,
+        windows=len(WINDOWS[delivery]),
+        description=None,
         placed_on=TODAY,
         valid_until=T0,
         proposer="agent",
@@ -135,6 +162,24 @@ def test_a_delivery_window_leaves_out_the_hours_outside_it() -> None:
     assert inside == [line(1, "20", "0", "5")]
     nothing = against_limits(book, [], CAPS, today=TODAY, start=at(9), end=at(10))
     assert nothing == [line(None, "0", "0", "25")]
+
+
+def test_the_gaps_between_a_deliverys_windows_hold_nothing() -> None:
+    # A product of two windows, hours 0-2 and 4-6 (a peak over two days
+    # in miniature): its 20 MW count in its windows and not in the gap,
+    # so the 10 MW at hour 3 is the most there, and room is left there.
+    peak = terms("20", spans=((0, 2), (4, 6)))
+    assert against_limits([peak, terms("10", 3)], [], CAPS, today=TODAY) == [
+        line(0, "20", "0", "5")
+    ]
+    gap = against_limits([peak, terms("10", 3)], [], CAPS, today=TODAY, start=at(2), end=at(4))
+    assert gap == [line(3, "10", "0", "15")]
+    # An open order on the same product holds room in its windows only.
+    order = held("buy", 0, "4", spans=((0, 2), (4, 6)))
+    assert against_limits([terms("23", 3)], [order], CAPS, today=TODAY) == [line(3, "23", "0", "2")]
+    assert against_limits([terms("23", 4)], [order], CAPS, today=TODAY) == [
+        line(4, "23", "4", "-2")
+    ]
 
 
 def test_a_change_dated_later_does_not_free_its_room_today() -> None:

@@ -17,6 +17,7 @@ from __future__ import annotations
 import datetime as dt
 from decimal import Decimal
 
+from glasshouse.acts import submission
 from glasshouse.commit import GlasshouseClient, Outcome
 from glasshouse.commit.morpholog_client.models import (
     AmendTradeRequest,
@@ -38,14 +39,15 @@ def amendment_request(
     trade: str,
     quantity: Decimal,
     price: Decimal,
-    delivery_start: dt.datetime,
-    delivery_end: dt.datetime,
+    delivery: str,
     effective_from: dt.date,
     new_version: str | None = None,
 ) -> AmendTradeRequest:
     """The proposal superseding the trade's current terms with these,
     effective from `effective_from`; raises `AmendmentError` when there
-    is nothing to amend. `amend_trade` proposes it alone, and
+    is nothing to amend. `delivery` is written as every door writes it:
+    start/end, a product, or the id of a delivery on the record.
+    `amend_trade` proposes it alone, and
     `marking.amend_and_remark` with the trade's new mark."""
     versions = morpholog.read(TradeTermsClaim, where={"org": org, "trade": trade})
     tip = current_terms(versions)
@@ -67,8 +69,7 @@ def amendment_request(
         new_version=new_version or next_version_id(trade, versions),
         quantity=quantity,
         price=price,
-        delivery_start=delivery_start,
-        delivery_end=delivery_end,
+        delivery=delivery,
         effective_from=effective_from,
     )
 
@@ -81,8 +82,7 @@ def amend_trade(
     trade: str,
     quantity: Decimal,
     price: Decimal,
-    delivery_start: dt.datetime,
-    delivery_end: dt.datetime,
+    delivery: str,
     effective_from: dt.date,
     new_version: str | None = None,
 ) -> Outcome:
@@ -97,9 +97,8 @@ def amend_trade(
         trade=trade,
         quantity=quantity,
         price=price,
-        delivery_start=delivery_start,
-        delivery_end=delivery_end,
+        delivery=delivery,
         effective_from=effective_from,
         new_version=new_version,
     )
-    return morpholog.submit(request, actor=actor)
+    return submission.propose(morpholog, request.TRANSFORMATION, actor, request.to_args_named())
