@@ -28,7 +28,7 @@ import typer
 from pydantic import ValidationError
 from typer.main import get_command
 
-from glasshouse.acts import OFFERS, Offer, UnreadableError, arguments
+from glasshouse.acts import OFFERS, Offer, UnreadableError, arguments, submission
 from glasshouse.agents import (
     Desk,
     NotAnAgentError,
@@ -140,7 +140,11 @@ def _committed_or_exit(
     """Propose one act; a refusal is printed in the ledger's own words
     (`refused: <rule>: ...`) and exits 1. A named gate's refusal also
     names the options it reads, so the typist knows where to look."""
-    outcome = client.propose(act, actor, args, explain_on_reject=True)
+    try:
+        outcome = submission.propose(client, act, actor, args, explain_on_reject=True)
+    except UnreadableError as malformed:
+        print(f"error: {malformed}", file=sys.stderr)
+        raise typer.Exit(code=2) from malformed
     if isinstance(outcome, Rejected):
         print(f"refused: {why(outcome.explanation)}", file=sys.stderr)
         if outcome.related_parameters:
@@ -224,7 +228,8 @@ for _offer in OFFERS["command"]:
 @app.command(
     "import-trades",
     help="Import a trades CSV (book,trade,trade_date,counterparty,market,direction,quantity,"
-    "price,delivery_start,delivery_end).",
+    "price, then delivery_start,delivery_end or one column delivery: start/end or a "
+    "product such as 'peak 2027-03').",
 )
 def import_trades_command(
     file: Annotated[Path, typer.Argument(help="the CSV file")],

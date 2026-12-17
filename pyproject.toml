@@ -23,6 +23,7 @@ dependencies = [
     "python-multipart>=0.0.34",
     "typer>=0.29.3",
     "mcp>=2.3.0",
+    "commodities>=0.8.0",
 ]
 
 [dependency-groups]
@@ -34,7 +35,6 @@ dev = [
     "httpx2>=2.18.1",
     "ruff>=0.17.7",
     "mypy>=2.4.1",
-    "commodities>=0.6.0",
 ]
 
 [build-system]

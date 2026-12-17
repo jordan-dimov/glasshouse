@@ -24,6 +24,7 @@ import pytest
 from typer.testing import CliRunner, Result
 
 from glasshouse import cli
+from glasshouse.acts import submission
 from glasshouse.api import fills
 from glasshouse.commit import (
     MODEL_FILE,
@@ -46,6 +47,7 @@ from tests.support import (
     now,
     provision,
     refused,
+    window,
 )
 
 pytestmark = [needs_live_stack, pytest.mark.usefixtures("cli_binary")]
@@ -120,8 +122,7 @@ def instruct(
         direction=direction,
         quantity=Decimal(quantity),
         limit_price=Decimal(limit_price),
-        delivery_start=DAY,
-        delivery_end=DAY + dt.timedelta(hours=1),
+        delivery=window(DAY, DAY + dt.timedelta(hours=1)),
         placed_on=ON,
         valid_until=dt.datetime.now(dt.UTC) + dt.timedelta(seconds=valid_for),
     )
@@ -154,8 +155,7 @@ def capture(book: str, trade: str, direction: str, quantity: str) -> models.Capt
         version=terms_version_id(trade, 1),
         quantity=Decimal(quantity),
         price=Decimal("80"),
-        delivery_start=DAY,
-        delivery_end=DAY + dt.timedelta(hours=1),
+        delivery=window(DAY, DAY + dt.timedelta(hours=1)),
         trade_date=ON,
     )
 
@@ -243,7 +243,12 @@ def test_a_book_over_its_cap_goes_no_further_past_it_on_either_side(
 
     def asked(request: object) -> str:
         # What the rules would say, recording nothing.
-        answer = ledger.explain(request.TRANSFORMATION, "trader", request.to_args_named())  # type: ignore[attr-defined]
+        answer = submission.explain(
+            ledger,
+            request.TRANSFORMATION,  # type: ignore[attr-defined]
+            "trader",
+            request.to_args_named(),  # type: ignore[attr-defined]
+        )
         return "admissible" if answer.admissible else str(answer.rejection.rule)  # type: ignore[union-attr]
 
     # Further out: refused, by trade or by instruction.
@@ -345,12 +350,17 @@ def test_a_breach_is_answered_once_by_risk_and_never_by_its_trader(
 
 
 def test_the_sweep_lapses_only_the_books_with_something_overdue(ledger: GlasshouseClient) -> None:
-    committed(ledger, instruct("swept", "S-1", "buy", "1", valid_for=1.5), "trader")
+    # S-1 must still be valid when the sweep is first tried, and placing
+    # the other two takes a few binary calls each: six seconds is a
+    # margin, not a guess at their speed.
+    committed(ledger, instruct("swept", "S-1", "buy", "1", valid_for=6), "trader")
     committed(ledger, instruct("swept", "S-2", "buy", "1"), "trader")
     committed(ledger, instruct("quiet", "Q-1", "buy", "1"), "trader")
     sweep = models.LapseOverdueInstructionsRequest(org=ORG, book="swept")
     assert refused(ledger, sweep, "trader").rule == "something_has_lapsed"
-    time.sleep(2)
+    # Wait out the deadline the ledger holds, not one guessed beforehand.
+    (brief,) = [o for o in ledger.read(models.InstructionOpenClaim) if o.instruction == "S-1"]
+    time.sleep(max(0.0, (brief.valid_until - dt.datetime.now(dt.UTC)).total_seconds()) + 0.5)
     assert (ORG, "swept") in overdue_books(ledger, now=dt.datetime.now(dt.UTC))
     assert (ORG, "quiet") not in overdue_books(ledger, now=dt.datetime.now(dt.UTC))
     outcomes = sweep_once(ledger, actor="recon")

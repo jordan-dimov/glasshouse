@@ -50,7 +50,7 @@ Run as `uv run python -m glasshouse.cli <command>`; every command has `--help`.
 |---|---|
 | `provision` | Non-destructive first boot, safe on every deploy: initialise and migrate the ledger's schema, check the rules fit the ledger, migrate the app schema, build the managed indexes, apply the inspection views. |
 | `seed` | Load the demo book and verify it. `--reset` wipes first; it is refused in production, in dev on anything but a local database, and on a database a newer release has written (`--allow-downgrade` overrides that last one, for a [deliberate rollback](operations/upgrading-morpholog.md#rollback)). A plain `seed` refuses a ledger that already has history. |
-| `import-trades` | Import a trades CSV (`book,trade,trade_date,counterparty,market,direction,quantity,price,delivery_start,delivery_end`). Bad rows are quarantined and explained, never coerced. `--preview` commits nothing. |
+| `import-trades` | Import a trades CSV (`book,trade,trade_date,counterparty,market,direction,quantity,price,delivery_start,delivery_end`, or one `delivery` column in place of the last two: `start/end` or a product such as `peak 2027-03`). The new deliveries the rows name are declared first, in one batch, then the rows go in another, each its own decision. Bad rows are quarantined and explained, never coerced. `--preview` commits nothing. |
 | `import-curves` | Import a curves CSV (`market,as_of,version,period_start,price`), one price per delivery period of the market. Prices are in the currency of the market named. |
 | `set-limit` | Set or replace a book's cap on its net position, in MW at any time. |
 | `project` | Bring the read tables up to date with the ledger. `--follow` runs it as a worker. |
@@ -137,7 +137,7 @@ A clean break will not be acceptable once someone keeps a ledger. From the first
 
 A market is declared once, with its currency (below) and the length of its delivery periods in minutes: 60, 30 or 15 (`declare_market` in the rule file). The length is never changed.
 
-- A trade, an amendment or an instruction starts and ends where a delivery period of its market does. Anything else is refused by `delivery_is_whole_periods`. Periods are counted in UTC from 1970, so every hour, half-hour and quarter-hour of every European market is one.
+- A trade, an amendment or an instruction names a delivery: one or more windows, each of which starts and ends where a delivery period of its market does (DESIGN.md section 6, "Products"). Base, peak and off-peak are worked out from the exchange's hours by the `commodities` library, for a market that declares its convention. Anything else is refused by `window_is_whole_periods`. Periods are counted in UTC from 1970, so every hour, half-hour and quarter-hour of every European market is one.
 - A curve has one price for each period, with no gaps. A curve in periods of another length is refused before it is stored, and a curve in a CSV is quarantined with the reason.
 - A position is in MW per period. A valuation multiplies MW by the length of the period in hours, because prices are per MWh.
 - A position limit is in MW at every instant, so it means the same in every market. A trade that breaks it in one half-hour is refused, and the refusal names that half-hour.

@@ -1,18 +1,32 @@
 """Trades CSV parsing, quarantine, and the receipt-to-line mapping,
 against golden CSV strings and a fake binary playing back canned batch
-receipts."""
+receipts. An import reads the organisation's deliveries and declares the
+new ones in a batch of their own before the rows' batch; `new_deliveries`
+stands in for both, so the fake binary's one reply serves the rows."""
 
 import csv
+import datetime as dt
 import io
 import json
+from collections.abc import Sequence
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
 
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from glasshouse.commit import GlasshouseClient, exact_decimal
+from glasshouse.acts import submission
+from glasshouse.commit import (
+    GlasshouseClient,
+    MorphologRequestError,
+    envelopes,
+    exact_decimal,
+    models,
+)
+from glasshouse.compute.deliveries import Window, delivery_id
 from glasshouse.imports import ImportFormatError, ImportIncompleteError, import_trades, parse_trades
 from glasshouse.imports.trades import COLUMNS
 from tests.support import fake_binary
@@ -119,7 +133,10 @@ def test_ragged_rows_quarantine() -> None:
     ]
 
 
-def test_import_maps_batch_receipts_back_to_csv_lines(tmp_path: Path) -> None:
+def test_import_maps_batch_receipts_back_to_csv_lines(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    new_deliveries(monkeypatch)
     binary = fake_binary(tmp_path, RECEIPTS)
     client = GlasshouseClient("model.morph", "postgres:///x", binary=str(binary))
     report = import_trades(client, MIXED, org="acme-energy", actor="alice")
@@ -135,6 +152,142 @@ def test_import_maps_batch_receipts_back_to_csv_lines(tmp_path: Path) -> None:
     sent = [json.loads(line) for line in (tmp_path / "stdin.txt").read_text().splitlines()]
     assert [row["args_named"]["trade"] for row in sent] == ["T-1", "T-5"]
     assert all(row["actor"] == "alice" for row in sent)
+
+
+def new_deliveries(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    convention: str | None = None,
+    declined: dict[str, envelopes.Rejected] | None = None,
+    stops: Exception | None = None,
+) -> list[list[submission.Act]]:
+    """No delivery is on the record, and the markets follow `convention`
+    (none by default). The declarations an import would send ahead of its
+    rows are recorded here instead, answered with `declined` (refusals by
+    delivery id) or by raising `stops`."""
+    declared: list[list[submission.Act]] = []
+
+    def read(self: GlasshouseClient, predicate: type, **_: object) -> list[Any]:
+        if predicate is models.MarketConventionClaim and convention is not None:
+            return [SimpleNamespace(convention=convention)]
+        return []
+
+    def declare_all(
+        client: GlasshouseClient,
+        actor: str,
+        declarations: Sequence[submission.Act],
+        *,
+        timeout: float | None,
+    ) -> dict[str, envelopes.Rejected]:
+        declared.append(list(declarations))
+        if stops is not None:
+            raise stops
+        return declined or {}
+
+    monkeypatch.setattr(GlasshouseClient, "read", read)
+    monkeypatch.setattr(submission, "declare_all", declare_all)
+    return declared
+
+
+def test_rows_naming_one_new_delivery_declare_it_once_ahead_of_the_rows(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    declared = new_deliveries(monkeypatch)
+    binary = fake_binary(tmp_path, RECEIPTS)
+    client = GlasshouseClient("model.morph", "postgres:///x", binary=str(binary))
+    import_trades(client, MIXED, org="acme-energy", actor="alice")
+    ((declaration,),) = declared
+    assert declaration[0] == "declare_window"
+    sent = [json.loads(line) for line in (tmp_path / "stdin.txt").read_text().splitlines()]
+    # Both rows name the delivery by the id the declaration gives it.
+    assert {row["args_named"]["delivery"] for row in sent} == {declaration[1]["delivery"]}
+    assert str(declaration[1]["delivery"]).startswith("sha256:")
+
+
+def test_a_delivery_column_takes_the_place_of_start_and_end(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    header = "book,trade,trade_date,counterparty,market,direction,quantity,price,delivery"
+    text = "\n".join(
+        [header, "spec-de,T-1,2026-06-30,stadtwerk-x,de-power,buy,10,86.25,peak 2027-03"]
+    )
+    declared = new_deliveries(monkeypatch, convention="eex_germany")
+    binary = fake_binary(tmp_path, RECEIPTS.splitlines(keepends=True)[0])
+    client = GlasshouseClient("model.morph", "postgres:///x", binary=str(binary))
+    report = import_trades(client, text, org="acme-energy", actor="alice")
+    assert report.committed == 1
+    ((declaration,),) = declared
+    # A product is declared with its own windows and description.
+    assert declaration[0] == "declare_delivery"
+    assert str(declaration[1]["description"]).startswith("peak 2027-03 (EEX")
+
+
+def test_a_delivery_that_cannot_be_read_is_quarantined_and_the_rest_go_on(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    header = "book,trade,trade_date,counterparty,market,direction,quantity,price,delivery"
+    text = "\n".join(
+        [
+            header,
+            # No convention for the market, so no product can be read.
+            "spec-de,T-1,2026-06-30,stadtwerk-x,de-power,buy,10,86.25,peak 2027-03",
+            (
+                "spec-de,T-2,2026-06-30,stadtwerk-x,de-power,buy,10,86.25,"
+                "2026-07-01T00:00:00Z/2026-07-02T00:00:00Z"
+            ),
+        ]
+    )
+    new_deliveries(monkeypatch)
+    binary = fake_binary(tmp_path, RECEIPTS.splitlines(keepends=True)[0])
+    client = GlasshouseClient("model.morph", "postgres:///x", binary=str(binary))
+    report = import_trades(client, text, org="acme-energy", actor="alice")
+    assert [(o.ref, o.status) for o in report.outcomes] == [
+        ("line 2", "quarantined"),
+        ("line 3", "committed"),
+    ]
+    assert "follows no exchange's hours" in report.outcomes[0].detail
+
+
+def test_a_refused_declaration_refuses_the_rows_naming_it_and_no_others(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first, second = GOOD.format(n=1), GOOD.format(n=2).replace("07-02T", "07-03T")
+    text = "\n".join([HEADER, first, second])
+    refused_id = delivery_id(
+        "acme-energy",
+        "de-power",
+        (Window(dt.datetime(2026, 7, 1, tzinfo=dt.UTC), dt.datetime(2026, 7, 2, tzinfo=dt.UTC)),),
+    )
+    refusal = envelopes.Rejected(reason="the window is not whole periods")
+    new_deliveries(monkeypatch, declined={refused_id: refusal})
+    binary = fake_binary(tmp_path, RECEIPTS.splitlines(keepends=True)[0])
+    client = GlasshouseClient("model.morph", "postgres:///x", binary=str(binary))
+    report = import_trades(client, text, org="acme-energy", actor="alice")
+    assert [(o.ref, o.status) for o in report.outcomes] == [
+        ("line 2", "rejected"),
+        ("line 3", "committed"),
+    ]
+    assert "not whole periods" in report.outcomes[0].detail
+    # Only the row whose delivery stands went to the ledger.
+    sent = [json.loads(line) for line in (tmp_path / "stdin.txt").read_text().splitlines()]
+    assert [row["args_named"]["trade"] for row in sent] == ["T-2"]
+
+
+def test_an_import_whose_declarations_fail_attempts_no_row(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    text = "\n".join([HEADER, GOOD.format(n=1), GOOD.format(n=2)])
+    new_deliveries(
+        monkeypatch, stops=MorphologRequestError("database_unavailable", "connection refused")
+    )
+    binary = fake_binary(tmp_path, "")
+    client = GlasshouseClient("model.morph", "postgres:///x", binary=str(binary))
+    with pytest.raises(ImportIncompleteError) as stopped:
+        import_trades(client, text, org="acme-energy", actor="alice")
+    report = stopped.value.report
+    assert [o.status for o in report.outcomes] == ["not attempted", "not attempted"]
+    assert "before any trade" in report.outcomes[0].detail
+    assert not (tmp_path / "stdin.txt").exists()  # no row was proposed
 
 
 ERROR_RECEIPTS = (
@@ -167,7 +320,10 @@ ERROR_RECEIPTS = (
 )
 
 
-def test_an_error_receipt_is_reported_per_row_not_raised(tmp_path: Path) -> None:
+def test_an_error_receipt_is_reported_per_row_not_raised(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    new_deliveries(monkeypatch)
     text = "\n".join([HEADER, GOOD.format(n=1), GOOD.format(n=2)])
     binary = fake_binary(tmp_path, ERROR_RECEIPTS)
     client = GlasshouseClient("model.morph", "postgres:///x", binary=str(binary))
@@ -176,7 +332,10 @@ def test_an_error_receipt_is_reported_per_row_not_raised(tmp_path: Path) -> None
     assert report.outcomes[1].detail == "serialization_failure: could not serialize access"
 
 
-def test_a_batch_that_stops_accounts_for_every_row(tmp_path: Path) -> None:
+def test_a_batch_that_stops_accounts_for_every_row(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    new_deliveries(monkeypatch)
     # One receipt, then the binary dies: the generated client names the
     # row in flight and the rows never run, and the import turns that
     # into a report that still covers the whole file - including the

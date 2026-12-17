@@ -35,6 +35,7 @@ from glasshouse.projections.projector import CURSOR
 from glasshouse.projections.tables import (
     blotter_trade,
     declared_market,
+    delivery,
     position_period,
     projection_progress,
     trade_terms_version,
@@ -79,6 +80,16 @@ _TRADES_MARKET = sa.and_(
 )
 
 
+# What a trade's terms deliver: how many windows, and a product's
+# description. An inner join for the same reason: no terms name a
+# delivery the ledger has not declared.
+def _delivered(table: sa.Table) -> sa.ColumnElement[bool]:
+    return sa.and_(delivery.c.org == table.c.org, delivery.c.delivery == table.c.delivery)
+
+
+_DELIVERY_COLUMNS = (delivery.c.windows, delivery.c.description)
+
+
 def list_books_and_markets(engine: sa.Engine, *, org: str) -> tuple[list[str], list[str]]:
     """The books and the markets this organisation has trades in: the
     choices a filter offers, so nobody has to know a name to type it."""
@@ -107,8 +118,9 @@ def list_trades(
         rows = asof.trades(past, org=org, book=book, market=market, limit=limit, offset=offset)
         return [BlotterTrade.model_validate(row) for row in rows]
     statement = (
-        sa.select(blotter_trade, declared_market.c.currency)
+        sa.select(blotter_trade, declared_market.c.currency, *_DELIVERY_COLUMNS)
         .join_from(blotter_trade, declared_market, _TRADES_MARKET)
+        .join(delivery, _delivered(blotter_trade))
         .where(blotter_trade.c.org == org)
     )
     if book is not None:
@@ -134,7 +146,7 @@ def list_trade_terms(engine: sa.Engine, *, org: str, trade: str) -> list[TradeTe
     ledger's own selector and the blotter projection apply, never by
     lineage order or wall clock."""
     statement = (
-        sa.select(trade_terms_version, declared_market.c.currency)
+        sa.select(trade_terms_version, declared_market.c.currency, *_DELIVERY_COLUMNS)
         .join_from(
             trade_terms_version,
             blotter_trade,
@@ -144,6 +156,7 @@ def list_trade_terms(engine: sa.Engine, *, org: str, trade: str) -> list[TradeTe
             ),
         )
         .join(declared_market, _TRADES_MARKET)
+        .join(delivery, _delivered(trade_terms_version))
         .where(trade_terms_version.c.org == org, trade_terms_version.c.trade == trade)
         .order_by(trade_terms_version.c.effective_from, trade_terms_version.c.version)
     )

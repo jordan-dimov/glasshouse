@@ -39,6 +39,10 @@ AN_AGENT_MAY_RUN = {
     # The founding acts run before any agent can be declared.
     "establish_ledger": "runs once, before any organisation",
     "establish_organisation": "needs MayEstablishOrganisations, the ledger root",
+    # Decided 17/12/2026 (#173): an agent declares one window inside its
+    # mandate's market and dates, sent with the trade that names it. The
+    # mandate's gates are the bounds, and it writes no description.
+    "declare_window_under_mandate": "an agent's one window, under its mandate",
 }
 
 # Acts gated by MayGrantAuthority, which no agent can hold:
@@ -56,6 +60,7 @@ NEEDS_GRANT_AUTHORITY = {
     "grant_date_authority",
     "require_approval",
     "declare_market",
+    "declare_market_convention",
 }
 
 

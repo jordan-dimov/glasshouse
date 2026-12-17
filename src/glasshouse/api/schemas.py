@@ -37,8 +37,11 @@ class BlotterTrade(BaseModel):
     quantity: ExactDecimal  # MW
     price: ExactDecimal  # per MWh, in `currency`
     currency: str  # the market's, from its declaration in the ledger
-    delivery_start: datetime
-    delivery_end: datetime
+    delivery_start: datetime  # the first start of its delivery
+    delivery_end: datetime  # and the last end
+    delivery: str  # the id of the delivery its current terms name
+    windows: int  # how many windows that delivery has: 1 unless a product
+    description: str | None  # a product's, such as "peak 2027-03 (...)"
     captured_at: datetime
     transition_id: str
     actor: str  # who captured it - the evidence trail rides the read
@@ -66,8 +69,11 @@ class TradeTermsVersion(BaseModel):
     quantity: ExactDecimal  # MW
     price: ExactDecimal  # per MWh, in `currency`
     currency: str  # the market's, from its declaration in the ledger
-    delivery_start: datetime
-    delivery_end: datetime
+    delivery_start: datetime  # the first start of its delivery
+    delivery_end: datetime  # and the last end
+    delivery: str
+    windows: int
+    description: str | None
     effective_from: date
     committed_at: datetime
     transition_id: str
@@ -359,8 +365,9 @@ class InstructionRow(BaseModel):
     holding_mw: ExactDecimal  # what counts against the limit now; 0 unless open
     limit_price: ExactDecimal  # per MWh, in `currency`
     currency: str  # the market's
-    delivery_start: datetime
-    delivery_end: datetime
+    delivery: str  # the id of the delivery it names
+    delivery_start: datetime  # the delivery's first start
+    delivery_end: datetime  # and its last end
     placed_on: date
     valid_until: datetime
     proposer: str  # who placed it

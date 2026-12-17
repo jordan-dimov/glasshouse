@@ -78,8 +78,7 @@ async def run(url: str | None) -> int:
                         "direction": "buy",
                         "quantity": STEP_MW,
                         "price": "80",
-                        "delivery_start": HOUR.isoformat(),
-                        "delivery_end": hour_end.isoformat(),
+                        "delivery": f"{HOUR.isoformat()}/{hour_end.isoformat()}",
                     },
                 )
             ).structured_content

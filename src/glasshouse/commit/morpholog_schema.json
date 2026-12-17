@@ -1,5 +1,5 @@
 {
-  "hash": "sha256:e06d68f20d79baa4d7e1dbf85cdc348436b61512829106f94b4014f72bbdbe20",
+  "hash": "sha256:965b5872e148d946a2445170723d4446492e08e199fc435b3291a95da18dd77d",
   "intent_order": [],
   "intents": {},
   "predicates": [
@@ -36,6 +36,23 @@
         }
       ],
       "name": "MayRegisterCurve"
+    },
+    {
+      "args": [
+        {
+          "kind": "Subject",
+          "name": "actor"
+        },
+        {
+          "kind": "Subject",
+          "name": "org"
+        },
+        {
+          "kind": "Subject",
+          "name": "market"
+        }
+      ],
+      "name": "MayDeclareDelivery"
     },
     {
       "args": [
@@ -246,6 +263,35 @@
         },
         {
           "kind": "Subject",
+          "name": "market"
+        },
+        {
+          "kind": "Subject",
+          "name": "convention"
+        }
+      ],
+      "disciplines": [
+        {
+          "discipline": "unique_by",
+          "fields": [
+            "org",
+            "market"
+          ]
+        },
+        {
+          "discipline": "append_only"
+        }
+      ],
+      "name": "MarketConvention"
+    },
+    {
+      "args": [
+        {
+          "kind": "Subject",
+          "name": "org"
+        },
+        {
+          "kind": "Subject",
           "name": "book"
         },
         {
@@ -286,6 +332,110 @@
         },
         {
           "kind": "Subject",
+          "name": "delivery"
+        },
+        {
+          "kind": "Subject",
+          "name": "market"
+        },
+        {
+          "kind": "Timestamp",
+          "name": "first"
+        },
+        {
+          "kind": "Timestamp",
+          "name": "last"
+        },
+        {
+          "kind": "Subject",
+          "name": "declared_by"
+        }
+      ],
+      "disciplines": [
+        {
+          "discipline": "unique_by",
+          "fields": [
+            "org",
+            "delivery"
+          ]
+        },
+        {
+          "discipline": "append_only"
+        }
+      ],
+      "name": "Delivery"
+    },
+    {
+      "args": [
+        {
+          "kind": "Subject",
+          "name": "org"
+        },
+        {
+          "kind": "Subject",
+          "name": "delivery"
+        },
+        {
+          "kind": "Timestamp",
+          "name": "starts"
+        },
+        {
+          "kind": "Timestamp",
+          "name": "ends"
+        }
+      ],
+      "disciplines": [
+        {
+          "discipline": "unique_by",
+          "fields": [
+            "org",
+            "delivery",
+            "starts"
+          ]
+        },
+        {
+          "discipline": "append_only"
+        }
+      ],
+      "name": "DeliveryWindow"
+    },
+    {
+      "args": [
+        {
+          "kind": "Subject",
+          "name": "org"
+        },
+        {
+          "kind": "Subject",
+          "name": "delivery"
+        },
+        {
+          "kind": "Subject",
+          "name": "description"
+        }
+      ],
+      "disciplines": [
+        {
+          "discipline": "unique_by",
+          "fields": [
+            "org",
+            "delivery"
+          ]
+        },
+        {
+          "discipline": "append_only"
+        }
+      ],
+      "name": "DeliveryDescription"
+    },
+    {
+      "args": [
+        {
+          "kind": "Subject",
+          "name": "org"
+        },
+        {
+          "kind": "Subject",
           "name": "trade"
         },
         {
@@ -303,12 +453,8 @@
           "name": "price"
         },
         {
-          "kind": "Timestamp",
-          "name": "delivery_start"
-        },
-        {
-          "kind": "Timestamp",
-          "name": "delivery_end"
+          "kind": "Subject",
+          "name": "delivery"
         },
         {
           "kind": "Date",
@@ -560,12 +706,8 @@
           "name": "limit_price"
         },
         {
-          "kind": "Timestamp",
-          "name": "delivery_start"
-        },
-        {
-          "kind": "Timestamp",
-          "name": "delivery_end"
+          "kind": "Subject",
+          "name": "delivery"
         },
         {
           "kind": "Date",
@@ -614,12 +756,8 @@
           "name": "remaining"
         },
         {
-          "kind": "Timestamp",
-          "name": "delivery_start"
-        },
-        {
-          "kind": "Timestamp",
-          "name": "delivery_end"
+          "kind": "Subject",
+          "name": "delivery"
         },
         {
           "kind": "Timestamp",
@@ -1120,12 +1258,8 @@
           "name": "currency"
         },
         {
-          "kind": "Timestamp",
-          "name": "delivery_start"
-        },
-        {
-          "kind": "Timestamp",
-          "name": "delivery_end"
+          "kind": "Subject",
+          "name": "delivery"
         },
         {
           "kind": "Date",
@@ -1294,7 +1428,12 @@
     "grant_date_authority",
     "roll_business_date",
     "declare_market",
+    "declare_market_convention",
     "set_position_limit",
+    "declare_delivery",
+    "declare_window",
+    "declare_window_under_mandate",
+    "grant_delivery_authority",
     "capture_trade",
     "declare_agent",
     "grant_mandate_authority",
@@ -1370,14 +1509,8 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
       "properties": {
-        "delivery_end": {
-          "description": "RFC 3339 UTC instant (e.g. 2026-10-24T14:00:00Z). Zone-less by design: local-time interpretation is admitted as claims, never assumed by the runtime.",
-          "format": "date-time",
-          "type": "string"
-        },
-        "delivery_start": {
-          "description": "RFC 3339 UTC instant (e.g. 2026-10-24T14:00:00Z). Zone-less by design: local-time interpretation is admitted as claims, never assumed by the runtime.",
-          "format": "date-time",
+        "delivery": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
           "type": "string"
         },
         "effective_from": {
@@ -1420,8 +1553,7 @@
         "new_version",
         "quantity",
         "price",
-        "delivery_start",
-        "delivery_end",
+        "delivery",
         "effective_from"
       ],
       "title": "amend_trade",
@@ -1433,8 +1565,7 @@
         "new_version",
         "quantity",
         "price",
-        "delivery_start",
-        "delivery_end",
+        "delivery",
         "effective_from"
       ]
     },
@@ -1594,14 +1725,8 @@
           "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
           "type": "string"
         },
-        "delivery_end": {
-          "description": "RFC 3339 UTC instant (e.g. 2026-10-24T14:00:00Z). Zone-less by design: local-time interpretation is admitted as claims, never assumed by the runtime.",
-          "format": "date-time",
-          "type": "string"
-        },
-        "delivery_start": {
-          "description": "RFC 3339 UTC instant (e.g. 2026-10-24T14:00:00Z). Zone-less by design: local-time interpretation is admitted as claims, never assumed by the runtime.",
-          "format": "date-time",
+        "delivery": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
           "type": "string"
         },
         "direction": {
@@ -1651,8 +1776,7 @@
         "version",
         "quantity",
         "price",
-        "delivery_start",
-        "delivery_end",
+        "delivery",
         "trade_date"
       ],
       "title": "capture_trade",
@@ -1667,8 +1791,7 @@
         "version",
         "quantity",
         "price",
-        "delivery_start",
-        "delivery_end",
+        "delivery",
         "trade_date"
       ]
     },
@@ -1745,6 +1868,86 @@
         "agent"
       ]
     },
+    "declare_delivery": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "delivery": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        },
+        "description": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        },
+        "first": {
+          "description": "RFC 3339 UTC instant (e.g. 2026-10-24T14:00:00Z). Zone-less by design: local-time interpretation is admitted as claims, never assumed by the runtime.",
+          "format": "date-time",
+          "type": "string"
+        },
+        "last": {
+          "description": "RFC 3339 UTC instant (e.g. 2026-10-24T14:00:00Z). Zone-less by design: local-time interpretation is admitted as claims, never assumed by the runtime.",
+          "format": "date-time",
+          "type": "string"
+        },
+        "market": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        },
+        "org": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        },
+        "windows": {
+          "description": "rows; send as a JSON array of objects, one per row, in the order they are to be read",
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "ends": {
+                "description": "RFC 3339 UTC instant (e.g. 2026-10-24T14:00:00Z). Zone-less by design: local-time interpretation is admitted as claims, never assumed by the runtime.",
+                "format": "date-time",
+                "type": "string"
+              },
+              "starts": {
+                "description": "RFC 3339 UTC instant (e.g. 2026-10-24T14:00:00Z). Zone-less by design: local-time interpretation is admitted as claims, never assumed by the runtime.",
+                "format": "date-time",
+                "type": "string"
+              }
+            },
+            "required": [
+              "starts",
+              "ends"
+            ],
+            "type": "object",
+            "x-morpholog-arg-order": [
+              "starts",
+              "ends"
+            ]
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "org",
+        "delivery",
+        "market",
+        "first",
+        "last",
+        "description",
+        "windows"
+      ],
+      "title": "declare_delivery",
+      "type": "object",
+      "x-morpholog-arg-order": [
+        "org",
+        "delivery",
+        "market",
+        "first",
+        "last",
+        "description",
+        "windows"
+      ]
+    },
     "declare_market": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -1780,6 +1983,124 @@
         "market",
         "currency",
         "minutes"
+      ]
+    },
+    "declare_market_convention": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "convention": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        },
+        "market": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        },
+        "org": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "org",
+        "market",
+        "convention"
+      ],
+      "title": "declare_market_convention",
+      "type": "object",
+      "x-morpholog-arg-order": [
+        "org",
+        "market",
+        "convention"
+      ]
+    },
+    "declare_window": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "delivery": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        },
+        "ends": {
+          "description": "RFC 3339 UTC instant (e.g. 2026-10-24T14:00:00Z). Zone-less by design: local-time interpretation is admitted as claims, never assumed by the runtime.",
+          "format": "date-time",
+          "type": "string"
+        },
+        "market": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        },
+        "org": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        },
+        "starts": {
+          "description": "RFC 3339 UTC instant (e.g. 2026-10-24T14:00:00Z). Zone-less by design: local-time interpretation is admitted as claims, never assumed by the runtime.",
+          "format": "date-time",
+          "type": "string"
+        }
+      },
+      "required": [
+        "org",
+        "delivery",
+        "market",
+        "starts",
+        "ends"
+      ],
+      "title": "declare_window",
+      "type": "object",
+      "x-morpholog-arg-order": [
+        "org",
+        "delivery",
+        "market",
+        "starts",
+        "ends"
+      ]
+    },
+    "declare_window_under_mandate": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "delivery": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        },
+        "ends": {
+          "description": "RFC 3339 UTC instant (e.g. 2026-10-24T14:00:00Z). Zone-less by design: local-time interpretation is admitted as claims, never assumed by the runtime.",
+          "format": "date-time",
+          "type": "string"
+        },
+        "mandate": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        },
+        "org": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        },
+        "starts": {
+          "description": "RFC 3339 UTC instant (e.g. 2026-10-24T14:00:00Z). Zone-less by design: local-time interpretation is admitted as claims, never assumed by the runtime.",
+          "format": "date-time",
+          "type": "string"
+        }
+      },
+      "required": [
+        "org",
+        "mandate",
+        "delivery",
+        "starts",
+        "ends"
+      ],
+      "title": "declare_window_under_mandate",
+      "type": "object",
+      "x-morpholog-arg-order": [
+        "org",
+        "mandate",
+        "delivery",
+        "starts",
+        "ends"
       ]
     },
     "establish_ledger": {
@@ -1954,6 +2275,36 @@
       "x-morpholog-arg-order": [
         "principal",
         "org"
+      ]
+    },
+    "grant_delivery_authority": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "market": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        },
+        "org": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        },
+        "principal": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "principal",
+        "org",
+        "market"
+      ],
+      "title": "grant_delivery_authority",
+      "type": "object",
+      "x-morpholog-arg-order": [
+        "principal",
+        "org",
+        "market"
       ]
     },
     "grant_fill_authority": {
@@ -2150,14 +2501,8 @@
           "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
           "type": "string"
         },
-        "delivery_end": {
-          "description": "RFC 3339 UTC instant (e.g. 2026-10-24T14:00:00Z). Zone-less by design: local-time interpretation is admitted as claims, never assumed by the runtime.",
-          "format": "date-time",
-          "type": "string"
-        },
-        "delivery_start": {
-          "description": "RFC 3339 UTC instant (e.g. 2026-10-24T14:00:00Z). Zone-less by design: local-time interpretation is admitted as claims, never assumed by the runtime.",
-          "format": "date-time",
+        "delivery": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
           "type": "string"
         },
         "direction": {
@@ -2206,8 +2551,7 @@
         "direction",
         "quantity",
         "limit_price",
-        "delivery_start",
-        "delivery_end",
+        "delivery",
         "placed_on",
         "valid_until"
       ],
@@ -2221,8 +2565,7 @@
         "direction",
         "quantity",
         "limit_price",
-        "delivery_start",
-        "delivery_end",
+        "delivery",
         "placed_on",
         "valid_until"
       ]
@@ -2606,14 +2949,8 @@
           "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
           "type": "string"
         },
-        "delivery_end": {
-          "description": "RFC 3339 UTC instant (e.g. 2026-10-24T14:00:00Z). Zone-less by design: local-time interpretation is admitted as claims, never assumed by the runtime.",
-          "format": "date-time",
-          "type": "string"
-        },
-        "delivery_start": {
-          "description": "RFC 3339 UTC instant (e.g. 2026-10-24T14:00:00Z). Zone-less by design: local-time interpretation is admitted as claims, never assumed by the runtime.",
-          "format": "date-time",
+        "delivery": {
+          "description": "opaque Morpholog subject identifier or domain symbol. `new Subject()` receives an opaque fresh subject from the execution environment (the shipped runtime supplies UUIDv7; the kernel imposes no representation); externally supplied Subjects (commodity codes, period names, direction enums, etc.) are opaque strings. The schema describes the shape, not a format constraint.",
           "type": "string"
         },
         "direction": {
@@ -2666,8 +3003,7 @@
         "direction",
         "quantity",
         "price",
-        "delivery_start",
-        "delivery_end",
+        "delivery",
         "trade_date",
         "model"
       ],
@@ -2682,8 +3018,7 @@
         "direction",
         "quantity",
         "price",
-        "delivery_start",
-        "delivery_end",
+        "delivery",
         "trade_date",
         "model"
       ]

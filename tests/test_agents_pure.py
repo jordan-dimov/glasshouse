@@ -65,8 +65,7 @@ TRADE = {
     "direction": "buy",
     "quantity": "2",
     "price": "80",
-    "delivery_start": "2026-07-01T12:00:00+00:00",
-    "delivery_end": "2026-07-01T13:00:00+00:00",
+    "delivery": "2026-07-01T12:00:00+00:00/2026-07-01T13:00:00+00:00",
     "trade_date": "2026-06-30",
 }
 
@@ -125,9 +124,9 @@ def test_the_tools_are_the_listed_ones_and_none_takes_an_actor_or_an_organisatio
         ("quantity", "lots", "exact decimals"),
         ("quantity", "1" * 30, "29 digits"),
         ("trade_date", "yesterday", "ISO date"),
-        ("delivery_start", "noon", "RFC 3339"),
+        ("delivery", "noon/one", "RFC 3339"),
         # No offset: a naive time is never guessed at (law 9).
-        ("delivery_start", "2026-07-01T12:00:00", "could not be read"),
+        ("delivery", "2026-07-01T12:00:00/2026-07-01T13:00:00", "could not be read"),
     ],
 )
 def test_a_trade_that_cannot_be_read_is_an_error_before_anything_is_proposed(
@@ -202,11 +201,25 @@ def test_the_markets_come_with_their_currency_and_delivery_period(
             ("someone-else", "pl-power", "PLN", 15),
         )
     ]
-    monkeypatch.setattr(agents, "one_moment", ledger_holding(*markets))
+    # Whose hours a market's products follow, where it says so: another
+    # organisation's word for its own market of the same name is not ours.
+    conventions = [
+        models.MarketConventionClaim(org=org, market=market, convention=convention)
+        for org, market, convention in (
+            ("acme-energy", "de-power", "eex_germany"),
+            ("someone-else", "gb-power", "ice_britain"),
+        )
+    ]
+    monkeypatch.setattr(agents, "one_moment", ledger_holding(*markets, *conventions))
     assert call(desk(), "list_markets").structured_content == {
         "result": [
-            {"market": "de-power", "currency": "EUR", "delivery_minutes": 60},
-            {"market": "gb-power", "currency": "GBP", "delivery_minutes": 30},
+            {
+                "market": "de-power",
+                "currency": "EUR",
+                "delivery_minutes": 60,
+                "convention": "eex_germany",
+            },
+            {"market": "gb-power", "currency": "GBP", "delivery_minutes": 30, "convention": None},
         ]
     }
 

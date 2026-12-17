@@ -19,9 +19,12 @@ from tests.support import BINARY, DB, needs_live_stack, seeded_ledger
 pytestmark = needs_live_stack
 
 PASSWORD = "integration-demo-pw"
+# A delivery the seed declared (T-002's two hours), so the preview is one
+# act's question: the ledger answers a declaration and a trade together
+# only from morpholog#1028.
 CSV = (
     "book,trade,trade_date,counterparty,market,direction,quantity,price,delivery_start,delivery_end\n"
-    "spec-de,T-500,2026-06-30,nordkraft,de-power,buy,2,79,2026-07-01T06:00:00Z,2026-07-01T08:00:00Z\n"
+    "spec-de,T-500,2026-06-30,nordkraft,de-power,buy,2,79,2026-07-01T08:00:00Z,2026-07-01T10:00:00Z\n"
 )
 
 

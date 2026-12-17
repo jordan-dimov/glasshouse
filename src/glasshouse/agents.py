@@ -56,10 +56,10 @@ from mcp.server.mcpserver.tools.base import Tool
 from mcp.server.mcpserver.utilities.func_metadata import ArgModelBase, FuncMetadata
 from pydantic import BaseModel, Field, create_model
 
-from glasshouse.acts import OFFERS, Offer, UnreadableError, arguments
+from glasshouse.acts import OFFERS, Offer, UnreadableError, arguments, submission
 from glasshouse.api import asof, business_day, instructions, mandates, queries, refusals
 from glasshouse.api import audit as audit_queries
-from glasshouse.api.routers.explain import flatten_rejection
+from glasshouse.api.routers.explain import flatten_rejection, refusal_of
 from glasshouse.api.schemas import (
     AuditEntry,
     BlotterTrade,
@@ -158,6 +158,9 @@ class Market(BaseModel):
     market: str
     currency: str
     delivery_minutes: int
+    # Whose exchange hours its products follow (`eex_germany`,
+    # `ice_britain`), or None: then only start/end deliveries.
+    convention: str | None = None
 
 
 class ProposalOutcome(BaseModel):
@@ -278,7 +281,10 @@ def _proposed(at: Desk, act: str, args: dict[str, object]) -> ProposalOutcome:
     when its answer is lost, that is said, and never guessed at. What is
     left to raise is a proposal known not to have been recorded."""
     try:
-        outcome = at.client.propose(act, at.actor, args, explain_on_reject=True)
+        outcome = submission.propose(at.client, act, at.actor, args, explain_on_reject=True)
+    except UnreadableError as malformed:
+        # Read before anything was put to the rules.
+        raise ToolError(f"{act} could not be read: {malformed}") from malformed
     except Exception as failed:
         if isinstance(failed, MorphologError) and not isinstance(failed, MorphologOutcomeUnknown):
             # The binary said so, or never started. Its words can hold the
@@ -302,7 +308,7 @@ def _proposed(at: Desk, act: str, args: dict[str, object]) -> ProposalOutcome:
             accepted=False,
             actor=at.actor,
             summary=why(explained) or outcome.reason,
-            refusal=flatten_rejection(explained.rejection if explained else None),
+            refusal=refusal_of(outcome),
             related_parameters=outcome.related_parameters,
         )
     return ProposalOutcome(
@@ -354,7 +360,12 @@ def _tools(desk: Callable[[], Desk], offer: Offer) -> Iterator[Tool]:
 
     def ask(**given: str) -> WouldBe:
         at = desk()
-        result = at.client.explain(offer.act, at.actor, arguments_for(at, given))
+        try:
+            result = submission.explain(at.client, offer.act, at.actor, arguments_for(at, given))
+        except UnreadableError as malformed:
+            raise ToolError(f"{offer.name} could not be read: {malformed}") from malformed
+        except submission.UnanswerableError as unanswerable:
+            raise ToolError(str(unanswerable)) from unanswerable
         return WouldBe(
             admissible=result.admissible,
             actor=at.actor,
@@ -440,13 +451,24 @@ def build_server(desk: Callable[[], Desk]) -> MCPServer:
         its prices are in (EUR for German power, GBP for British) and how
         many minutes a delivery period lasts (60, 30 or 15). A trade's
         price is per MWh in its market's currency, and it starts and
-        ends where a period does."""
+        ends where a period does. A market with a convention also takes
+        products as a trade's delivery, such as `peak 2027-03`,
+        `base 2027-Q2` or `offpeak 2027`."""
         at = desk()
         with one_moment(at.engine) as ledger:
             declared = ledger.read(models.MarketClaim, org=at.org)
+            conventions = {
+                c.market: c.convention
+                for c in ledger.read(models.MarketConventionClaim, org=at.org)
+            }
         return sorted(
             (
-                Market(market=d.market, currency=d.currency, delivery_minutes=int(d.minutes))
+                Market(
+                    market=d.market,
+                    currency=d.currency,
+                    delivery_minutes=int(d.minutes),
+                    convention=conventions.get(d.market),
+                )
                 for d in declared
             ),
             key=lambda market: market.market,

@@ -21,7 +21,16 @@ from glasshouse.compute.marking import correct_curve_version, register_curve_ver
 from glasshouse.compute.store import CurveStore
 from glasshouse.compute.terms import terms_version_id
 from glasshouse.projections import rebuild
-from tests.support import BINARY, DB, login_role, needs_live_stack, open_business_day, provision
+from tests.support import (
+    BINARY,
+    DB,
+    login_role,
+    needs_live_stack,
+    open_business_day,
+    provision,
+    submit,
+    window,
+)
 
 pytestmark = needs_live_stack
 
@@ -57,7 +66,8 @@ def seeded() -> sa.Engine:
         assert isinstance(client.submit(grant, actor="bootstrap"), Committed)
     open_business_day(client, ORG, AS_OF)
     assert isinstance(
-        client.submit(
+        submit(
+            client,
             models.CaptureTradeRequest(
                 org=ORG,
                 book=BOOK,
@@ -68,11 +78,10 @@ def seeded() -> sa.Engine:
                 version=terms_version_id("T-001", 1),
                 quantity=Decimal("10"),
                 price=Decimal("86.25"),
-                delivery_start=T0,
-                delivery_end=T0 + dt.timedelta(hours=3),
+                delivery=window(T0, T0 + dt.timedelta(hours=3)),
                 trade_date=TRADE_DATE,
             ),
-            actor="alice",
+            "alice",
         ),
         Committed,
     )
@@ -163,8 +172,7 @@ def seeded() -> sa.Engine:
             trade="T-001",
             quantity=Decimal("10"),
             price=Decimal("85"),
-            delivery_start=T0,
-            delivery_end=T0 + dt.timedelta(hours=3),
+            delivery=window(T0, T0 + dt.timedelta(hours=3)),
             effective_from=AS_OF,
         ),
         Committed,
@@ -195,6 +203,14 @@ def test_trades_reads_the_blotter(api: TestClient) -> None:
         AS_OF.isoformat(),
     )
     assert trade["terms_transition_id"] != trade["transition_id"]
+    # What it delivers: the delivery its terms name, one window of three
+    # hours, no product's description; the span is that window.
+    assert trade["delivery"].startswith("sha256:")
+    assert (trade["windows"], trade["description"]) == (1, None)
+    assert (trade["delivery_start"], trade["delivery_end"]) == (
+        "2026-07-01T00:00:00Z",
+        "2026-07-01T03:00:00Z",
+    )
 
 
 def test_the_terms_history_lists_every_version_with_lineage(api: TestClient) -> None:
@@ -207,6 +223,8 @@ def test_the_terms_history_lists_every_version_with_lineage(api: TestClient) -> 
         ("T-001/v2", "T-001/v1", "85", "current"),
     ]
     assert [v["effective_from"] for v in versions] == [TRADE_DATE.isoformat(), AS_OF.isoformat()]
+    # The amendment kept the delivery: both versions name the same one.
+    assert len({(v["delivery"], v["windows"]) for v in versions}) == 1
     assert unknown.status_code == 404
     assert elsewhere.status_code == 404  # the org is the tenancy boundary, so no leak by id
 

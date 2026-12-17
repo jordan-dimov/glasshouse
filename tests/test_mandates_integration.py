@@ -28,10 +28,20 @@ from glasshouse import cli
 from glasshouse.agents import Desk, build_server
 from glasshouse.api import mandates
 from glasshouse.commit import GlasshouseClient, models
+from glasshouse.compute.deliveries import read_window
 from glasshouse.compute.store import engine_url
 from glasshouse.imports.report import wire_text
 from glasshouse.seed import ALGO, ALGO_MANDATE, ALGO_MODEL, ORG
-from tests.support import DB, committed, needs_live_stack, now, refused, seeded_ledger
+from tests.support import (
+    DB,
+    committed,
+    needs_live_stack,
+    now,
+    refused,
+    seeded_ledger,
+    submit,
+    window,
+)
 
 pytestmark = needs_live_stack
 
@@ -69,8 +79,7 @@ def trade(
         direction=direction,
         quantity=Decimal(quantity),
         price=Decimal(price),
-        delivery_start=hour,
-        delivery_end=hour + dt.timedelta(hours=hours),
+        delivery=window(hour, hour + dt.timedelta(hours=hours)),
         trade_date=dt.date(2026, 11, 22),
         model=model,
     )
@@ -127,8 +136,7 @@ def test_an_agent_books_nothing_through_the_acts_people_use(ledger: GlasshouseCl
         version="AG-1/v1",
         quantity=Decimal("1"),
         price=Decimal("95"),
-        delivery_start=WINTER,
-        delivery_end=WINTER + dt.timedelta(hours=1),
+        delivery=window(WINTER, WINTER + dt.timedelta(hours=1)),
         trade_date=dt.date(2026, 11, 22),
     )
     assert refused(ledger, capture, "agent").rule == "actor_is_not_an_agent"
@@ -149,13 +157,15 @@ def test_the_trading_agent_trades_freely_inside_its_mandate(ledger: GlasshouseCl
 def test_every_bound_of_the_mandate_is_a_gate(ledger: GlasshouseClient) -> None:
     name = given(ledger, mandate("M-BOUNDS", side="buy"))
     hour = WINTER + dt.timedelta(hours=1)
+    # A window outside the mandate's dates is refused as the agent
+    # declares it, in the same submission as the trade.
     cases = {
         "side_within_mandate": trade(name, hour=hour, direction="sell"),
         "order_within_mandate": trade(name, hour=hour, quantity="2.5"),
         "price_not_below_mandate": trade(name, hour=hour, price="49.99"),
         "price_not_above_mandate": trade(name, hour=hour, price="150.01"),
-        "delivery_not_before_mandate": trade(name, hour=WINTER - dt.timedelta(hours=1)),
-        "delivery_not_after_mandate": trade(name, hour=WINTER + dt.timedelta(days=31)),
+        "window_not_before_mandate": trade(name, hour=WINTER - dt.timedelta(hours=1)),
+        "window_not_after_mandate": trade(name, hour=WINTER + dt.timedelta(days=31)),
     }
     for rule, request in cases.items():
         assert refused(ledger, request, ALGO).rule == rule, rule
@@ -278,7 +288,7 @@ def test_the_book_cap_still_binds_a_mandated_trade(ledger: GlasshouseClient) -> 
     # mandate allows 2 MW an order, the cap stops the third.
     noon = DAY + dt.timedelta(hours=12)
     outcomes = [
-        ledger.submit(trade(ALGO_MANDATE, hour=noon, quantity="2"), actor=ALGO) for _ in range(3)
+        submit(ledger, trade(ALGO_MANDATE, hour=noon, quantity="2"), ALGO) for _ in range(3)
     ]
     assert getattr(outcomes[-1], "rule", None) == "position_within_limit"
 
@@ -304,8 +314,7 @@ def test_an_earlier_trade_date_does_not_take_a_mandated_trade_past_the_cap(
             version="P-EARLIER/v1",
             quantity=Decimal("24"),
             price=Decimal("95"),
-            delivery_start=hour,
-            delivery_end=hour + dt.timedelta(hours=1),
+            delivery=window(hour, hour + dt.timedelta(hours=1)),
             trade_date=dt.date(2026, 11, 23),
         ),
         "alice",
@@ -333,6 +342,7 @@ def test_a_person_may_amend_an_agents_trade_and_the_mandate_keeps_its_figure(
     def amend(
         booked: models.TradeUnderMandateRequest, quantity: str, hours: int
     ) -> models.AmendTradeRequest:
+        starts = read_window(booked.delivery).starts
         return models.AmendTradeRequest(
             org=ORG,
             trade=booked.trade,
@@ -340,8 +350,7 @@ def test_a_person_may_amend_an_agents_trade_and_the_mandate_keeps_its_figure(
             new_version=f"{booked.trade}/v2",
             quantity=Decimal(quantity),
             price=Decimal("200"),
-            delivery_start=booked.delivery_start,
-            delivery_end=booked.delivery_start + dt.timedelta(hours=hours),
+            delivery=window(starts, starts + dt.timedelta(hours=hours)),
             effective_from=booked.trade_date + dt.timedelta(days=1),
         )
 
@@ -418,11 +427,12 @@ def test_people_give_approve_and_suspend_over_mcp_and_the_agent_sees_it(
         "direction": "sell",
         "quantity": "1",
         "price": "90",
-        "delivery_start": (WINTER + dt.timedelta(hours=50)).isoformat(),
-        "delivery_end": (WINTER + dt.timedelta(hours=51)).isoformat(),
+        "delivery": window(WINTER + dt.timedelta(hours=50), WINTER + dt.timedelta(hours=51)),
     }
-    assert _tool(algo, "explain_trade_under_mandate", sell)["admissible"]
     assert _tool(algo, "trade_under_mandate", sell)["accepted"]
+    # Asked about on a delivery now on the record: a dry run that would
+    # declare one waits for morpholog#1028.
+    assert _tool(algo, "explain_trade_under_mandate", sell | {"trade": "MCP-2"})["admissible"]
     (mine,) = [
         m for m in _tool(algo, "list_mandates", {"mine_only": True}) if m["mandate"] == "M-MCP"
     ]

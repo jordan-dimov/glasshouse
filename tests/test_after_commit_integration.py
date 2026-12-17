@@ -59,8 +59,7 @@ def trade(name: str) -> dict[str, str]:
         "direction": "buy",
         "quantity": "0.1",
         "price": "80",
-        "delivery_start": "2026-12-24T00:00:00+00:00",
-        "delivery_end": "2026-12-24T01:00:00+00:00",
+        "delivery": "2026-12-24T00:00:00+00:00/2026-12-24T01:00:00+00:00",
         "trade_date": "2026-07-01",
     }
 

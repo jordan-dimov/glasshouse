@@ -56,8 +56,7 @@ def instruction(
         "direction": direction,
         "quantity": quantity,
         "limit_price": "80",
-        "delivery_start": hour(at).isoformat(),
-        "delivery_end": hour(at + 1).isoformat(),
+        "delivery": f"{hour(at).isoformat()}/{hour(at + 1).isoformat()}",
         "valid_until": soon(),
     } | more
 
@@ -71,8 +70,7 @@ def trade(name: str, at: int, quantity: str, direction: str = "buy") -> dict[str
         "direction": direction,
         "quantity": quantity,
         "price": "80",
-        "delivery_start": hour(at).isoformat(),
-        "delivery_end": hour(at + 1).isoformat(),
+        "delivery": f"{hour(at).isoformat()}/{hour(at + 1).isoformat()}",
         "trade_date": "2026-06-30",
     }
 
@@ -176,12 +174,14 @@ def test_open_instructions_are_never_set_against_the_other_side(desk: Desk) -> N
 
 def test_an_agent_may_not_instruct_even_with_the_right(desk: Desk) -> None:
     # A trader without the right is refused by it; an agent given the right
-    # is refused for being an agent: instructions are a person's act.
+    # is refused for being an agent: instructions are a person's act. The
+    # hour is not yet a delivery, so the refusal comes as the door declares
+    # it: carol may neither trade, instruct nor declare.
     carol = Desk(client=desk.client, engine=desk.engine, actor="carol", org=ORG)
     refused = call(
         carol, "place_instruction", instruction("HEDGE-1", 2, "1") | {"book": "hedge-de"}
     )
-    assert refused["refusal"]["rule"] == "may_instruct"
+    assert refused["refusal"]["rule"] == "may_trade_or_declare"
     grant = models.GrantInstructAuthorityRequest(principal=AGENT, org=ORG, book="spec-de")
     assert isinstance(desk.client.submit(grant, actor="bootstrap"), Committed)
     agent = Desk(client=desk.client, engine=desk.engine, actor=AGENT, org=ORG)

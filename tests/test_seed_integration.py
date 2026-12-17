@@ -17,6 +17,7 @@ from glasshouse.commit.rule_versions import RULE_VERSIONS
 from glasshouse.compute.store import engine_url
 from glasshouse.projections.tables import (
     blotter_trade,
+    delivery,
     position_period,
     trade_terms_version,
     trade_valuation,
@@ -38,21 +39,21 @@ def test_seed_reset_seeds_verifies_and_repeats(capsys: pytest.CaptureFixture[str
 
     assert cli.main(["seed", "--reset", "--database-url", DB]) == 0
     out = capsys.readouterr().out
-    assert "seeded acme-energy: 3 book(s), 11 trade(s)" in out
+    assert "seeded acme-energy: 3 book(s), 14 trade(s)" in out
     assert "verify: consistent" in out  # printed only after all six legs passed
     # The close is checkpointed covering its last transition, so the
     # seeded ledger's history tree has a head to prove (one checkpoint,
     # over every audit row the story wrote).
-    assert "3 position limit(s); checkpoint over 87 audit row(s); verify" in out
+    assert "3 position limit(s); checkpoint over 115 audit row(s); verify" in out
 
     engine = sa.create_engine(engine_url(DB))
     with engine.connect() as connection:
         checkpoints = connection.execute(
             sa.text("select count(*), max(tree_size) from morpholog.audit_checkpoints")
         ).one()
-        assert tuple(checkpoints) == (1, 87)
+        assert tuple(checkpoints) == (1, 115)
         trades = connection.execute(sa.select(blotter_trade)).all()
-        assert len(trades) == 11
+        assert len(trades) == 14
         assert {t.book for t in trades} == {"spec-de", "hedge-de", "spec-gb"}
         assert {t.counterparty for t in trades} == {
             "stadtwerk-x",
@@ -69,10 +70,10 @@ def test_seed_reset_seeds_verifies_and_repeats(capsys: pytest.CaptureFixture[str
             sa.select(sa.func.count()).where(trade_valuation.c.mtm < 0)
         ).scalar()
         marks = connection.execute(sa.select(sa.func.count()).select_from(trade_valuation))
-        # Two marks per German trade (v1 and the corrected v2) plus
-        # T-003's re-mark under its amended terms, one per British trade,
-        # and one per fill.
-        assert marks.scalar() == 18
+        # Two marks per German trade and product (v1 and the corrected v2)
+        # plus T-003's re-mark under its amended terms, one per British
+        # trade, and one per fill.
+        assert marks.scalar() == 24
         # Two currencies side by side, each mark stating its own, and the
         # German figures what they were before a second market existed.
         totals: dict[str, Decimal] = dict(
@@ -84,7 +85,21 @@ def test_seed_reset_seeds_verifies_and_repeats(capsys: pytest.CaptureFixture[str
                 )
             ).all()
         )
-        assert totals == {"EUR": Decimal("390.5"), "GBP": Decimal("153.5")}
+        assert totals == {"EUR": Decimal("900.5"), "GBP": Decimal("153.5")}
+        # The day's base, peak and off-peak, each one trade over all its
+        # windows: off-peak the two either side of the German peak.
+        products = connection.execute(
+            sa.select(blotter_trade.c.trade, delivery.c.windows)
+            .join(
+                delivery,
+                sa.and_(
+                    delivery.c.org == blotter_trade.c.org,
+                    delivery.c.delivery == blotter_trade.c.delivery,
+                ),
+            )
+            .where(blotter_trade.c.trade.like("P-%"))
+        ).all()
+        assert dict(products) == {"P-001": 1, "P-002": 1, "P-003": 2}
         amended = connection.execute(
             sa.select(blotter_trade).where(blotter_trade.c.trade == "T-003")
         ).one()
@@ -94,14 +109,14 @@ def test_seed_reset_seeds_verifies_and_repeats(capsys: pytest.CaptureFixture[str
             1,
         )
         versions = connection.execute(sa.select(sa.func.count()).select_from(trade_terms_version))
-        assert versions.scalar() == 12  # eleven first versions and one amendment
+        assert versions.scalar() == 15  # fourteen first versions and one amendment
 
     # Plain seed is idempotent by refusal: any ledger history refuses.
     assert cli.main(["seed", "--database-url", DB]) == 1
     assert "already has transitions" in capsys.readouterr().err
     with engine.connect() as connection:
         count = connection.execute(sa.select(sa.func.count()).select_from(blotter_trade))
-        assert count.scalar() == 11  # the refusal changed nothing
+        assert count.scalar() == 14  # the refusal changed nothing
 
     # The nightly-cron semantics: a second reset succeeds from the top.
     assert cli.main(["seed", "--reset", "--database-url", DB]) == 0

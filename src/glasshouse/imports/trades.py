@@ -1,17 +1,21 @@
-"""Trades CSV in, one `propose --batch` invocation out, per-row receipts back.
+"""Trades CSV in, one decision per row out, per-row outcomes back.
 
 The column contract is exact and validation never coerces: a file whose
 header does not match refuses whole; a row that cannot honestly become a
 `capture_trade` proposal is quarantined with its reason and the rest
-proceed. The ledger's per-row verdicts come back as receipts (each row
-its own SERIALIZABLE transition, never all-or-nothing), so re-importing
-a file is safe and visibly so: duplicate trade ids return as lawful
-rejections in the report.
+proceed. Each row is its own decision, through the same submission as
+every other door (`glasshouse.acts.submission`): the trade, after the
+declaration of its delivery when that is new, committed whole or not at
+all, never the file all-or-nothing. So re-importing a file is safe and
+visibly so: duplicate trade ids return as lawful rejections in the
+report. A row gives its delivery as `delivery_start` and `delivery_end`,
+or as one `delivery` column: start/end, a product such as `peak 2027-03`,
+or the id of a delivery on the record.
 
 `org` and `actor` are run parameters, not columns: one operator imports
 one file into their organisation, and their capability claims gate every
 row. A per-row actor column waits for a real mixed-provenance file to
-force it (the batch wire already supports it).
+force it.
 """
 
 from __future__ import annotations
@@ -21,6 +25,7 @@ import datetime as dt
 import io
 from collections.abc import Sequence
 
+from glasshouse.acts import UnreadableError, submission
 from glasshouse.commit import (
     GlasshouseClient,
     MorphologBatchIncomplete,
@@ -48,20 +53,13 @@ from glasshouse.logging import get_logger
 
 log = get_logger("glasshouse.imports")
 
-COLUMNS = frozenset(
-    {
-        "book",
-        "trade",
-        "trade_date",
-        "counterparty",
-        "market",
-        "direction",
-        "quantity",
-        "price",
-        "delivery_start",
-        "delivery_end",
-    }
+_SHARED = frozenset(
+    {"book", "trade", "trade_date", "counterparty", "market", "direction", "quantity", "price"}
 )
+#: The two headers a trades file may have: a start and an end, or one
+#: `delivery` column that can also name a product.
+COLUMNS = _SHARED | {"delivery_start", "delivery_end"}
+DELIVERY_COLUMNS = _SHARED | {"delivery"}
 
 
 class ImportFormatError(ValueError):
@@ -70,9 +68,10 @@ class ImportFormatError(ValueError):
 
 def _check_header(fieldnames: Sequence[str] | None) -> None:
     found = set(fieldnames or [])
-    if found != COLUMNS:
-        missing = ", ".join(sorted(COLUMNS - found)) or "none"
-        unknown = ", ".join(sorted(found - COLUMNS)) or "none"
+    if found not in (COLUMNS, DELIVERY_COLUMNS):
+        expected = DELIVERY_COLUMNS if "delivery" in found else COLUMNS
+        missing = ", ".join(sorted(expected - found)) or "none"
+        unknown = ", ".join(sorted(found - expected)) or "none"
         raise ImportFormatError(
             f"header does not match the trades contract (missing: {missing}; unknown: {unknown})"
         )
@@ -93,14 +92,7 @@ def capture_request(row: dict[str, str], org: str) -> models.CaptureTradeRequest
         trade_date = dt.date.fromisoformat(row["trade_date"])
     except ValueError:
         raise ValueError(f"trade_date must be an ISO date, got {row['trade_date']!r}") from None
-    try:
-        delivery_start = dt.datetime.fromisoformat(row["delivery_start"])
-        delivery_end = dt.datetime.fromisoformat(row["delivery_end"])
-    except ValueError:
-        raise ValueError(
-            "delivery_start/delivery_end must be RFC 3339 instants, got "
-            f"{row['delivery_start']!r}/{row['delivery_end']!r}"
-        ) from None
+    delivery = row.get("delivery") or _window(row["delivery_start"], row["delivery_end"])
     # The first terms version is effective from the trade date and takes
     # the app's version id convention; neither is a column, because
     # neither is the file's to choose.
@@ -114,20 +106,27 @@ def capture_request(row: dict[str, str], org: str) -> models.CaptureTradeRequest
         version=terms_version_id(row["trade"], 1),
         quantity=quantity,
         price=price,
-        delivery_start=delivery_start,
-        delivery_end=delivery_end,
+        delivery=delivery,
         trade_date=trade_date,
     )
-    try:
-        request.to_args_named()  # the codec is the final validator (naive instants, ...)
-    except ValueError:
-        # The codec's own words name a Python object; a desk needs to be
-        # told what to write instead.
-        raise ValueError(
-            "delivery_start/delivery_end must carry an offset from UTC, like "
-            f"2026-07-01T12:00:00+00:00, got {row['delivery_start']!r}/{row['delivery_end']!r}"
-        ) from None
+    request.to_args_named()  # the codec is the final validator
     return request
+
+
+def _window(start: str, end: str) -> str:
+    """A start and an end as the one delivery text every door reads, or
+    a ValueError a desk can act on."""
+    for text in (start, end):
+        try:
+            at = dt.datetime.fromisoformat(text)
+        except ValueError:
+            at = None
+        if at is None or at.tzinfo is None:
+            raise ValueError(
+                "delivery_start/delivery_end must be RFC 3339 instants with an offset from "
+                f"UTC, like 2026-07-01T12:00:00+00:00, got {start!r}/{end!r}"
+            )
+    return f"{start}/{end}"
 
 
 def parse_trades(
@@ -149,14 +148,14 @@ def parse_trades(
 
 
 class ImportIncompleteError(MorphologError):
-    """The batch stopped before every row had a trustworthy receipt. It
+    """The import stopped before every row had a trustworthy outcome. It
     is still an operational failure (the caller must not report success),
-    but `report` accounts for every row of the file: the receipts that
+    but `report` accounts for every row of the file: the outcomes that
     arrived, the row that may have committed, the rows that never ran,
     and the quarantined ones - so the operator reads the ledger for
     exactly the rows named `unknown`, not the whole file."""
 
-    def __init__(self, report: ImportReport, cause: MorphologBatchIncomplete) -> None:
+    def __init__(self, report: ImportReport, cause: Exception) -> None:
         super().__init__(str(cause))
         self.report = report
 
@@ -200,14 +199,48 @@ def import_trades(
     explain: bool = True,
     timeout: float | None = None,
 ) -> ImportReport:
-    """Import one trades CSV: quarantine locally, batch the rest, and
-    report every row's fate in file order. With `explain` (the default -
+    """Import one trades CSV: quarantine locally, declare the new
+    deliveries the rows name in one batch, propose the rows in another,
+    and report every row's fate in file order. With `explain` (the default -
     the report is for humans), a rejected row's detail carries the
     same-snapshot why. `timeout` bounds the batch invocation (the batch
     deliberately ignores the client-wide timeout: a book-sized CLI
     import runs as long as it takes; a browser import passes a bound)."""
-    accepted, quarantined = parse_trades(text, org=org)
+    parsed, quarantined = parse_trades(text, org=org)
     outcomes = list(quarantined)
+    prepared = submission.prepare_many(
+        client, "capture_trade", [req.to_args_named() for _, req in parsed]
+    )
+    ready: list[tuple[int, submission.Act]] = []
+    for (line, _), planned in zip(parsed, prepared.plans, strict=True):
+        if isinstance(planned, UnreadableError):
+            outcomes.append((line, RowOutcome(f"line {line}", QUARANTINED, str(planned))))
+        else:
+            ready.append((line, planned.acts[-1]))
+    try:
+        declined = submission.declare_all(client, actor, prepared.declarations, timeout=timeout)
+    except MorphologError as failed:
+        # No trade was proposed. A declaration in flight may have been
+        # recorded, which changes nothing until a trade names it.
+        outcomes.extend(
+            (
+                line,
+                RowOutcome(
+                    f"line {line}",
+                    NOT_ATTEMPTED,
+                    "the import stopped while declaring its deliveries, before any trade",
+                ),
+            )
+            for line, _ in ready
+        )
+        raise ImportIncompleteError(_in_file_order(outcomes), failed) from failed
+    accepted: list[tuple[int, submission.Act]] = []
+    for line, act in ready:
+        refusal = declined.get(str(act[1]["delivery"]))
+        if refusal is None:
+            accepted.append((line, act))
+        else:
+            outcomes.append((line, _receipt_outcome(f"line {line}", refusal)))
     if accepted:
         # Annotated, not inferred: the batch row is a heterogeneous
         # envelope (two strings and an argument object), and inference
@@ -215,12 +248,8 @@ def import_trades(
         # matches the generated `list[dict[str, object]]` under dict
         # invariance.
         rows: list[dict[str, object]] = [
-            {
-                "transformation": req.TRANSFORMATION,
-                "actor": actor,
-                "args_named": req.to_args_named(),
-            }
-            for _, req in accepted
+            {"transformation": name, "actor": actor, "args_named": named}
+            for _, (name, named) in accepted
         ]
         try:
             receipts = client.propose_batch(rows, timeout=timeout, explain_on_reject=explain)
@@ -289,13 +318,21 @@ def _in_file_order(outcomes: list[tuple[int, RowOutcome]]) -> ImportReport:
 
 def preview_trades(client: GlasshouseClient, text: str, *, org: str, actor: str) -> ImportReport:
     """The workbench's validate step: parse and quarantine exactly as an
-    import would, then dry-run every surviving row through `explain` -
+    import would, then dry-run every surviving row as the import would
+    put it, its delivery's declaration included -
     the ledger's own admissibility verdict, against current state, with
     nothing committed."""
     accepted, quarantined = parse_trades(text, org=org)
     outcomes = list(quarantined)
     for line, req in accepted:
-        explanation = client.explain(req.TRANSFORMATION, actor, req.to_args_named())
+        try:
+            explanation = submission.explain(client, req.TRANSFORMATION, actor, req.to_args_named())
+        except UnreadableError as unreadable:
+            outcomes.append((line, RowOutcome(f"line {line}", QUARANTINED, str(unreadable))))
+            continue
+        except submission.UnanswerableError as unanswerable:
+            outcomes.append((line, RowOutcome(f"line {line}", ERROR, str(unanswerable))))
+            continue
         if explanation.admissible:
             outcomes.append((line, RowOutcome(f"line {line}", ADMISSIBLE, "would commit")))
         else:

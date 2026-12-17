@@ -104,12 +104,29 @@ RULES_IN_PLAIN_WORDS = {
     "terms_version_is_new": "This version of the trade's terms already exists.",
     "curve_version_is_new": "A curve version with this name already exists.",
     "no_official_curve_yet": "That market already has prices for that day. Correct them instead.",
-    "delivery_is_forward": "Delivery must end after it starts.",
-    "delivery_is_whole_periods": (
+    "window_is_ordered": "Delivery must end after it starts.",
+    "window_is_whole_periods": (
         "Delivery must start and end where a delivery period of that market does: on the hour, "
         "and also at half past, or every quarter of an hour, where the market trades in those."
     ),
     "delivery_is_at_most_a_year": "Delivery can last at most a year.",
+    "delivery_is_declared_in_market": "That delivery is not on the record in this market.",
+    "delivery_is_its_content": (
+        "A delivery's id is worked out from what it delivers; this id is not that of these times."
+    ),
+    "more_than_one_window": "A delivery of one window is declared with the trade that names it.",
+    "window_is_inside_the_delivery": (
+        "Every window must lie between the delivery's first start and last end."
+    ),
+    "may_declare_delivery": (
+        "This name is not allowed to declare products of several windows in that market."
+    ),
+    "may_trade_or_declare": (
+        "This name is not allowed to trade, place orders or declare deliveries here."
+    ),
+    "window_not_before_mandate": "Delivery starts before the mandate's delivery window.",
+    "window_not_after_mandate": "Delivery ends after the mandate's delivery window.",
+    "convention_is_new": "That market already follows an exchange's hours.",
     "actor_is_not_an_agent": (
         "This name is an agent. An agent does not do this; it trades only under a mandate."
     ),
@@ -164,6 +181,11 @@ ACTS_IN_PLAIN_WORDS = {
     "grant_date_authority": "Allow rolling the business date",
     "roll_business_date": "Roll the business date",
     "declare_market": "Declare a market",
+    "declare_market_convention": "Say whose hours a market's products follow",
+    "grant_delivery_authority": "Allow declaring products",
+    "declare_delivery": "Declare a product's delivery",
+    "declare_window": "Declare a delivery",
+    "declare_window_under_mandate": "Declare a delivery under a mandate",
     "set_position_limit": "Set a position limit",
     "capture_trade": "Enter a trade",
     "amend_trade": "Amend a trade",

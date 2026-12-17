@@ -34,8 +34,7 @@ RELATED = [
     "trade",
     "direction",
     "quantity",
-    "delivery_start",
-    "delivery_end",
+    "delivery",
     "trade_date",
 ]
 HOUR = dt.datetime(2026, 7, 1, 12, tzinfo=dt.UTC)  # spec-de holds 20 MW here, cap 25
@@ -51,8 +50,7 @@ def trade(name: str, *, quantity: str = "2", direction: str = "buy") -> dict[str
         "direction": direction,
         "quantity": quantity,
         "price": "80",
-        "delivery_start": HOUR.isoformat(),
-        "delivery_end": (HOUR + dt.timedelta(hours=1)).isoformat(),
+        "delivery": f"{HOUR.isoformat()}/{(HOUR + dt.timedelta(hours=1)).isoformat()}",
     }
 
 
@@ -94,8 +92,14 @@ def test_the_book_is_read_through_the_tools_now_and_as_it_stood(desk: Desk) -> N
     }
     assert net_at_noon(desk) is not None
     # Before the first capture the book was empty, and the tool says so.
+    # The capture's delivery is declared in the same decision, just before
+    # it, so the moment before is the one before the declaration.
     tail = desk.client.audit_named()
-    first = next(i for i, row in enumerate(tail) if row.transformation_name == "capture_trade")
+    first = next(
+        i
+        for i, row in enumerate(tail)
+        if row.transformation_name in {"capture_trade", "declare_window", "declare_delivery"}
+    )
     before = tail[first - 1].ordering
     assert before is not None
     assert call(desk, "list_trades", {"as_of": before.ordered_at.isoformat()}) == []

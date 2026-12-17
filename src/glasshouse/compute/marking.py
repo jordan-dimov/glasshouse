@@ -44,8 +44,10 @@ untrusted input to be defensively re-checked.
 from __future__ import annotations
 
 import datetime as dt
+from collections.abc import Sequence
 from decimal import Decimal
 
+from glasshouse.acts import submission
 from glasshouse.commit import (
     Committed,
     GlasshouseClient,
@@ -59,6 +61,7 @@ from glasshouse.commit.morpholog_client.models import (
     BusinessDateClaim,
     CorrectCurveRequest,
     CurveRegisteredClaim,
+    DeliveryWindowClaim,
     MarketClaim,
     OfficialCurveClaim,
     RegisterCurveRequest,
@@ -196,7 +199,7 @@ def value_trade(
             trade=trade,
             curve_version=official.version,
             terms_version=terms.version,
-            mtm=_mtm(captured, terms, curve),
+            mtm=_mtm(captured, terms, _windows(morpholog, org, terms.delivery), curve),
         ),
         actor=actor,
     )
@@ -246,6 +249,9 @@ def correct_and_remark(
     )
     if missing := [c.trade for c in captured if c.trade not in versions]:
         raise MarkingError(f"captured trades without terms: {', '.join(missing)}")
+    windows: dict[str, list[tuple[dt.datetime, dt.datetime]]] = {}
+    for window in morpholog.read(DeliveryWindowClaim, where={"org": org}):
+        windows.setdefault(window.delivery, []).append((window.starts, window.ends))
     in_force: dict[str, TradeTermsClaim] = {}
     for c in captured:
         terms = terms_in_force_on(versions[c.trade], as_of)
@@ -273,7 +279,9 @@ def correct_and_remark(
                     trade=c.trade,
                     curve_version=new_version,
                     terms_version=in_force[c.trade].version,
-                    mtm=_mtm(c, in_force[c.trade], curve),
+                    mtm=_mtm(
+                        c, in_force[c.trade], sorted(windows[in_force[c.trade].delivery]), curve
+                    ),
                 ),
                 valuation_actor,
             )
@@ -304,8 +312,7 @@ def amend_and_remark(
     trade: str,
     quantity: Decimal,
     price: Decimal,
-    delivery_start: dt.datetime,
-    delivery_end: dt.datetime,
+    delivery: str,
     effective_from: dt.date,
 ) -> Outcome | AtomicCommitted | AtomicRejected:
     """Amend a trade and re-mark it under its new terms as ONE decision
@@ -326,10 +333,10 @@ def amend_and_remark(
         trade=trade,
         quantity=quantity,
         price=price,
-        delivery_start=delivery_start,
-        delivery_end=delivery_end,
+        delivery=delivery,
         effective_from=effective_from,
     )
+    planned = submission.plan(morpholog, amendment.TRANSFORMATION, amendment.to_args_named())
     captured = _one(
         morpholog.read(TradeCapturedClaim, where={"org": org, "trade": trade}),
         f"captured trade {trade!r} in {org}",
@@ -340,32 +347,42 @@ def amend_and_remark(
     )
     if official is None or effective_from > official.as_of:
         log.info("marking.amended_without_remark", org=org, trade=trade, business_date=on)
-        return morpholog.submit(amendment, actor=actor)
+        return submission.propose(
+            morpholog, amendment.TRANSFORMATION, actor, amendment.to_args_named()
+        )
     curve = _anchored_curve(morpholog, store, org=org, version=official.version)
+    named = str(planned.acts[-1][1]["delivery"])
     new_terms = TradeTermsClaim(
         org=org,
         trade=trade,
         version=amendment.new_version,
         quantity=quantity,
         price=price,
-        delivery_start=delivery_start,
-        delivery_end=delivery_end,
+        delivery=named,
         effective_from=effective_from,
     )
-    return morpholog.submit_all(
+    windows = planned.windows or _windows(morpholog, org, named)
+    mark = AdmitValuationRequest(
+        org=org,
+        book=captured.book,
+        trade=trade,
+        curve_version=official.version,
+        terms_version=amendment.new_version,
+        mtm=_mtm(captured, new_terms, windows, curve),
+    )
+    # The delivery's declaration, when it is new, the amendment and the
+    # new mark: one decision.
+    acts: list[dict[str, object]] = [
+        {"transformation": name, "actor": actor, "args_named": args} for name, args in planned.acts
+    ]
+    return morpholog.transact(
         [
-            (amendment, actor),
-            (
-                AdmitValuationRequest(
-                    org=org,
-                    book=captured.book,
-                    trade=trade,
-                    curve_version=official.version,
-                    terms_version=amendment.new_version,
-                    mtm=_mtm(captured, new_terms, curve),
-                ),
-                valuation_actor,
-            ),
+            *acts,
+            {
+                "transformation": mark.TRANSFORMATION,
+                "actor": valuation_actor,
+                "args_named": mark.to_args_named(),
+            },
         ]
     )
 
@@ -414,14 +431,28 @@ def _anchored_curve(
     return curve
 
 
-def _mtm(captured: TradeCapturedClaim, terms: TradeTermsClaim, curve: PriceCurve) -> Decimal:
+def _windows(
+    morpholog: GlasshouseClient, org: str, delivery: str
+) -> list[tuple[dt.datetime, dt.datetime]]:
+    """A delivery's windows as the ledger holds them, in order."""
+    found = morpholog.read(DeliveryWindowClaim, where={"org": org, "delivery": delivery})
+    if not found:
+        raise MarkingError(f"delivery {delivery!r} of {org} is not on the record")
+    return sorted((w.starts, w.ends) for w in found)
+
+
+def _mtm(
+    captured: TradeCapturedClaim,
+    terms: TradeTermsClaim,
+    windows: Sequence[tuple[dt.datetime, dt.datetime]],
+    curve: PriceCurve,
+) -> Decimal:
     try:
         return mark_to_market(
             direction=captured.direction,
             quantity_mw=terms.quantity,  # declared Decimal[MW]; bare amount on the wire
             price=terms.price,
-            delivery_start=terms.delivery_start,
-            delivery_end=terms.delivery_end,
+            windows=windows,
             curve=curve,
         )
     except ValuationError as refused:

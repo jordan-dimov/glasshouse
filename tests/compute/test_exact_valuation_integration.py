@@ -19,7 +19,7 @@ from glasshouse.compute.store import CurveStore, StoreError
 from glasshouse.compute.terms import terms_version_id
 from glasshouse.compute.valuation import ValuationError
 from glasshouse.seed import AS_OF, DAY, ORG
-from tests.support import committed, needs_live_stack, seeded_ledger
+from tests.support import committed, needs_live_stack, seeded_ledger, window
 
 pytestmark = needs_live_stack
 BOOK, NOON = "spec-de", DAY + dt.timedelta(hours=12)
@@ -45,8 +45,7 @@ def captured(client: GlasshouseClient, trade: str, mw: str, price: str) -> None:
         version=terms_version_id(trade, 1),
         quantity=Decimal(mw),
         price=Decimal(price),
-        delivery_start=NOON,
-        delivery_end=NOON + dt.timedelta(hours=1),
+        delivery=window(NOON, NOON + dt.timedelta(hours=1)),
         trade_date=dt.date(2026, 6, 30),
     )
     committed(client, request, "demo")
@@ -99,8 +98,7 @@ def test_a_value_the_ledger_cannot_hold_is_refused_by_name_and_nothing_is_record
             trade="EX-3",
             quantity=Decimal("0.12345678901234567"),
             price=Decimal(too_long),
-            delivery_start=NOON,
-            delivery_end=NOON + dt.timedelta(hours=1),
+            delivery=window(NOON, NOON + dt.timedelta(hours=1)),
             effective_from=dt.date(2026, 7, 1),
         )
     assert (versions(client, "EX-3"), marks(client, "EX-3")) == (1, [])

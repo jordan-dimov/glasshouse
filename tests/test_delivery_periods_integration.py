@@ -17,12 +17,14 @@ import pytest
 import sqlalchemy as sa
 from mcp import Client
 
+from glasshouse.acts import submission
 from glasshouse.agents import Desk, build_server
 from glasshouse.api import fills, queries
 from glasshouse.commit import MODEL_FILE, GlasshouseClient, models, values
 from glasshouse.commit.morpholog_client.envelopes import AtomicCommitted, GateRejection
 from glasshouse.commit.views import apply_views
 from glasshouse.compute.curves import PriceCurve
+from glasshouse.compute.deliveries import Window, delivery_id
 from glasshouse.compute.marking import (
     MarkingError,
     amend_and_remark,
@@ -42,6 +44,7 @@ from tests.support import (
     open_business_day,
     provision,
     refused,
+    window,
 )
 from tests.support import login_role as login
 
@@ -78,8 +81,7 @@ def capture(
         version=terms_version_id(trade, 1),
         quantity=Decimal(mw),
         price=Decimal("75"),
-        delivery_start=start,
-        delivery_end=end,
+        delivery=window(start, end),
         trade_date=dt.date(2026, 6, 30),
     )
 
@@ -170,12 +172,25 @@ def test_a_period_is_an_hour_a_half_or_a_quarter(ledger: GlasshouseClient) -> No
 def test_a_trade_is_whole_delivery_periods_of_its_market(
     ledger: GlasshouseClient, market: str, start: str, end: str, fits: bool
 ) -> None:
+    # A window that does not fit is refused at its declaration, which the
+    # doors send with the trade. One that fits is declared, and the trade
+    # on it is then asked about: a dry run of both acts together waits for
+    # morpholog#1028.
     request = capture(f"W-{market}-{start}-{end}", market, "buy", "1", at(start), at(end))
-    answer = ledger.explain(request.TRANSFORMATION, "desk", request.to_args_named())
+    if fits:
+        declared = models.DeclareWindowRequest(
+            org=ORG,
+            delivery=delivery_id(ORG, market, (Window(at(start), at(end)),)),
+            market=market,
+            starts=at(start),
+            ends=at(end),
+        )
+        committed(ledger, declared, "desk")
+    answer = submission.explain(ledger, request.TRANSFORMATION, "desk", request.to_args_named())
     assert answer.admissible is fits
     if not fits:
         assert isinstance(answer.rejection, GateRejection)
-        assert answer.rejection.rule == "delivery_is_whole_periods"
+        assert answer.rejection.rule == "window_is_whole_periods"
 
 
 def test_the_limit_refuses_the_half_hour_it_breaks_in(
@@ -255,8 +270,7 @@ def test_a_quarter_hour_order_is_filled_and_shown_in_quarter_hours(
             direction="sell",
             quantity=Decimal("4"),
             limit_price=Decimal("70"),
-            delivery_start=at("12:15"),
-            delivery_end=at("12:45"),
+            delivery=window(at("12:15"), at("12:45")),
             placed_on=dt.date(2026, 6, 30),
             valid_until=dt.datetime.now(dt.UTC) + dt.timedelta(days=1),
         ),
@@ -293,14 +307,13 @@ def test_an_instruction_holds_its_half_hour_and_no_other(ledger: GlasshouseClien
             direction="buy",
             quantity=Decimal("5"),
             limit_price=Decimal("80"),
-            delivery_start=at(start),
-            delivery_end=at("13:00"),
+            delivery=window(at(start), at("13:00")),
             placed_on=dt.date(2026, 6, 30),
             valid_until=dt.datetime.now(dt.UTC) + dt.timedelta(days=1),
         )
 
     askew = refused(ledger, instruction("I-0", "12:40"), "desk")
-    assert askew.rule == "delivery_is_whole_periods"
+    assert askew.rule == "window_is_whole_periods"
     committed(ledger, instruction("I-1", "12:30"), "desk")
     beside = capture("H-1", "gb-power", "buy", "5", at("12:00"), at("12:30"), book="held")
     committed(ledger, beside, "desk")
@@ -325,12 +338,11 @@ def test_an_amendment_is_held_to_the_market_s_periods_and_moves_the_position(
             new_version=terms_version_id("M-1", 2),
             quantity=Decimal("3"),
             price=Decimal("75"),
-            delivery_start=at(start),
-            delivery_end=at(end),
+            delivery=window(at(start), at(end)),
             effective_from=dt.date(2026, 7, 1),
         )
 
-    assert refused(ledger, amended("09:10", "10:00"), "desk").rule == "delivery_is_whole_periods"
+    assert refused(ledger, amended("09:10", "10:00"), "desk").rule == "window_is_whole_periods"
     committed(ledger, amended("09:30", "10:30"), "desk")
     catch_up(ledger, engine)
     held = {p.period_start: p.net_mw for p in queries.list_positions(engine, org=ORG, book="moved")}
@@ -376,15 +388,14 @@ def test_a_mandate_counts_a_half_hour_as_half_an_hour_of_energy(
             direction="buy",
             quantity=Decimal(mw),
             price=Decimal("75"),
-            delivery_start=at(start),
-            delivery_end=at(end),
+            delivery=window(at(start), at(end)),
             trade_date=dt.date(2026, 6, 30),
             model="m-1",
         )
 
     assert (
         refused(ledger, trade("A-0", "1", "20:10", "20:30"), "algo").rule
-        == "delivery_is_whole_periods"
+        == "window_is_whole_periods"
     )
     committed(ledger, trade("A-1", "4", "20:00", "20:30"), "algo")  # 2 MWh
     assert refused(ledger, trade("A-2", "4", "21:00", "21:30"), "algo").rule == (
@@ -490,8 +501,7 @@ def test_the_long_autumn_day_is_right_in_local_time_and_on_a_local_database(
             trade="AU-1",
             quantity=Decimal("4"),
             price=Decimal("75"),
-            delivery_start=start,
-            delivery_end=end,
+            delivery=window(start, end),
             effective_from=dt.date(2026, 7, 1),
         )
         assert isinstance(outcome, AtomicCommitted), outcome
@@ -504,8 +514,7 @@ def test_the_long_autumn_day_is_right_in_local_time_and_on_a_local_database(
             new_version=terms_version_id("AU-1", 3),
             quantity=Decimal("3"),
             price=Decimal("75"),
-            delivery_start=start,
-            delivery_end=end,
+            delivery=window(start, end),
             effective_from=dt.date(2026, 7, 2),
         )
         committed(ledger, shorter, "desk")
@@ -550,25 +559,26 @@ def test_the_agents_tools_trade_in_half_and_quarter_hours(
             "market": market,
             "direction": "buy",
             "quantity": mw,
-            "delivery_start": at(start).isoformat(),
-            "delivery_end": at(end).isoformat(),
+            "delivery": window(at(start), at(end)),
         }
 
     def trade(name: str, *window: str) -> dict[str, str]:
         rest = {"counterparty": "albion-power", "price": "75", "trade_date": "2026-06-30"}
         return order(*window) | rest | {"trade": name}
 
-    # Asked and then proposed, off a period and on one, in each market.
+    # Asked and then proposed, off a period and on one, in each market. A
+    # trade on a window not yet declared is asked about once it is: asking
+    # about both acts together waits for morpholog#1028.
     for market, minutes in MARKETS.items():
         name, end = f"D-{minutes}", at("12:00") + dt.timedelta(minutes=minutes)
         on = trade(name, market, "2", "12:00", f"{end:%H:%M}")
-        off = on | {"delivery_end": (end - dt.timedelta(minutes=5)).isoformat()}
+        off = on | {"delivery": window(at("12:00"), end - dt.timedelta(minutes=5))}
         asked, refusal = tool("explain_trade", **off), tool("propose_trade", **off)
         assert (asked["admissible"], refusal["accepted"]) == (False, False)
-        assert asked["refusal"]["rule"] == "delivery_is_whole_periods"
-        assert refusal["refusal"]["rule"] == "delivery_is_whole_periods"
-        assert tool("explain_trade", **on)["admissible"]
+        assert asked["refusal"]["rule"] == "window_is_whole_periods"
+        assert refusal["refusal"]["rule"] == "window_is_whole_periods"
         assert tool("propose_trade", **on)["accepted"]
+        assert tool("explain_trade", **(on | {"trade": f"{name}-again"}))["admissible"]
 
     # 6 MW stand in the first quarter, 4 in the second, 2 until 13:00.
     over = tool("propose_trade", **trade("D-X", "de-quarters", "7", "12:15", "12:45"))
@@ -582,11 +592,21 @@ def test_the_agents_tools_trade_in_half_and_quarter_hours(
         "limit_price": "75",
         "valid_until": (dt.datetime.now(dt.UTC) + dt.timedelta(days=1)).isoformat(),
     }
-    ragged = placed | {"delivery_end": at("12:40").isoformat()}
-    assert tool("place_instruction", **ragged)["refusal"]["rule"] == "delivery_is_whole_periods"
+    ragged = placed | {"delivery": window(at("12:30"), at("12:40"))}
+    assert tool("place_instruction", **ragged)["refusal"]["rule"] == "window_is_whole_periods"
     assert tool("place_instruction", **placed)["accepted"]
     held = tool("explain_trade", **trade("D-Y", "de-quarters", "1", "12:30", "12:45"))
     assert held["refusal"]["rule"] == "position_within_limit"
+    # 12:45-13:00 is declared first, so the trade on it can be asked about.
+    last = Window(at("12:45"), at("13:00"))
+    declared = models.DeclareWindowRequest(
+        org=ORG,
+        delivery=delivery_id(ORG, "de-quarters", (last,)),
+        market="de-quarters",
+        starts=last.starts,
+        ends=last.ends,
+    )
+    committed(ledger, declared, "desk")
     assert tool("explain_trade", **trade("D-Z", "de-quarters", "1", "12:45", "13:00"))["admissible"]
 
     shown = {
@@ -638,12 +658,11 @@ def test_an_agents_mandate_is_used_in_quarter_hours_through_its_tool(
         "direction": "sell",
         "quantity": "4",
         "price": "75",
-        "delivery_start": at("20:15").isoformat(),
-        "delivery_end": at("20:30").isoformat(),
+        "delivery": window(at("20:15"), at("20:30")),
     }
-    ragged = order | {"delivery_end": at("20:25").isoformat()}
+    ragged = order | {"delivery": window(at("20:15"), at("20:25"))}
     refusal = algo("trade_under_mandate", **ragged)["refusal"]
-    assert refusal["rule"] == "delivery_is_whole_periods"
+    assert refusal["rule"] == "window_is_whole_periods"
     assert algo("trade_under_mandate", **order)["accepted"]
     again = algo("explain_trade_under_mandate", **(order | {"trade": "AQ-2"}))
     assert again["refusal"]["rule"] == "volume_within_mandate"

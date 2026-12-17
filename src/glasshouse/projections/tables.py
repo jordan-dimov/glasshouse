@@ -10,7 +10,7 @@ bookkeeping under the same law (it records a position in the log and is
 rebuilt from zero like everything else), kept as a table so an idle
 projector can answer "am I caught up?" without scanning the data tables.
 
-DDL lives in Alembic (revisions 0002-0007); the table objects below are
+DDL lives in Alembic (revisions 0002-0008); the table objects below are
 the single Python-side definition. Columns added by a later revision are
 listed LAST in their table, whatever their physical position in a
 migrated database: the projector's tuples and `verify`'s `select(table)`
@@ -52,6 +52,9 @@ blotter_trade = sa.Table(
     sa.Column("terms_at", sa.DateTime(timezone=True), nullable=False),
     sa.Column("terms_transition_id", sa.Text, nullable=False),
     sa.Column("terms_actor", sa.Text, nullable=False),
+    # The delivery the current terms name; `delivery_start` and
+    # `delivery_end` are its first start and last end (0008).
+    sa.Column("delivery", sa.Text, nullable=False),
 )
 
 # Every version of every trade's terms, as admitted: the amendment
@@ -72,12 +75,38 @@ trade_terms_version = sa.Table(
     sa.Column("committed_at", sa.DateTime(timezone=True), nullable=False),
     sa.Column("transition_id", sa.Text, nullable=False),
     sa.Column("actor", sa.Text, nullable=False),
+    sa.Column("delivery", sa.Text, nullable=False),  # as in blotter_trade (0008)
 )
 
 # Net position per delivery period of the market, named by the UTC
 # instant it starts at: the killer query GROUPs over this directly (buy
 # +, sell -). How long a period lasts is the market's (`declared_market`
 # below). A hypertable on `period_start`.
+#: Deliveries as declared, and their windows: what a trade's terms name
+#: (0008). A delivery is declared once and never changed.
+delivery = sa.Table(
+    "delivery",
+    metadata,
+    sa.Column("org", sa.Text, primary_key=True),
+    sa.Column("delivery", sa.Text, primary_key=True),
+    sa.Column("market", sa.Text, nullable=False),
+    sa.Column("first_start", sa.DateTime(timezone=True), nullable=False),
+    sa.Column("last_end", sa.DateTime(timezone=True), nullable=False),
+    sa.Column("windows", sa.Integer, nullable=False),
+    sa.Column("description", sa.Text, nullable=True),  # a product's, never its identity
+    sa.Column("transition_id", sa.Text, nullable=False),
+)
+
+delivery_window = sa.Table(
+    "delivery_window",
+    metadata,
+    sa.Column("org", sa.Text, primary_key=True),
+    sa.Column("delivery", sa.Text, primary_key=True),
+    sa.Column("starts", sa.DateTime(timezone=True), primary_key=True),
+    sa.Column("ends", sa.DateTime(timezone=True), nullable=False),
+    sa.Column("transition_id", sa.Text, nullable=False),
+)
+
 position_period = sa.Table(
     "position_period",
     metadata,

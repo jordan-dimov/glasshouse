@@ -18,7 +18,7 @@ from glasshouse.compute.terms import (
     terms_version_id,
 )
 
-T0 = dt.datetime(2026, 7, 1, tzinfo=dt.UTC)
+DELIVERY = "sha256:delivery"  # what the terms deliver plays no part in which are in force
 D0 = dt.date(2026, 6, 1)
 
 
@@ -29,8 +29,7 @@ def version(ordinal: int, day: int) -> models.TradeTermsClaim:
         terms_version_id("T-1", ordinal),
         Decimal(ordinal),
         Decimal("50"),
-        T0,
-        T0 + dt.timedelta(hours=1),
+        DELIVERY,
         D0 + dt.timedelta(days=day),
     )
 
@@ -89,10 +88,10 @@ def test_the_next_version_id_skips_names_a_caller_already_used() -> None:
     # Two versions, one of them named outside the convention and one
     # named ahead of it: the count-plus-one id would collide.
     named_ahead = models.TradeTermsClaim(
-        "acme", "T-1", "T-1/v3", Decimal(1), Decimal("50"), T0, T0, D0 + dt.timedelta(days=1)
+        "acme", "T-1", "T-1/v3", Decimal(1), Decimal("50"), DELIVERY, D0 + dt.timedelta(days=1)
     )
     custom = models.TradeTermsClaim(
-        "acme", "T-1", "desk-rebook", Decimal(1), Decimal("50"), T0, T0, D0 + dt.timedelta(days=2)
+        "acme", "T-1", "desk-rebook", Decimal(1), Decimal("50"), DELIVERY, D0 + dt.timedelta(days=2)
     )
     assert next_version_id("T-1", [version(1, 0)]) == "T-1/v2"
     assert next_version_id("T-1", [version(1, 0), named_ahead, custom]) == "T-1/v4"

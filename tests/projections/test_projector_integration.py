@@ -36,7 +36,17 @@ from glasshouse.projections import (
     trade_terms_version,
     trade_valuation,
 )
-from tests.support import BINARY, DB, login_role, needs_live_stack, open_business_day, provision
+from glasshouse.projections.tables import delivery, delivery_window
+from tests.support import (
+    BINARY,
+    DB,
+    login_role,
+    needs_live_stack,
+    open_business_day,
+    provision,
+    submit,
+    window,
+)
 
 ORG, BOOK, MARKET = "acme-energy", "spec-de", "de-power"
 AS_OF = dt.date(2026, 6, 8)
@@ -51,6 +61,8 @@ TABLES = (
     position_period,
     trade_valuation,
     declared_market,
+    delivery,
+    delivery_window,
     projection_progress,
 )
 
@@ -89,7 +101,8 @@ def history(morpholog: GlasshouseClient, engine: sa.Engine) -> tuple[int, str]:
     ):
         assert isinstance(morpholog.submit(grant, actor="bootstrap"), Committed)
     open_business_day(morpholog, ORG, AS_OF)
-    captured = morpholog.submit(
+    captured = submit(
+        morpholog,
         models.CaptureTradeRequest(
             org=ORG,
             book=BOOK,
@@ -100,11 +113,10 @@ def history(morpholog: GlasshouseClient, engine: sa.Engine) -> tuple[int, str]:
             version=terms_version_id("T-001", 1),
             quantity=Decimal("10"),
             price=Decimal("86.25"),
-            delivery_start=T0,
-            delivery_end=T0 + dt.timedelta(hours=3),
+            delivery=window(T0, T0 + dt.timedelta(hours=3)),
             trade_date=TRADE_DATE,
         ),
-        actor="alice",
+        "alice",
     )
     assert isinstance(captured, Committed)
     v1 = PriceCurve(
@@ -161,8 +173,7 @@ def history(morpholog: GlasshouseClient, engine: sa.Engine) -> tuple[int, str]:
             trade="T-001",
             quantity=Decimal("4"),
             price=Decimal("86.25"),
-            delivery_start=T0,
-            delivery_end=T0 + dt.timedelta(hours=2),
+            delivery=window(T0, T0 + dt.timedelta(hours=2)),
             effective_from=AS_OF,
         ),
         Committed,
@@ -171,7 +182,9 @@ def history(morpholog: GlasshouseClient, engine: sa.Engine) -> tuple[int, str]:
         value_trade(morpholog, store, actor="risk-engine", org=ORG, book=BOOK, trade="T-001"),
         Committed,
     )
-    return 15, captured.transition_id
+    # Two deliveries were declared, each in its trade's own decision: the
+    # three hours captured, and the two the amendment keeps.
+    return 17, captured.transition_id
 
 
 def _rows(engine: sa.Engine) -> dict[str, list[tuple[object, ...]]]:
@@ -215,6 +228,23 @@ def test_the_projector_replays_the_monday_morning_loop(
     # The trail: both versions, the amendment naming what it superseded.
     trail = [(r[2], r[3]) for r in rows["trade_terms_version"]]
     assert trail == [("T-001/v1", None), ("T-001/v2", "T-001/v1")]
+
+    # Each version names its delivery: three hours, then the two kept.
+    # The row spans the current one, and each delivery is one window.
+    declared = {r[1]: (r[3], r[4], r[5]) for r in rows["delivery"]}
+    named = [r[-1] for r in rows["trade_terms_version"]]
+    assert [declared[d] for d in named] == [
+        (T0, T0 + dt.timedelta(hours=3), 1),
+        (T0, T0 + dt.timedelta(hours=2), 1),
+    ]
+    assert (row["delivery"], row["delivery_start"], row["delivery_end"]) == (
+        named[1],
+        T0,
+        T0 + dt.timedelta(hours=2),
+    )
+    assert sorted((r[1], r[2], r[3]) for r in rows["delivery_window"]) == sorted(
+        (d, start, end) for d, (start, end, _) in declared.items()
+    )
 
     # Positions after the amendment: 4 MW on the two hours it keeps, and
     # the vacated third hour netted to zero (the row stays, at zero).
@@ -306,6 +336,8 @@ def test_accumulate_stops_at_the_cursor_and_refuses_an_unknown_one(
     assert partial["trade_terms_version"] == set()
     assert partial["position_period"] == set()
     assert partial["trade_valuation"] == set()
+    assert partial["delivery"] == set()
+    assert partial["delivery_window"] == set()
     ((name, _, tid),) = partial["projection_progress"]
     assert (name, tid) == ("needle", first.transition_id)
 

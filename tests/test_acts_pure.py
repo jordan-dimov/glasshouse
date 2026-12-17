@@ -7,8 +7,9 @@ from typing import Any
 
 import pytest
 
-from glasshouse.acts import OFFERS, READERS, arguments
+from glasshouse.acts import OFFERS, READERS, arguments, submission
 from glasshouse.acts.host import DescriptionError, Offer, UnreadableError, load, read
+from glasshouse.commit import GlasshouseClient
 
 # A rulebook of no particular business: nothing in `host` may need one.
 SCHEMA = {
@@ -121,8 +122,7 @@ INSTRUCTION = {
     "direction": "buy",
     "quantity": "4",
     "limit_price": "80",
-    "delivery_start": "2026-07-02T00:00:00+00:00",
-    "delivery_end": "2026-07-02T02:00:00+00:00",
+    "delivery": "2026-07-02T00:00:00+00:00/2026-07-02T02:00:00+00:00",
     "valid_until": "2026-07-01T18:00:00+00:00",
 }
 
@@ -133,8 +133,6 @@ def test_a_well_formed_instruction_becomes_the_acts_arguments() -> None:
     assert placed == INSTRUCTION | {
         "org": "acme-energy",
         "placed_on": today,
-        "delivery_start": "2026-07-02T00:00:00Z",
-        "delivery_end": "2026-07-02T02:00:00Z",
         "valid_until": "2026-07-01T18:00:00Z",
     }
 
@@ -147,7 +145,6 @@ def test_a_well_formed_instruction_becomes_the_acts_arguments() -> None:
         ("quantity", "NaN", "exact decimals"),
         ("limit_price", "86." + "1" * 29, "28 decimal places"),  # held as written, or refused
         ("valid_until", "tomorrow", "RFC 3339"),
-        ("delivery_start", "2026-07-02T00:00:00", "offset from UTC"),  # naive: never guessed
         ("valid_until", "2026-07-01T18:00:00", "offset from UTC"),
     ],
 )
@@ -155,3 +152,22 @@ def test_a_mistake_is_refused_in_words(field: str, bad: str, says: str) -> None:
     offer = offered("agents", "place_instruction")
     with pytest.raises(UnreadableError, match=says):
         arguments(offer, INSTRUCTION | {field: bad}, org="acme-energy")
+
+
+@pytest.mark.parametrize(
+    ("delivery", "says"),
+    [
+        ("2026-07-02T00:00:00/2026-07-02T02:00:00", "with its offset"),  # naive: never guessed
+        ("2026-07-02T02:00:00+00:00/2026-07-02T00:00:00+00:00", "does not run forwards"),
+        ("noon/one", "RFC 3339"),
+    ],
+)
+def test_a_delivery_that_cannot_be_read_is_refused_before_the_ledger(
+    delivery: str, says: str
+) -> None:
+    # The delivery is read where every door submits (`acts.submission`),
+    # before anything is put to the rules: the binary here does not exist.
+    nowhere = GlasshouseClient("model.morph", "postgres:///x", binary="/nonexistent/morpholog")
+    placed = arguments(offered("agents", "place_instruction"), INSTRUCTION, org="acme-energy")
+    with pytest.raises(UnreadableError, match=says):
+        submission.acts_for(nowhere, "place_instruction", placed | {"delivery": delivery})
