@@ -82,7 +82,7 @@ The Educational ETRM Simulator (etrmsim) rewritten as a thin layer over Glasshou
 
 ## 6. Architecture
 
-**Four primitives.** Glasshouse has four primitives: **proposals**, **transitions**, **payloads**, and **projections**. Proposals ask for state to change (capture a trade, amend it, register a curve, correct one, admit an MTM, grant authority, advance the business date). Accepted proposals become transitions: the atomic historical facts — who proposed what, under which rules, at which time, with which result. Large or bulk content (curve arrays, import files, statements, evidence artefacts) is not governed row-by-row; it is hash-anchored as payloads. And everything users query — blotter, positions, P&L, curve views, audit views, import status — is a projection, rebuildable from the transition log and the payload store. That is the whole system; the zones below are how it is implemented.
+**Four primitives.** Glasshouse has four primitives: **proposals**, **transitions**, **payloads**, and **views**. Proposals ask for state to change (capture a trade, amend it, register a curve, correct one, admit an MTM, grant authority, advance the business date). Accepted proposals become transitions: the atomic historical facts — who proposed what, under which rules, at which time, with which result. Large or bulk content (curve arrays, import files, statements, evidence artefacts) is not governed row-by-row; it is hash-anchored as payloads. And everything users query — blotter, positions, P&L, curve views, audit views — is a view: worked out from the ledger and the payload store when it is asked for, now or as of a past moment. That is the whole system; the zones below are how it is implemented.
 
 Three zones, one law: the unit of governance is the lifecycle event, not the data volume.
 
@@ -100,18 +100,50 @@ Three zones, one law: the unit of governance is the lifecycle event, not the dat
  |  curve officialness, MTM admissibility, corrections  |
  |  that supersede; full audit; as-of reconstruction    |
  +-------------------------+---------------------------+
-              | transition log (tailed)       | outbox (leased)
+              | governed facts                | outbox (leased)
               v                               v
  +-------------------------------------+  +-------------------------+
- |  READ (PostgreSQL app schema)       |  |  EXTERNAL EFFECTS       |
- |  projections: blotter, positions,   |  |  webhooks, settlement   |
- |  P&L (a pure fold over the log);    |  |  instructions (later)   |
+ |  READ (SQL over the ledger's views) |  |  EXTERNAL EFFECTS       |
+ |  blotter, positions, P&L: worked    |  |  webhooks, settlement   |
+ |  out when read, now or in the past; |  |  instructions (later)   |
  |  analytics platforms downstream,    |  +-------------------------+
  |  never the control plane            |
  +-------------------------------------+
 ```
 
-**The read-side law (the design's quiet superpower).** Every table in the app schema is one of exactly two things: a **projection** -- derived state carrying the transition id it came from, rebuilt at any time by replaying the log from zero -- or a **hash-anchored payload** -- bulk content (the curve price arrays) whose hash was admitted in a governed claim. Projection schema changes are therefore handled by rebuild and backfill rather than manual historical mutation; deploying one is still a deploy (DDL for the new shape, a replay, a verified cutover), but it is never an archaeology project, because the ledger, not the projection, is the history. (TimescaleDB continuous aggregates are simply projections maintained by the database instead of the projector -- derived and rebuildable, so they obey the same law.)
+**The read-side law (the design's quiet superpower).** Glasshouse keeps no copy of a governed fact. The only business table in the app schema is a **hash-anchored payload**: bulk content (the curve price arrays) whose hash was admitted in a governed claim. Everything else a screen shows is worked out from the ledger when it is asked for. There is nothing to rebuild, nothing that can fall behind and nothing that can disagree with the record. (Until December 2026 the law also allowed projections, tables kept up to date by replaying the log. See "Reading from the ledger" for why they went.)
+
+### Reading from the ledger
+
+**What it replaces.** A projector replayed the transition log into seven tables, and the screens read those. A second path replayed the same log in memory to answer for a past moment. Each trade's row was therefore worked out in two places, the tables ran a moment behind the ledger, and a good part of the code existed to manage that: the cursor, the lock, three run modes, a readiness verdict, the `verify` leg that compared the tables with a replay, and the flag that told an agent whether the read tables showed its own trade yet.
+
+**How it works.** Morpholog generates one SQL view for each kind of fact, and every fact in it names the change that recorded it. A read is one SQL statement over those views (`api/book.py`).
+
+- **Now and the past are the same statement.** Every fact behind these reads (captured trades, their terms, deliveries and their windows, markets, marks) is append only: it is admitted once and never removed. So the book as it stood at a moment is the same facts, less those recorded after it. The statement takes the moment as a parameter; with none it answers for the present. A test of the rule file fails if one of these facts ever stops being append only, because the past could then no longer be read this way.
+- **When a past moment may be answered** is still Morpholog's to say. A write that began before the moment may still be in progress; the question is then refused, not answered twice.
+- **A position is a running total.** At each start and end of a window the book's net MW changes by the trade's quantity. Added up in time order, that gives the position over every stretch, and each stretch is cut into the market's delivery periods only for the dates asked about. A trade delivering over a year therefore costs two steps, not 8,760 rows.
+- **A fact that does not fit today's rules stops the read.** The generated views show an empty field where a stored value is not of the declared kind. A sum would quietly leave it out, so each statement counts such facts and the read is refused if there are any.
+- **The same transaction rules as before.** Facts the ledger works out itself (limits, instructions, breaches, the business day) are read through `commit/moment.py`, several at one moment where they must agree.
+
+**What goes.** The projector and its tables, `glasshouse project` and the `--project` options, the projector's readiness verdict, the projections leg of `verify` (five legs remain), and TimescaleDB, whose only use was the position table. That removes the obstacle to PostgreSQL 19 recorded in section 15.
+
+**What changes for a caller.** A position no longer names "the last change that touched it", which was the newest of many and explained nothing. The overview names the newest change on the record in place of the projector's cursor (`latest_change`, not `projection`). An agent's answer to an accepted proposal no longer carries `reads_show_it`: it is always true. A period in which an amendment leaves nothing delivering is no longer listed at zero; one in which purchases and sales cancel out still is.
+
+**What it costs.** Measured on 26/12/2026 on a laptop, on 3,516 trades of which about 500 were year-long products, with copied history written straight to a throwaway database:
+
+| Read | 36,000 marks | 360,000 marks |
+|---|---|---|
+| Every trade, now | 90 ms | 260 ms |
+| Every trade, at a past moment | 94 ms | 83 ms |
+| Positions, one day | 94 ms | 251 ms |
+| Positions, one month | 97 ms | 256 ms |
+| One trade's marks | 37 ms | 383 ms |
+| The newest mark of every trade | 202 ms | 2,750 ms |
+
+The answers were the projector's own, row for row, at the present and at 60 past moments, and the positions matched a separate period-by-period count. The projector took 1.2 s to take in one trade of base for a year.
+
+- **PostgreSQL has to be told not to join by looping.** It keeps no statistics on a view's worked-out columns, guesses that each has one row, and took 15.8 s for the first line of the table. With `enable_nestloop` off for that one transaction it takes 71 ms.
+- **The cost grows with the record**, where a table's does not. If a real book outgrows it, the answer is a stored copy of the same statement (`CREATE MATERIALIZED VIEW`), refreshed on a schedule and labelled with its age: a cache of one definition, never a second definition.
 
 ### Products: one trade, several delivery intervals
 
@@ -158,18 +190,18 @@ It changes the shape of a trade's terms, so it is to be built before anyone keep
 - **Seeing a delivery.** `GET /deliveries/{id}`, the agents' `delivery` tool, `glasshouse delivery` and a page linked from every trade and order list every window of a delivery, within one organisation. A trade or an order of several windows says how many, so a month of peak never reads as one stretch. A person with the right to declare deliveries can put a product on the record without trading it (`glasshouse declare-delivery`), so that an agent may then trade it.
 - **The ledger keeps windows apart.** A delivery of several windows is refused if two of them overlap or touch (`windows_are_apart`), whatever order they are sent in; one written by hand with touching windows is written as one window.
 - **Imports** read the deliveries on the record once, declare the new ones the rows name in one batch, each its own decision, then propose the rows in another batch as before. A delivery is a fact that changes nothing until something names it, so a row the ledger then refuses may leave its delivery declared, and nothing else; a preview declares nothing. A row whose delivery was not declared is not sent, and the report says what happened to the declaration, never that the trade was refused. A row with an empty `delivery`, or an instant finer than a microsecond, is quarantined on its own. On 17/12/2026, 200 rows each on a new delivery took about twice as long as on main (12 to 29 s against 6 to 10 s, on a busy laptop); 200 rows sharing one delivery took as long. A row gives its delivery as `delivery_start` and `delivery_end`, or as one `delivery` column.
-- **Read side.** The projections hold every delivery and its windows (`delivery`, `delivery_window`, Alembic 0008); a trade's row keeps `delivery_start` and `delivery_end` as its delivery's first start and last end, beside the delivery's id, its number of windows and its description. Positions and marks are summed over every period of every window.
+- **Read side.** A trade's row gives `delivery_start` and `delivery_end` as its delivery's first start and last end, beside the delivery's id, its number of windows and its description. Positions and marks are summed over every period of every window.
 - **Checked.** `tests/test_products_integration.py` captures, limits, amends, fills and values base, peak, off-peak and an ordinary window in hourly, half-hourly and quarter-hourly markets across the March and October clock changes, and compares every position and mark with periods counted independently from each exchange's published hours. It also sends a delivery's windows straight to the ledger in different orders, and loses the answer to a real commit of a trade and its new delivery (one of each is recorded, and sending it again changes nothing).
 
 ### Self-verification
 
-Because both read-side categories are mechanically checkable, the law yields a product pillar, not just a discipline: **`glasshouse verify`** (six independent legs) replays the projections and compares checksums, re-hashes the payloads against their admitted hashes, checks the deployed model hash against what the ledger was committed under, checks the **Merkle history tree** (Morpholog's tamper-evidence: the checkpointed prefix is consistent and unrewritten, anchored by `glasshouse checkpoint`), confirms the official inspection views still name the programme, and reports orphans and missing payloads. A portable evidence pack (`glasshouse evidence-export`) recomputes the same Merkle root **offline, with no database** (`glasshouse evidence-verify`). The promise it makes is concrete and rare: *you can prove, on demand, that the operational database still agrees with the governed ledger.* No ETRM ships that; here it falls out of one sentence of discipline, and it sits alongside import, P&L, corrections and audit as a headline capability.
+Because the ledger and the payloads are mechanically checkable, the law yields a product pillar, not just a discipline: **`glasshouse verify`** (five independent legs) replays the audit log and compares it with the facts the ledger holds, re-hashes the payloads against their admitted hashes, checks the deployed model hash against what the ledger was committed under, checks the **Merkle history tree** (Morpholog's tamper-evidence: the checkpointed prefix is consistent and unrewritten, anchored by `glasshouse checkpoint`), confirms the official inspection views still name the programme, and reports orphans and missing payloads. A portable evidence pack (`glasshouse evidence-export`) recomputes the same Merkle root **offline, with no database** (`glasshouse evidence-verify`). The promise it makes is concrete and rare: *you can prove, on demand, that the operational database still agrees with the governed ledger.* No ETRM ships that; here it falls out of one sentence of discipline, and it sits alongside import, P&L, corrections and audit as a headline capability.
 
-**Projections tail the transition log, not the outbox.** Projection is an internal, idempotent fold; the outbox's lease-and-retry machinery exists for *external* delivery and is reserved for it. The projector is a library with three run modes chosen by config -- inline after each write, background thread, or separate worker -- so local dev and the demo can run **single-process plus Postgres** (`docker compose up` and you are running), while real deployments split the worker out.
+**One process.** With nothing to keep up to date, the web service and PostgreSQL are the whole system (`docker compose up` and you are running). The outbox's lease-and-retry machinery exists for *external* delivery and is reserved for it; a worker joins a deployment when there is something to deliver.
 
-**Projections are the primary read model; generated per-predicate SQL views are the official inspection model.** Operational screens and the API read projections. For direct lookups into governed facts -- audit, reference, BI -- Morpholog generates `CREATE VIEW` per predicate with the declared column names, versioned with the model and stamped with its hash, so `SELECT * FROM current_official_price WHERE trade = 't1'` is officially supported and breaks loudly (at view regeneration) rather than silently when a predicate changes shape. Never raw JSONB. One nuance keeps the build unblocked: the views generator is upstream work in flight, and v0 does not depend on it -- typed decoders from the schema manifest carry the inspection role until the views land. **As built (14/12/2026):** the views are live, those of the facts the ledger works out included, and the app's own direct lookups into governed facts (limits, instructions, breaches, mandates, the business date) go through them, several at one moment where they must agree (`commit/moment.py`). The projections are unchanged.
+**The generated per-predicate SQL views are the read model.** Operational screens, the API, auditors and BI all read the same ones: `CREATE VIEW` per predicate with the declared column names, versioned with the model and stamped with its hash, so a read breaks loudly (at view regeneration) rather than silently when a predicate changes shape. Never raw JSONB.
 
-**The governed commit layer is [Morpholog](https://github.com/jordan-dimov/morpholog)** — and this is deliberately an implementation detail, not the headline. Users interact with a normal HTTP API, PostgreSQL projections, CSV imports and documented workflows. Morpholog is the reason the audit trail is unusually good: invalid state is structurally uncommittable; every committed event records the actor and authority; corrections supersede with full history; as-of is native. Adopters do not need to learn it on day one; their developers find it when they ask "why is this part so trustworthy?", and extend the rule model when their business demands it. (One rule is absolute and inspectable in the code: **writes to governed state only ever go through the commit layer** — no ORM writes, no exceptions.)
+**The governed commit layer is [Morpholog](https://github.com/jordan-dimov/morpholog)** — and this is deliberately an implementation detail, not the headline. Users interact with a normal HTTP API, PostgreSQL views, CSV imports and documented workflows. Morpholog is the reason the audit trail is unusually good: invalid state is structurally uncommittable; every committed event records the actor and authority; corrections supersede with full history; as-of is native. Adopters do not need to learn it on day one; their developers find it when they ask "why is this part so trustworthy?", and extend the rule model when their business demands it. (One rule is absolute and inspectable in the code: **writes to governed state only ever go through the commit layer** — no ORM writes, no exceptions.)
 
 **The killer query** the architecture exists to serve: *show me my position and P&L by delivery period, by book, using the official curve as of this business date* — and, when challenged, *show me the evidence for that number*. P&L is why teams adopt; the audit regime is why they trust it.
 
@@ -188,7 +220,7 @@ Glasshouse depends on Morpholog for governed commits, and needs five integration
 
 ## 8. Stack
 
-Python **3.13+** (CI matrix 3.13 and 3.14; the floor is adoption-friendliness, the ceiling is dogfooding) · uv (locked) · ruff · mypy (blocking) · pytest + Hypothesis · FastAPI + Pydantic v2 · SQLAlchemy 2 Core (governed state read only via the generated per-predicate views; full on app schema) + psycopg3 · Alembic (app schema only) · structlog (JSON, run-id via contextvars) · Typer (the operator CLI; a thin `main(argv) -> int` wrapper keeps the exit-code contract testable) · **PostgreSQL 18 floor; CI, compose and the demo run the same TimescaleDB image** -- 18's async I/O and B-tree skip scan help the period-windowed position reads, and data checksums (on by default at initdb) complement `glasshouse verify` at the storage layer; with the `position_hour` hypertable, TimescaleDB is now load-bearing, so the floor is simply the substrate the app actually uses. + **TimescaleDB (a dependency, not an option)**: `position_hour` is a hypertable today, using core chunk exclusion only. Compression for superseded curve versions (the supersede-never-overwrite discipline creates exactly the storage growth compression solves) and continuous aggregates for period-to-day rollups are future optimisations, not used yet -- they are TSL "community" features outside the Apache-2 subset, so they stay deliberately unused (see the Render note below) until a workload and a Timescale-capable host justify them. One code path, one set of migrations; the storage *law* (projection-or-payload) is independent of Timescale -- it is how the law is implemented efficiently, which is exactly why a single code path beats a dual "profile" nobody tests. Render managed Postgres supports the extension on PG18, but only its Apache-2 subset ("Community features are not available" per Render's docs), so the app uses *core* hypertables only -- chunk exclusion, no native compression or continuous aggregates; those TSL features, when a workload forces them, want a Timescale-capable host (Timescale Cloud or self-hosted). The Alembic migration runs `CREATE EXTENSION timescaledb`; self-hosters use the timescaledb image. Boundary agreed with upstream: Timescale sits **beside Morpholog, never under it** -- hypertables live in the app schema only; the morpholog schema stays plain PG primitives (its replay correctness rides on SSI + transition ordering, exactly the interaction chunking must not touch). One operational coupling to note: a shared instance means a shared extension-upgrade cadence; if BESS telemetry volume grows serious, a separate Timescale instance fed by the outbox keeps the governed core's operational profile boring · the `morpholog` binary via multi-stage Docker (a checksum-verified upstream release, no Rust toolchain in the build; `GLASSHOUSE_MORPHOLOG_BIN` for dev) · outbox worker + projector as a second process · docker-compose for the full stack · GitHub Actions running format, lint, types, tests, plus an integration job that installs the pinned morpholog release against the compose TimescaleDB image and runs the full suite live (the client drift contract, the needle lifecycle, the projector's rebuild-from-zero) under a coverage gate.
+Python **3.13+** (CI matrix 3.13 and 3.14; the floor is adoption-friendliness, the ceiling is dogfooding) · uv (locked) · ruff · mypy (blocking) · pytest + Hypothesis · FastAPI + Pydantic v2 · SQLAlchemy 2 Core (governed state read only via the generated per-predicate views; full on app schema) + psycopg3 · Alembic (app schema only) · structlog (JSON, run-id via contextvars) · Typer (the operator CLI; a thin `main(argv) -> int` wrapper keeps the exit-code contract testable) · **PostgreSQL 18 floor**, without extensions; data checksums (on by default at initdb) complement `glasshouse verify` at the storage layer. TimescaleDB was a dependency until December 2026, for one table of positions that no longer exists. If battery telemetry ever needs it, it belongs in an instance of its own, never under Morpholog's schema · the `morpholog` binary via multi-stage Docker (a checksum-verified upstream release, no Rust toolchain in the build; `GLASSHOUSE_MORPHOLOG_BIN` for dev) · an outbox worker as a second process, when there is something to deliver · docker-compose for the full stack · GitHub Actions running format, lint, types, tests, plus an integration job that installs the pinned morpholog release against PostgreSQL and runs the full suite live (the client drift contract, the needle lifecycle, the book at past moments) under a coverage gate.
 
 ## 9. Production readiness ladder
 
@@ -239,28 +271,27 @@ A tiny internal design system from day one (`PageHeader`, `FilterBar`, `DataTabl
 
 ## 13. Hosted demo deployment (Render)
 
-Deployed from a **`render.yaml` Blueprint from day one**, but the demo profile is deliberately minimal — the projector's run modes (§6) exist precisely so the demo does not have to prove distributed deployment:
+Deployed from a **`render.yaml` Blueprint from day one**, but the demo profile is deliberately minimal:
 
 ```
 Demo profile (public demo, and local dev):
-  glasshouse-web      Docker web service (FastAPI + UI + background-thread projector)
+  glasshouse-web      Docker web service (FastAPI + UI)
   glasshouse-db       Render Postgres 18 (managed)
   seed-reset          nightly cron job
 
 Production-like profile (documented, exercised in CI, not the demo):
-  glasshouse-web + glasshouse-worker (outbox + projector) + Postgres
+  glasshouse-web + glasshouse-worker (outbox) + Postgres
 ```
 
-The worker joins a deployment when external effects or projection lag force it; the demo has neither. Fewer moving parts, fewer failure modes, and consistent with projection being an internal idempotent fold.
+The worker joins a deployment when external effects force it; the demo has none. Fewer moving parts, fewer failure modes.
 
 - One multi-stage Docker image (a fetch stage installs the pinned `morpholog` release binary, checksum-verified; Python runtime copies it in); web and worker run the same image with different commands. The pin lives in exactly one file, which CI installs from too, so the binary gating a merge is the binary that deploys.
 - Migrations and the Morpholog schema bootstrap run in a **pre-deploy command**, never at app startup. It checks the programme against the claims the ledger already holds and that every managed index is in place: a deployment whose rules do not fit its ledger fails the deploy, where someone is watching, rather than at the first write.
 - Internal/private-network database URL for app-to-Postgres traffic; environment groups for config shared across web and worker.
-- `/healthz` (liveness) and `/readyz` (database connectivity + morpholog binary + a commit-layer round-trip + the projector's **progress** where it runs in-process). The Overview screen's health tile renders the same call, so the probe and the screen cannot disagree.
-- **Readiness means progress, not liveness.** The demo-profile projector retries operational failure indefinitely by design, so a live thread proves nothing: the verdict reads the projector's own last successful poll and its consecutive-failure count. A poll that finds nothing to apply still counts as progress, which is what separates an idle projector from a stuck one - a cursor only moves when the ledger does.
+- `/healthz` (liveness) and `/readyz` (database connectivity + morpholog binary + a commit-layer round-trip). The Overview screen's health tile renders the same call, so the probe and the screen cannot disagree.
 - Seed/reset as a one-off or cron job: the demo resets nightly to a known book.
 - **Demo login** (simple auth): public financial-looking demos attract junk traffic and accidental misuse.
-- Postgres 18 is the floor; the full suite runs green against the PG18 TimescaleDB image, in CI and locally.
+- Postgres 18 is the floor; the full suite runs green against it, in CI and locally.
 - The demo is **readiness-ladder L0** and says so in its footer ("Evaluation demo · L0", linking the readiness section of SCOPE.md); no production claims anywhere.
 
 Operational notes, each learned the hard way on the first live deploy:
@@ -284,9 +315,7 @@ Operational notes, each learned the hard way on the first live deploy:
 ## 15. Open items
 
 - ~~Smoke-test Morpholog against PostgreSQL 18~~ -- resolved upstream: PG18 joined Morpholog's CI matrix, and 18 is now the floor there and here.
-- PostgreSQL 19: Morpholog runs on it. TimescaleDB does not support it yet (13/12/2026), so Glasshouse stays on 18 until it does, or until `position_period` no longer needs a hypertable.
-- ~~Smoke-test `CREATE EXTENSION timescaledb` on Render PG18~~ -- Render managed Postgres supports it on PG18 (Apache-2 subset only); the migration provisions it and `position_period` is a hypertable. One live confirmation that `create_hypertable` succeeds on the chosen plan stays worthwhile before the demo leans on it at scale.
-- TimescaleDB licensing note for SCOPE.md: the community (TSL) features Glasshouse uses (compression, continuous aggregates) are free for self-hosting and for running your own product, not for offering TimescaleDB itself as a service; some managed Postgres providers offer only the Apache-2 subset or none. Render supports it; adopters on hosts without it self-host the timescaledb image.
+- PostgreSQL 19: Morpholog runs on it, and with TimescaleDB gone nothing else holds Glasshouse at 18. To try: the full suite on 19, and the time of a write, since PostgreSQL 19.0 plans some of Morpholog's statements more slowly ([morpholog#964](https://github.com/jordan-dimov/morpholog/issues/964)).
 - Subject/ID conventions (UUIDv7 minted app-side; symbolic identities for market vocabulary, e.g. `curve:DE_POWER:2026-06-02:v2`) — fixed early; they are the public vocabulary.
 - ~~Organisation-level multi-tenancy~~ -- resolved: the organisation IS the tenancy boundary, structural from day one; single-org deployments are the assumption until pulled.
 - ~~CSS approach~~ -- resolved: custom properties + small hand-written component layer, no Tailwind, no Node.
