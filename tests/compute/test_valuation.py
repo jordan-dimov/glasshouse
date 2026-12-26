@@ -37,8 +37,7 @@ def test_a_worked_example_by_hand() -> None:
         direction="buy",
         quantity_mw=Decimal("10"),
         price=Decimal("86.25"),
-        delivery_start=T0,
-        delivery_end=T0 + dt.timedelta(hours=3),
+        windows=[(T0, T0 + dt.timedelta(hours=3))],
         curve=curve_of([Decimal("90"), Decimal("88"), Decimal("86.25")]),
     )
     assert value == Decimal("55.00")
@@ -50,8 +49,7 @@ def test_partial_curve_coverage_is_an_error_not_a_number() -> None:
             direction="buy",
             quantity_mw=Decimal("10"),
             price=Decimal("86.25"),
-            delivery_start=T0,
-            delivery_end=T0 + dt.timedelta(hours=4),
+            windows=[(T0, T0 + dt.timedelta(hours=4))],
             curve=curve_of([Decimal("90"), Decimal("88"), Decimal("86.25")]),  # 3h only
         )
 
@@ -62,8 +60,7 @@ def test_unknown_direction_refused() -> None:
             direction="straddle",
             quantity_mw=Decimal("1"),
             price=Decimal("1"),
-            delivery_start=T0,
-            delivery_end=T0 + dt.timedelta(hours=1),
+            windows=[(T0, T0 + dt.timedelta(hours=1))],
             curve=curve_of([Decimal("1")]),
         )
 
@@ -77,8 +74,7 @@ def test_curve_equal_to_strike_marks_to_zero(
         direction="buy",
         quantity_mw=quantity,
         price=strike,
-        delivery_start=T0,
-        delivery_end=T0 + dt.timedelta(hours=hours),
+        windows=[(T0, T0 + dt.timedelta(hours=hours))],
         curve=curve,
     )
     assert value == 0
@@ -99,8 +95,7 @@ def test_buy_is_exactly_minus_sell(
             direction=direction,
             quantity_mw=quantity,
             price=strike,
-            delivery_start=T0,
-            delivery_end=T0 + dt.timedelta(hours=len(curve_prices)),
+            windows=[(T0, T0 + dt.timedelta(hours=len(curve_prices)))],
             curve=curve,
         )
 
@@ -129,12 +124,66 @@ def test_valuation_is_additive_over_a_delivery_split(
             direction="buy",
             quantity_mw=quantity,
             price=strike,
-            delivery_start=a,
-            delivery_end=b,
+            windows=[(a, b)],
             curve=curve,
         )
 
     assert value(T0, end) == value(T0, middle) + value(middle, end)
+
+
+@given(
+    strike=prices,
+    curve_prices=st.lists(prices, min_size=3, max_size=72),
+    quantity=quantities,
+    data=st.data(),
+)
+def test_a_delivery_of_two_windows_is_worth_the_two_valued_alone(
+    strike: Decimal, curve_prices: list[Decimal], quantity: Decimal, data: st.DataObject
+) -> None:
+    # Peak and off-peak are deliveries of several windows: their value is
+    # the sum over every window, and the gap between two windows counts
+    # for nothing.
+    curve = curve_of(curve_prices)
+    hours = len(curve_prices)
+    first_end = data.draw(st.integers(min_value=1, max_value=hours - 2))
+    second_start = data.draw(st.integers(min_value=first_end + 1, max_value=hours - 1))
+    first = (T0, T0 + dt.timedelta(hours=first_end))
+    second = (T0 + dt.timedelta(hours=second_start), T0 + dt.timedelta(hours=hours))
+
+    def value(windows: list[tuple[dt.datetime, dt.datetime]]) -> Decimal:
+        return mark_to_market(
+            direction="buy", quantity_mw=quantity, price=strike, windows=windows, curve=curve
+        )
+
+    assert value([first, second]) == value([first]) + value([second])
+
+
+def test_two_windows_by_hand() -> None:
+    # 2 MW bought at 80 over 00-01 (curve 90) and 02-03 (curve 70), the
+    # hour between them not delivered (curve 1000): 2 * (10 - 10) = 0.
+    curve = curve_of([Decimal("90"), Decimal("1000"), Decimal("70")])
+    value = mark_to_market(
+        direction="buy",
+        quantity_mw=Decimal("2"),
+        price=Decimal("80"),
+        windows=[
+            (T0, T0 + dt.timedelta(hours=1)),
+            (T0 + dt.timedelta(hours=2), T0 + dt.timedelta(hours=3)),
+        ],
+        curve=curve,
+    )
+    assert value == 0
+
+
+def test_a_delivery_with_no_window_is_refused() -> None:
+    with pytest.raises(ValuationError, match="at least one window"):
+        mark_to_market(
+            direction="buy",
+            quantity_mw=Decimal("1"),
+            price=Decimal("1"),
+            windows=[],
+            curve=curve_of([Decimal("1")]),
+        )
 
 
 def test_each_dishonest_input_is_refused_by_name() -> None:
@@ -145,8 +194,7 @@ def test_each_dishonest_input_is_refused_by_name() -> None:
             direction="buy",
             quantity_mw=Decimal("10"),
             price=Decimal("86.25"),
-            delivery_start=start,
-            delivery_end=end,
+            windows=[(start, end)],
             curve=curve,
         )
 
@@ -189,8 +237,7 @@ def test_shorter_periods_at_the_same_prices_are_worth_the_same(
             direction="buy",
             quantity_mw=quantity,
             price=strike,
-            delivery_start=T0,
-            delivery_end=end,
+            windows=[(T0, end)],
             curve=curve,
         )
         for curve in (curve_of(curve_prices), finer)
@@ -204,8 +251,7 @@ def test_one_half_hour_by_hand() -> None:
         direction="buy",
         quantity_mw=Decimal("6"),
         price=Decimal("75"),
-        delivery_start=T0 + dt.timedelta(minutes=30),
-        delivery_end=T0 + dt.timedelta(hours=1),
+        windows=[(T0 + dt.timedelta(minutes=30), T0 + dt.timedelta(hours=1))],
         curve=PriceCurve(
             ((T0, Decimal("70")), (T0 + dt.timedelta(minutes=30), Decimal("77.5"))), 30
         ),
@@ -236,8 +282,7 @@ def _marked(
         direction=direction,
         quantity_mw=mw,
         price=price,
-        delivery_start=T0,
-        delivery_end=T0 + len(curve_prices) * step,
+        windows=[(T0, T0 + len(curve_prices) * step)],
         curve=curve,
     )
 

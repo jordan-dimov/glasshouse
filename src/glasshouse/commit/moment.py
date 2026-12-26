@@ -65,10 +65,8 @@ class Moment:
         generated read model. One row the ledger could not work out fails
         the whole read: a list or a total short by a row looks complete.
         So does an empty field. The ledger has no empty values: a view
-        shows one where a stored value is no number or date but the rules
-        declare one. It cannot show every such value (another unit's
-        amount still reads as a number): `glasshouse provision` checks
-        every stored claim against the declared kinds and units."""
+        shows one where a stored value is not of the kind or the unit the
+        rules declare."""
         names = [field.name for field in fields(model)]
         name, worked_out = self._views[model.PREDICATE]
         marked = [_ERROR] if worked_out else []

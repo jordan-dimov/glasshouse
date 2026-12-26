@@ -181,11 +181,19 @@ def test_one_organisations_bad_date_does_not_stop_anothers_business_day(
             )
 
 
+@pytest.mark.parametrize(
+    "cap",
+    [
+        {"type": "subject", "value": "lots"},
+        {"type": "quantity", "value": {"unit": "kW", "amount": "5000"}},
+    ],
+    ids=["no number", "another unit"],
+)
 def test_a_stored_value_of_another_kind_is_refused_not_read_as_nothing(
-    book: tuple[GlasshouseClient, sa.Engine],
+    book: tuple[GlasshouseClient, sa.Engine], cap: dict[str, object]
 ) -> None:
-    # A plain fact's view has no error column: a cap that is no number
-    # reads as NULL there, and a book with no cap beside it looks free.
+    # A plain fact's view has no error column: a cap that is no number of
+    # MW reads as NULL there, and a book with no cap beside it looks free.
     _, engine = book
     with engine.begin() as connection:
         connection.execute(
@@ -195,7 +203,7 @@ def test_a_stored_value_of_another_kind_is_refused_not_read_as_nothing(
                 "'{2}', :cap), asserted_in FROM morpholog.claims "
                 "WHERE predicate_name = 'PositionLimit' LIMIT 1"
             ).bindparams(sa.bindparam("book", type_=JSONB), sa.bindparam("cap", type_=JSONB)),
-            {"book": "spoilt", "cap": {"type": "subject", "value": "lots"}},
+            {"book": "spoilt", "cap": cap},
         )
     try:
         with (
@@ -298,7 +306,7 @@ def test_views_whose_columns_changed_are_replaced(
     apply_views(engine)
     assert views_model_hash(engine) == MODEL_HASH
     verdict = client.audit_verify(views_schema=VIEWS_SCHEMA).views
-    assert verdict == envelopes.ViewsIntact(views_checked=45)
+    assert verdict == envelopes.ViewsIntact(views_checked=50)
     with one_moment(engine) as ledger:
         assert ledger.read(models.UnansweredBreachClaim, org=ORG)
 
@@ -429,7 +437,8 @@ def test_replacing_views_never_drops_an_operators_own(
         with pytest.raises(ProvisionError, match=r"not its views: (.|\n)*my_report"):
             run_provision(DB)
         with engine.connect() as connection:  # and nothing was changed
-            connection.execute(sa.text("SELECT * FROM public.my_report")).all()
+            # Planned, not run: a cache nobody has refreshed refuses to answer.
+            connection.execute(sa.text("EXPLAIN SELECT * FROM public.my_report")).all()
         assert views_model_hash(engine) == MODEL_HASH
     finally:
         with engine.begin() as connection:

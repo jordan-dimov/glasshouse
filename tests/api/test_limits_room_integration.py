@@ -14,13 +14,14 @@ import pytest
 import sqlalchemy as sa
 from fastapi.testclient import TestClient
 
+from glasshouse.acts import submission
 from glasshouse.api import instructions, limits, queries
 from glasshouse.api.app import create_app
 from glasshouse.commit import GlasshouseClient, Moment, envelopes, models
 from glasshouse.commit.morpholog_client import values
 from glasshouse.projections import accumulate, catch_up
 from glasshouse.seed import ORG
-from tests.support import BINARY, DB, committed, needs_live_stack, now, seeded_ledger
+from tests.support import BINARY, DB, committed, needs_live_stack, now, seeded_ledger, window
 
 pytestmark = needs_live_stack
 
@@ -57,8 +58,7 @@ def place(
             direction=side,
             quantity=Decimal(mw),
             limit_price=Decimal("80"),
-            delivery_start=DAY + hour * HOUR,
-            delivery_end=DAY + (hour + hours) * HOUR,
+            delivery=window(DAY + hour * HOUR, DAY + (hour + hours) * HOUR),
             placed_on=TODAY,
             valid_until=dt.datetime.now(dt.UTC) + HOUR,
         ),
@@ -163,8 +163,7 @@ def test_the_ledger_admits_exactly_the_room_shown(
             new_version="T-005/v2",
             quantity=Decimal("5"),
             price=Decimal("84"),
-            delivery_start=DAY + 12 * HOUR,
-            delivery_end=DAY + 18 * HOUR,
+            delivery=window(DAY + 12 * HOUR, DAY + 18 * HOUR),
             effective_from=TODAY + dt.timedelta(days=30),
         ),
         "alice",
@@ -181,11 +180,10 @@ def test_the_ledger_admits_exactly_the_room_shown(
             version="ASK/v1",
             quantity=mw,
             price=Decimal("80"),
-            delivery_start=DAY + hour * HOUR,
-            delivery_end=DAY + (hour + 1) * HOUR,
+            delivery=window(DAY + hour * HOUR, DAY + (hour + 1) * HOUR),
             trade_date=TODAY,
         )
-        answer = client.explain(asked.TRANSFORMATION, "alice", asked.to_args_named())
+        answer = submission.explain(client, asked.TRANSFORMATION, "alice", asked.to_args_named())
         if not answer.admissible:
             assert "position_within_limit" in str(answer)
         return answer.admissible
@@ -203,6 +201,8 @@ def test_the_ledger_admits_exactly_the_room_shown(
             tighter |= refused
     assert tighter == {"buy", "sell"}
     assert room("spec-de", 14).peak_mw == 20
+    # The day's products are in hedge-de, a peak sale and two windows of
+    # off-peak among them: the room shown there was held to the ledger too.
 
 
 def test_the_largest_and_smallest_quantities_add_up_as_the_ledger_adds_them(
@@ -224,8 +224,7 @@ def test_the_largest_and_smallest_quantities_add_up_as_the_ledger_adds_them(
             version=f"{trade}/v1",
             quantity=mw,
             price=Decimal("80"),
-            delivery_start=DAY + hour * HOUR,
-            delivery_end=DAY + (hour + 1) * HOUR,
+            delivery=window(DAY + hour * HOUR, DAY + (hour + 1) * HOUR),
             trade_date=TODAY,
         )
 
@@ -253,7 +252,7 @@ def test_the_largest_and_smallest_quantities_add_up_as_the_ledger_adds_them(
 
     line = room("spec-gb", hour)
     request = capture("EDGE-ASK", "buy", cap)  # too much, so the refusal gives its figures
-    answer = client.explain(request.TRANSFORMATION, "demo", request.to_args_named())
+    answer = submission.explain(client, request.TRANSFORMATION, "demo", request.to_args_named())
     assert isinstance(answer.rejection, envelopes.GateRejection)
     compared = answer.rejection.compared
     assert compared is not None

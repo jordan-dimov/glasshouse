@@ -60,6 +60,7 @@ Settle what happened before anything is sent again. If the connection to the ser
 | `list_trades` | Every trade in the book, each with its price and the currency of that price. Takes `as_of` to see the book at a past time. |
 | `list_positions` | Net MW per delivery period, per book, with each period's start and end. Takes `as_of` too. |
 | `list_markets` | The markets, each with the currency it is priced in and the length of its delivery periods in minutes. |
+| `delivery` | Every window of a delivery, by the id a trade or an instruction names. A product such as a month of peak is many windows, and nothing is delivered between them. |
 | `business_date` | The business date (the day valuations are for), how many trades are valued for it, and why the others are not. Read only. |
 | `position_limits` | The cap on each book's position, in MW at any time. |
 | `explain_trade` | Asks whether a trade would be accepted. Records nothing. |

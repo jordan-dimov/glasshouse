@@ -25,6 +25,8 @@ from tests.support import (
     needs_live_stack,
     open_business_day,
     provision,
+    submit,
+    window,
 )
 
 pytestmark = needs_live_stack
@@ -76,11 +78,10 @@ def _desk(client: GlasshouseClient, store: CurveStore, org: str) -> None:
             version=terms_version_id(f"{org}/{trade}", 1),
             quantity=Decimal("10"),
             price=Decimal("80"),
-            delivery_start=T0,
-            delivery_end=T0 + dt.timedelta(hours=2),
+            delivery=window(T0, T0 + dt.timedelta(hours=2)),
             trade_date=TRADE_DATE,
         )
-        assert isinstance(client.submit(capture, actor="alice"), Committed)
+        assert isinstance(submit(client, capture, "alice"), Committed)
     registered = register_curve_version(
         client,
         store,

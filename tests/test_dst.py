@@ -20,7 +20,6 @@ the Balancing and Settlement Code.
 """
 
 import datetime as dt
-from dataclasses import replace
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 
@@ -29,9 +28,10 @@ from commodities.power import gb
 
 from glasshouse.commit import envelopes, models
 from glasshouse.compute.curves import PriceCurve
+from glasshouse.compute.deliveries import Window
 from glasshouse.compute.valuation import mark_to_market
 from glasshouse.projections import fold_transition
-from glasshouse.projections.projector import open_row, terms_delta
+from glasshouse.projections.projector import WindowsOf, open_row, terms_delta
 
 BERLIN = ZoneInfo("Europe/Berlin")
 LONDON = ZoneInfo("Europe/London")
@@ -49,6 +49,19 @@ DST_DAYS = [
 # Each of those days in each length of delivery period.
 DAYS = pytest.mark.parametrize(("zone", "day", "hours"), DST_DAYS)
 LENGTHS = pytest.mark.parametrize("minutes", [60, 30, 15])
+
+
+DELIVERY = "sha256:the-day"
+
+
+def delivering(*windows: tuple[dt.datetime, dt.datetime]) -> WindowsOf:
+    """The windows the projector would read for `DELIVERY`."""
+
+    def windows_of(org: str, delivery: str) -> tuple[Window, ...]:
+        assert (org, delivery) == ("acme", DELIVERY)
+        return tuple(Window(*w) for w in windows)
+
+    return windows_of
 
 
 def utc_window(zone: ZoneInfo, day: dt.date) -> tuple[dt.datetime, dt.datetime]:
@@ -93,8 +106,7 @@ def test_mtm_sums_over_exactly_the_delivered_periods(
         direction="buy",
         quantity_mw=Decimal("10"),
         price=Decimal("90"),
-        delivery_start=start,
-        delivery_end=end,
+        windows=[(start, end)],
         curve=curve,
     )
     # 10 MW * (100 - 90) per delivered hour: the only thing that varies is
@@ -122,7 +134,23 @@ def test_the_fold_makes_one_position_per_real_period(
     # Spelled as the named tail spells it: the instants go to the wire as
     # RFC 3339 UTC, which is the whole of law 9's claim - a DST day is 23
     # or 25 real hours because the arithmetic is done on instants, with no
-    # special case anywhere in the fold.
+    # special case anywhere in the fold. The delivery is declared in the
+    # same transition, as a door sends it with the trade.
+    first, last = (at.strftime("%Y-%m-%dT%H:%M:%SZ") for at in (start, end))
+    declared = envelopes.NamedClaim(
+        "Delivery",
+        {
+            "org": "acme",
+            "delivery": DELIVERY,
+            "market": "de-power",
+            "first": first,
+            "last": last,
+            "declared_by": "alice",
+        },
+    )
+    window = envelopes.NamedClaim(
+        "DeliveryWindow", {"org": "acme", "delivery": DELIVERY, "starts": first, "ends": last}
+    )
     terms = envelopes.NamedClaim(
         "TradeTerms",
         {
@@ -131,14 +159,20 @@ def test_the_fold_makes_one_position_per_real_period(
             "version": "T-1/v1",
             "quantity": "10",
             "price": "90",
-            "delivery_start": start.strftime("%Y-%m-%dT%H:%M:%SZ"),
-            "delivery_end": end.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "delivery": DELIVERY,
             "effective_from": "2026-01-01",
         },
     )
-    fold = fold_transition([captured, terms], [])
+    fold = fold_transition([captured, declared, window, terms], [])
     (capture,) = fold.captures
-    _row, deltas = open_row(capture, start, "tid", "alice", minutes=minutes)
+    (delivery,) = fold.deliveries
+    assert delivery.windows == (Window(start, end),)
+
+    def windows_of(org: str, named: str) -> tuple[Window, ...]:
+        assert (org, named) == ("acme", DELIVERY)
+        return delivery.windows
+
+    _row, deltas = open_row(capture, start, "tid", "alice", minutes=minutes, windows_of=windows_of)
     step, count = dt.timedelta(minutes=minutes), hours * 60 // minutes
     assert len(deltas) == count
     assert {delta.period_start for delta in deltas} == {start + i * step for i in range(count)}
@@ -155,22 +189,21 @@ def test_an_amendment_across_a_dst_day_re_signs_exactly_the_real_periods(
     start, end = utc_window(zone, day)
     identity = models.TradeCapturedClaim("acme", "spec-de", "T-1", "cp", "de-power", "sell")
     v1 = models.TradeTermsClaim(
-        "acme", "T-1", "T-1/v1", Decimal("10"), Decimal("90"), start, end, dt.date(2026, 1, 1)
+        "acme", "T-1", "T-1/v1", Decimal("10"), Decimal("90"), DELIVERY, dt.date(2026, 1, 1)
     )
     v2 = models.TradeTermsClaim(
-        "acme", "T-1", "T-1/v2", Decimal("5"), Decimal("90"), start, end, dt.date(2026, 1, 2)
+        "acme", "T-1", "T-1/v2", Decimal("5"), Decimal("90"), DELIVERY, dt.date(2026, 1, 2)
     )
-    deltas = terms_delta(identity, v1, v2, minutes=minutes)
+    deltas = terms_delta(identity, v1, v2, minutes=minutes, windows_of=delivering((start, end)))
     step, count = dt.timedelta(minutes=minutes), hours * 60 // minutes
     assert len(deltas) == count
     assert {delta.period_start for delta in deltas} == {start + i * step for i in range(count)}
     assert {delta.delta_mw for delta in deltas} == {Decimal("5")}  # a sell shrinking is +5
 
 
-def _british_trade(day: dt.date) -> models.TradeTermsClaim:
-    start, end = utc_window(LONDON, day)
+def _british_trade(day: dt.date, delivery: str = DELIVERY) -> models.TradeTermsClaim:
     return models.TradeTermsClaim(
-        "acme", "G-1", "G-1/v1", Decimal("10"), Decimal("90"), start, end, day
+        "acme", "G-1", "G-1/v1", Decimal("10"), Decimal("90"), delivery, day
     )
 
 
@@ -183,7 +216,13 @@ def test_british_half_hours_are_the_settlement_periods_of_the_code(year: int) ->
     counts = set()
     day = dt.date(year, 1, 1)
     while day.year == year:
-        deltas = terms_delta(identity, None, _british_trade(day), minutes=30)
+        deltas = terms_delta(
+            identity,
+            None,
+            _british_trade(day),
+            minutes=30,
+            windows_of=delivering(utc_window(LONDON, day)),
+        )
         assert [delta.period_start for delta in deltas] == [
             period.start for period in gb.settlement_periods(day)
         ]
@@ -201,8 +240,7 @@ def test_british_energy_agrees_with_the_code_on_the_short_and_the_long_day() -> 
             direction="buy",
             quantity_mw=Decimal("10"),
             price=Decimal("90"),
-            delivery_start=start,
-            delivery_end=end,
+            windows=[(start, end)],
             curve=PriceCurve(prices, 30),
         )
         # One pound a MWh under the curve, so the value is the energy.
@@ -226,8 +264,7 @@ def _worth(start: dt.datetime, end: dt.datetime, curve: PriceCurve) -> Decimal:
         direction="buy",
         quantity_mw=Decimal("10"),
         price=Decimal("80"),
-        delivery_start=start,
-        delivery_end=end,
+        windows=[(start, end)],
         curve=curve,
     )
 
@@ -259,17 +296,18 @@ def test_times_in_a_named_zone_mean_the_instants_they_name(day: dt.date, periods
 
 @CLOCK_CHANGES
 def test_a_position_read_back_in_local_time_keeps_its_periods(day: dt.date, periods: int) -> None:
-    # What the projector does with terms the database returned in the
+    # What the projector does with windows the database returned in the
     # session's own time zone.
     identity = models.TradeCapturedClaim("acme", "spec-gb", "G-1", "cp", "gb-power", "buy")
-    terms = _british_trade(day)
-    local = replace(
-        terms,
-        delivery_start=_in_london(terms.delivery_start),
-        delivery_end=_in_london(terms.delivery_end),
-    )
-    opened = terms_delta(identity, None, local, minutes=30)
-    assert opened == terms_delta(identity, None, terms, minutes=30)
+    start, end = utc_window(LONDON, day)
+    spelled = {"utc": Window(start, end), "london": Window(_in_london(start), _in_london(end))}
+
+    def windows_of(org: str, delivery: str) -> tuple[Window, ...]:
+        return (spelled[delivery],)
+
+    in_utc, local = _british_trade(day, "utc"), _british_trade(day, "london")
+    opened = terms_delta(identity, None, local, minutes=30, windows_of=windows_of)
+    assert opened == terms_delta(identity, None, in_utc, minutes=30, windows_of=windows_of)
     assert len(opened) == periods
-    # The same terms against themselves move nothing, in either spelling.
-    assert terms_delta(identity, local, terms, minutes=30) == ()
+    # The same window against itself moves nothing, in either spelling.
+    assert terms_delta(identity, local, in_utc, minutes=30, windows_of=windows_of) == ()

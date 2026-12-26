@@ -19,7 +19,7 @@ from glasshouse.projections.runner import start_projector_thread
 from glasshouse.projections.tables import blotter_trade
 from glasshouse.seed import ORG as SEED_ORG
 from glasshouse.seed import run_seed
-from tests.support import BINARY, DB, login_role, needs_live_stack, provision
+from tests.support import BINARY, DB, login_role, needs_live_stack, provision, submit, window
 
 # The first terms version's effective date: on or before every curve
 # business date these tests value under.
@@ -54,7 +54,8 @@ def test_a_write_becomes_visible_without_manual_catch_up(
         # lifespan's projector thread can make it readable.
         day = dt.datetime(2026, 7, 1, tzinfo=dt.UTC)
         assert isinstance(
-            client.submit(
+            submit(
+                client,
                 models.CaptureTradeRequest(
                     org=ORG,
                     book=BOOK,
@@ -65,11 +66,10 @@ def test_a_write_becomes_visible_without_manual_catch_up(
                     version=terms_version_id("TH-1", 1),
                     quantity=Decimal("1"),
                     price=Decimal("80"),
-                    delivery_start=day,
-                    delivery_end=day + dt.timedelta(hours=1),
+                    delivery=window(day, day + dt.timedelta(hours=1)),
                     trade_date=TRADE_DATE,
                 ),
-                actor="alice",
+                "alice",
             ),
             Committed,
         )
@@ -110,10 +110,10 @@ def test_the_nightly_reset_never_kills_a_live_projector(
                     .select_from(blotter_trade)
                     .where(blotter_trade.c.org == SEED_ORG)
                 ).scalar_one()
-            if count == 11:
+            if count == 14:
                 break
             time.sleep(0.2)
-        assert count == 11
+        assert count == 14
         assert thread.is_alive()
         # Progress, not just liveness: the thread survived the reset AND
         # got through afterwards, which is the pair the readiness verdict

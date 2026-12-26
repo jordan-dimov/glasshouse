@@ -6,6 +6,7 @@ immutability stops re-registration before the ledger is asked).
 
 Same gates and provisioning contract as the other integration legs."""
 
+import datetime as dt
 import re
 from decimal import Decimal
 from pathlib import Path
@@ -14,15 +15,18 @@ import pytest
 
 from glasshouse import cli
 from glasshouse.commit import MODEL_FILE, Committed, GlasshouseClient, models
+from glasshouse.compute.deliveries import Window, delivery_id
 from tests.support import DB, login_role, needs_live_stack, provision
 
 ORG, BOOK, MARKET = "acme-energy", "spec-de", "de-power"
+JULY_1 = dt.datetime(2026, 7, 1, tzinfo=dt.UTC)
+JULY_2 = dt.datetime(2026, 7, 2, tzinfo=dt.UTC)
 
 TRADES = "\n".join(
     [
         "book,trade,trade_date,counterparty,market,direction,quantity,price,delivery_start,delivery_end",
         f"{BOOK},T-1,2026-06-30,stadtwerk-x,{MARKET},buy,10,86.25,2026-07-01T00:00:00Z,2026-07-02T00:00:00Z",
-        f"{BOOK},T-2,2026-06-30,stadtwerk-x,{MARKET},sell,5,84.00,2026-07-01T00:00:00Z,2026-07-02T00:00:00Z",
+        f"{BOOK},T-2,2026-06-30,stadtwerk-x,{MARKET},sell,5,84.00,2026-07-02T00:00:00Z,2026-07-03T00:00:00Z",
         f"{BOOK},T-3,2026-06-30,stadtwerk-x,{MARKET},long,5,84.00,2026-07-01T00:00:00Z,2026-07-02T00:00:00Z",
         f"{BOOK},T-1,2026-06-30,stadtwerk-x,{MARKET},buy,10,86.25,2026-07-01T00:00:00Z,2026-07-02T00:00:00Z",
     ]
@@ -60,6 +64,18 @@ def provisioned(cli_binary: None) -> None:
         ),
         (models.GrantCaptureAuthorityRequest(principal="alice", org=ORG, book=BOOK), "bootstrap"),
         (models.GrantCurveAuthorityRequest(principal="carol", org=ORG, market=MARKET), "bootstrap"),
+        # The first of July is on the record already. The second is new,
+        # and is declared by the import itself.
+        (
+            models.DeclareWindowRequest(
+                org=ORG,
+                delivery=delivery_id(ORG, MARKET, (Window(JULY_1, JULY_2),)),
+                market=MARKET,
+                starts=JULY_1,
+                ends=JULY_2,
+            ),
+            "alice",
+        ),
     ):
         assert isinstance(client.submit(grant, actor=actor), Committed)
 
@@ -97,6 +113,11 @@ def test_trades_import_partial_admission(
     client = GlasshouseClient(str(MODEL_FILE), DB)
     captured = {row.trade for row in client.read(models.TradeCapturedClaim)}
     assert captured == {"T-1", "T-2"}
+    # T-2's day was declared with it, in the same decision.
+    second = delivery_id(ORG, MARKET, (Window(JULY_2, JULY_2 + dt.timedelta(days=1)),))
+    (terms,) = client.read(models.TradeTermsClaim, where={"org": ORG, "trade": "T-2"})
+    assert terms.delivery == second
+    assert client.read(models.DeliveryClaim, where={"org": ORG, "delivery": second})
 
 
 def test_preview_as_an_ungranted_actor_refuses_everything_and_commits_nothing(
@@ -118,6 +139,36 @@ def test_preview_as_an_ungranted_actor_refuses_everything_and_commits_nothing(
 
     client = GlasshouseClient(str(MODEL_FILE), DB)
     assert all(row.trade != "T-3" for row in client.read(models.TradeCapturedClaim))
+
+
+def test_a_preview_asks_about_a_row_on_a_new_delivery_and_declares_nothing(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # The declaration and the trade are asked about as one, so a row whose
+    # delivery nobody has declared is answered like any other: here one
+    # that would be recorded and one the trade's own rule refuses.
+    header, *_ = TRADES.splitlines()
+    row = "{book},{trade},2026-06-10,nordkraft,de-power,{side},1,80,{start},{end}"
+    day = {"start": "2026-07-09T00:00:00Z", "end": "2026-07-10T00:00:00Z"}
+    csv_file = tmp_path / "new-delivery.csv"
+    csv_file.write_text(
+        "\n".join(
+            [
+                header,
+                row.format(book=BOOK, trade="T-NEW", side="buy", **day),
+                row.format(book=BOOK, trade="T-BAD", side="hold", **day),
+            ]
+        )
+    )
+    client = GlasshouseClient(str(MODEL_FILE), DB)
+    before = client.read(models.DeliveryClaim)
+    out = _run(
+        ["import-trades", str(csv_file), "--org", ORG, "--actor", "alice", "--preview"], capsys
+    )
+    assert "1 admissible" in out
+    assert "1 refused" in out
+    assert "direction_is_buy_or_sell" in out
+    assert client.read(models.DeliveryClaim) == before
 
 
 def test_curves_preview_dry_runs_registration(

@@ -1,11 +1,15 @@
 """The why renderer and the preview wiring, against canned explanation
-verdicts on a fake binary. The ledger-true previews (refusals naming
-missing grants) live in the integration leg."""
+verdicts from the shared submission. The ledger-true previews (refusals
+naming missing grants) live in the integration leg."""
 
 import datetime as dt
 import json
+from collections.abc import Mapping
 from pathlib import Path
 
+import pytest
+
+from glasshouse.acts import submission
 from glasshouse.commit import GlasshouseClient, envelopes
 from glasshouse.imports import preview_trades, why
 from glasshouse.imports.report import wire_text, witnessed
@@ -62,7 +66,20 @@ def test_why_renders_each_rejection_kind() -> None:
     assert why(None) == ""
 
 
-def test_preview_dry_runs_every_surviving_row(tmp_path: Path) -> None:
+def test_preview_dry_runs_every_surviving_row(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asked: list[tuple[str, str, dict[str, object]]] = []
+
+    def explain(
+        client: GlasshouseClient, act: str, actor: str, args: Mapping[str, object]
+    ) -> envelopes.Explanation:
+        asked.append((act, actor, dict(args)))
+        return envelopes.Explanation.from_json(REFUSAL)
+
+    # The preview asks the shared submission, as every door's dry run
+    # does, so it is the submission's answer that is played here.
+    monkeypatch.setattr(submission, "explain", explain)
     binary = fake_binary(tmp_path, json.dumps(REFUSAL))
     client = GlasshouseClient("model.morph", "postgres:///x", binary=str(binary))
     report = preview_trades(client, MIXED, org="acme-energy", actor="mallory")
@@ -74,9 +91,10 @@ def test_preview_dry_runs_every_surviving_row(tmp_path: Path) -> None:
     assert report.count("committed") == 0
     refused = [o for o in report.outcomes if o.status == "refused"]
     assert all("missing MayCaptureTrade" in o.detail for o in refused)
-    argv = (tmp_path / "argv.txt").read_text().splitlines()
-    assert argv[0] == "explain"
-    assert "--json" in argv
+    assert [(act, actor, args["trade"]) for act, actor, args in asked] == [
+        ("capture_trade", "mallory", "T-1"),
+        ("capture_trade", "mallory", "T-5"),
+    ]
 
 
 def test_an_all_quarantined_preview_never_reaches_the_binary(tmp_path: Path) -> None:

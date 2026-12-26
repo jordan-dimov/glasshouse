@@ -19,6 +19,8 @@ from tests.support import (
     open_business_day,
     provision,
     refused,
+    submit,
+    window,
 )
 
 pytestmark = needs_live_stack
@@ -39,8 +41,7 @@ def capture(trade: str, book: str, market: str) -> models.CaptureTradeRequest:
         version=f"{trade}/v1",
         quantity=Decimal("10"),
         price=Decimal("70"),
-        delivery_start=DAY,
-        delivery_end=DAY + dt.timedelta(hours=2),
+        delivery=window(DAY, DAY + dt.timedelta(hours=2)),
         trade_date=dt.date(2026, 6, 30),
     )
 
@@ -96,7 +97,7 @@ def ledger() -> GlasshouseClient:
             "carol",
         ),
     ):
-        outcome = client.submit(request, actor=actor)
+        outcome = submit(client, request, actor)
         assert isinstance(outcome, Committed), (request, outcome)
     open_business_day(client, ORG, AS_OF)
     return client

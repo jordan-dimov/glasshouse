@@ -22,7 +22,8 @@ The fold is in two pure layers, so the projection logic is testable
 without a database and the SQL applier and the in-memory replay cannot
 drift apart. `fold_transition` classifies ONE transition's claims: a
 capture (identity plus the first terms version), an amendment (a new
-terms version with its lineage), a valuation, a declared market - total
+terms version with its lineage), a valuation, a declared market, a
+declared delivery with its windows - total
 over the model on purpose, so the predicates it deliberately ignores are
 named and anything else (a retraction of a projected predicate, terms that are
 neither a capture's nor an amendment's, an unknown direction) raises
@@ -39,7 +40,7 @@ those functions on exactly that row shape.
 from __future__ import annotations
 
 import datetime as dt
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, replace
 from decimal import Decimal
 from itertools import batched
@@ -51,10 +52,13 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from glasshouse.commit import GlasshouseClient, envelopes, models
 from glasshouse.commit.decimals import exact_sums
 from glasshouse.compute.curves import delivery_periods
+from glasshouse.compute.deliveries import Window
 from glasshouse.logging import get_logger
 from glasshouse.projections.tables import (
     blotter_trade,
     declared_market,
+    delivery,
+    delivery_window,
     position_period,
     projection_progress,
     trade_terms_version,
@@ -77,6 +81,9 @@ AFTER_COMMIT_PATIENCE_MS = 5_000
 PROJECTED = frozenset(
     {
         "Market",
+        "Delivery",
+        "DeliveryWindow",
+        "DeliveryDescription",
         "TradeCaptured",
         "TradeTerms",
         "TradeTermsSupersedes",
@@ -140,6 +147,11 @@ IGNORED = frozenset(
         # when a valuation is struck, not a projection.
         "MayRollBusinessDate",
         "BusinessDate",
+        # Who may declare a delivery of several windows, and which
+        # exchange's hours a market's products follow: read from governed
+        # state when a product is worked out, not a projection.
+        "MayDeclareDelivery",
+        "MarketConvention",
     }
 )
 
@@ -176,6 +188,35 @@ class Amendment:
 
 
 @dataclass(frozen=True)
+class DeclaredDelivery:
+    """A delivery as declared: its windows, in order, and a product's
+    description."""
+
+    declared: models.DeliveryClaim
+    windows: tuple[Window, ...]
+    description: str | None
+
+    def row(self, tid: str) -> tuple[object, ...]:
+        """A `delivery` row, in the table's column order."""
+        d = self.declared
+        return (
+            d.org,
+            d.delivery,
+            d.market,
+            d.first,
+            d.last,
+            len(self.windows),
+            self.description,
+            tid,
+        )
+
+    def window_rows(self, tid: str) -> list[tuple[object, ...]]:
+        """Its `delivery_window` rows, in the table's column order."""
+        d = self.declared
+        return [(d.org, d.delivery, w.starts, w.ends, tid) for w in self.windows]
+
+
+@dataclass(frozen=True)
 class Fold:
     """One transition's projection effects, classified."""
 
@@ -183,6 +224,11 @@ class Fold:
     amendments: tuple[Amendment, ...] = ()
     valuations: tuple[models.TradeValuedClaim, ...] = ()
     markets: tuple[models.MarketClaim, ...] = ()
+    deliveries: tuple[DeclaredDelivery, ...] = ()
+
+
+#: The windows of a delivery already projected, by organisation and id.
+type WindowsOf = Callable[[str, str], tuple[Window, ...]]
 
 
 @dataclass(frozen=True)
@@ -211,6 +257,7 @@ class BlotterRow:
     terms_at: dt.datetime
     terms_transition_id: str
     terms_actor: str
+    delivery: str
 
     @classmethod
     def from_mapping(cls, row: sa.RowMapping | Mapping[str, Any]) -> BlotterRow:
@@ -227,8 +274,7 @@ class BlotterRow:
             version=self.terms_version,
             quantity=self.quantity,
             price=self.price,
-            delivery_start=self.delivery_start,
-            delivery_end=self.delivery_end,
+            delivery=self.delivery,
             effective_from=self.effective_from,
         )
 
@@ -258,10 +304,22 @@ def fold_transition(
     supersedes: dict[str, str] = {}
     valuations: list[models.TradeValuedClaim] = []
     markets: list[models.MarketClaim] = []
+    declared: dict[tuple[str, str], models.DeliveryClaim] = {}
+    windows: dict[tuple[str, str], list[Window]] = {}
+    described: dict[tuple[str, str], str] = {}
     for claim in asserted:
         match claim.predicate:
             case "Market":
                 markets.append(models.MarketClaim.from_named(claim.args))
+            case "Delivery":
+                d = models.DeliveryClaim.from_named(claim.args)
+                declared[d.org, d.delivery] = d
+            case "DeliveryWindow":
+                w = models.DeliveryWindowClaim.from_named(claim.args)
+                windows.setdefault((w.org, w.delivery), []).append(Window(w.starts, w.ends))
+            case "DeliveryDescription":
+                text = models.DeliveryDescriptionClaim.from_named(claim.args)
+                described[text.org, text.delivery] = text.description
             case "TradeCaptured":
                 identity = models.TradeCapturedClaim.from_named(claim.args)
                 captured[identity.trade] = identity
@@ -306,11 +364,21 @@ def fold_transition(
             "the ledger forbids this, so the folds must be revisited"
         )
 
+    if strays := sorted((windows.keys() | described.keys()) - declared.keys()):
+        raise ProjectionError(
+            f"windows or a description of delivery {strays[0][1]!r} arrived without the "
+            "delivery; the ledger declares them in one act, so the folds must be revisited"
+        )
+    deliveries = tuple(
+        DeclaredDelivery(d, tuple(sorted(windows.get(key, ()))), described.get(key))
+        for key, d in sorted(declared.items())
+    )
     return Fold(
         tuple(captures.values()),
         tuple(sorted(amendments, key=lambda a: (a.terms.trade, a.terms.effective_from))),
         tuple(valuations),
         tuple(markets),
+        deliveries,
     )
 
 
@@ -320,20 +388,21 @@ def terms_delta(
     new: models.TradeTermsClaim,
     *,
     minutes: int,
+    windows_of: WindowsOf,
 ) -> tuple[PositionDelta, ...]:
     """The signed MW change per delivery period (of `minutes`, the
     market's) when `new` replaces `prior` (or opens the position, when
     `prior` is None): the new terms' periods added, the prior terms'
-    taken away, only the periods that change. Pure, and the one place
-    position arithmetic lives."""
+    taken away, only the periods that change, over every window of each
+    one's delivery. Pure, and the one place position arithmetic lives."""
     sign = SIGNS[identity.direction]
     step = dt.timedelta(minutes=minutes)
     by_period: dict[dt.datetime, Decimal] = {}
     with exact_sums():
-        for at in delivery_periods(new.delivery_start, new.delivery_end, step):
+        for at in _periods(windows_of(new.org, new.delivery), step):
             by_period[at] = by_period.get(at, Decimal(0)) + sign * new.quantity
         if prior is not None:
-            for at in delivery_periods(prior.delivery_start, prior.delivery_end, step):
+            for at in _periods(windows_of(prior.org, prior.delivery), step):
                 by_period[at] = by_period.get(at, Decimal(0)) - sign * prior.quantity
     return tuple(
         PositionDelta(identity.org, identity.book, identity.market, at, delta)
@@ -342,11 +411,29 @@ def terms_delta(
     )
 
 
+def _periods(windows: tuple[Window, ...], step: dt.timedelta) -> Iterable[dt.datetime]:
+    for window in windows:
+        yield from delivery_periods(window.starts, window.ends, step)
+
+
+def span(windows: tuple[Window, ...]) -> tuple[dt.datetime, dt.datetime]:
+    """A delivery's first start and last end: what a screen shows in one
+    line and filters on."""
+    return windows[0].starts, windows[-1].ends
+
+
 def open_row(
-    capture: Capture, at: dt.datetime, tid: str, actor: str, *, minutes: int
+    capture: Capture,
+    at: dt.datetime,
+    tid: str,
+    actor: str,
+    *,
+    minutes: int,
+    windows_of: WindowsOf,
 ) -> tuple[BlotterRow, tuple[PositionDelta, ...]]:
     """A capture opens the trade's row on its first terms version."""
     identity, terms = capture.identity, capture.terms
+    first, last = span(windows_of(terms.org, terms.delivery))
     row = BlotterRow(
         org=identity.org,
         trade=identity.trade,
@@ -356,8 +443,8 @@ def open_row(
         direction=identity.direction,
         quantity=terms.quantity,
         price=terms.price,
-        delivery_start=terms.delivery_start,
-        delivery_end=terms.delivery_end,
+        delivery_start=first,
+        delivery_end=last,
         captured_at=at,
         transition_id=tid,
         actor=actor,
@@ -368,8 +455,9 @@ def open_row(
         terms_at=at,
         terms_transition_id=tid,
         terms_actor=actor,
+        delivery=terms.delivery,
     )
-    return row, terms_delta(identity, None, terms, minutes=minutes)
+    return row, terms_delta(identity, None, terms, minutes=minutes, windows_of=windows_of)
 
 
 def advance_row(
@@ -380,6 +468,7 @@ def advance_row(
     actor: str,
     *,
     minutes: int,
+    windows_of: WindowsOf,
 ) -> tuple[BlotterRow, tuple[PositionDelta, ...]]:
     """An amendment moves the row to the new version when that version's
     effective date is the latest the trade has seen; an earlier-dated
@@ -403,12 +492,14 @@ def advance_row(
         market=row.market,
         direction=row.direction,
     )
+    first, last = span(windows_of(new.org, new.delivery))
     advanced = replace(
         row,
         quantity=new.quantity,
         price=new.price,
-        delivery_start=new.delivery_start,
-        delivery_end=new.delivery_end,
+        delivery_start=first,
+        delivery_end=last,
+        delivery=new.delivery,
         terms_version=new.version,
         effective_from=new.effective_from,
         amendment_count=row.amendment_count + 1,
@@ -416,7 +507,7 @@ def advance_row(
         terms_transition_id=tid,
         terms_actor=actor,
     )
-    return advanced, terms_delta(identity, row.terms(), new, minutes=minutes)
+    return advanced, terms_delta(identity, row.terms(), new, minutes=minutes, windows_of=windows_of)
 
 
 def history_row(
@@ -425,8 +516,11 @@ def history_row(
     at: dt.datetime,
     tid: str,
     actor: str,
+    *,
+    windows_of: WindowsOf,
 ) -> tuple[object, ...]:
     """A `trade_terms_version` row in the table's column order."""
+    first, last = span(windows_of(terms.org, terms.delivery))
     return (
         terms.org,
         terms.trade,
@@ -434,12 +528,13 @@ def history_row(
         prior_version,
         terms.quantity,
         terms.price,
-        terms.delivery_start,
-        terms.delivery_end,
+        first,
+        last,
         terms.effective_from,
         at,
         tid,
         actor,
+        terms.delivery,
     )
 
 
@@ -463,17 +558,34 @@ def _apply(
         connection.execute(
             sa.insert(declared_market).values(**_values(declared_market, market_row(declared, tid)))
         )
+    for declared_delivery in fold.deliveries:
+        connection.execute(
+            sa.insert(delivery).values(**_values(delivery, declared_delivery.row(tid)))
+        )
+        connection.execute(
+            sa.insert(delivery_window),
+            [_values(delivery_window, row) for row in declared_delivery.window_rows(tid)],
+        )
+
+    def windows_of(org: str, named: str) -> tuple[Window, ...]:
+        return _windows(connection, org, named)
+
     for capture in fold.captures:
         identity = capture.identity
         minutes = _minutes(connection, identity.org, identity.market)
-        row, opened = open_row(capture, committed_at, tid, actor, minutes=minutes)
+        row, opened = open_row(
+            capture, committed_at, tid, actor, minutes=minutes, windows_of=windows_of
+        )
         connection.execute(
             sa.insert(blotter_trade).values(**_values(blotter_trade, row.as_tuple()))
         )
         connection.execute(
             sa.insert(trade_terms_version).values(
                 **_values(
-                    trade_terms_version, history_row(capture.terms, None, committed_at, tid, actor)
+                    trade_terms_version,
+                    history_row(
+                        capture.terms, None, committed_at, tid, actor, windows_of=windows_of
+                    ),
                 )
             )
         )
@@ -500,7 +612,7 @@ def _apply(
         standing = BlotterRow.from_mapping(current)
         minutes = _minutes(connection, standing.org, standing.market)
         advanced, moved = advance_row(
-            standing, amendment, committed_at, tid, actor, minutes=minutes
+            standing, amendment, committed_at, tid, actor, minutes=minutes, windows_of=windows_of
         )
         connection.execute(
             sa.update(blotter_trade)
@@ -511,7 +623,14 @@ def _apply(
             sa.insert(trade_terms_version).values(
                 **_values(
                     trade_terms_version,
-                    history_row(terms, amendment.prior_version, committed_at, tid, actor),
+                    history_row(
+                        terms,
+                        amendment.prior_version,
+                        committed_at,
+                        tid,
+                        actor,
+                        windows_of=windows_of,
+                    ),
                 )
             )
         )
@@ -578,6 +697,27 @@ def _minutes(connection: sa.Connection, org: str, name: str) -> int:
     if minutes is None:
         raise _undeclared(org, name)
     return int(minutes)
+
+
+def _windows(connection: sa.Connection, org: str, named: str) -> tuple[Window, ...]:
+    """A delivery's windows, as projected so far, in order."""
+    found = connection.execute(
+        sa.select(delivery_window.c.starts, delivery_window.c.ends)
+        .where(delivery_window.c.org == org, delivery_window.c.delivery == named)
+        .order_by(delivery_window.c.starts)
+    ).all()
+    if not found:
+        raise _no_delivery(org, named)
+    return tuple(
+        Window(starts.astimezone(dt.UTC), ends.astimezone(dt.UTC)) for starts, ends in found
+    )
+
+
+def _no_delivery(org: str, named: str) -> ProjectionError:
+    return ProjectionError(
+        f"terms naming delivery {named!r} of {org} arrived before the delivery was declared; "
+        "the ledger forbids this, so the projection is not of this ledger"
+    )
 
 
 def _values(table: sa.Table, row: tuple[object, ...]) -> dict[str, object]:
@@ -723,11 +863,17 @@ def replay(
     positions: dict[tuple[str, str, str, dt.datetime], tuple[Decimal, str]] = {}
     valuations: dict[tuple[str, str, str, str], tuple[object, ...]] = {}
     markets: dict[tuple[str, str], tuple[models.MarketClaim, str]] = {}
+    deliveries: dict[tuple[str, str], tuple[DeclaredDelivery, str]] = {}
 
     def minutes_of(org: str, name: str) -> int:
         if (org, name) not in markets:
             raise _undeclared(org, name)
         return int(markets[org, name][0].minutes)
+
+    def windows_of(org: str, named: str) -> tuple[Window, ...]:
+        if (org, named) not in deliveries:
+            raise _no_delivery(org, named)
+        return deliveries[org, named][0].windows
 
     cursor: tuple[object, ...] | None = None
     folded = 0
@@ -743,13 +889,18 @@ def replay(
         deltas: list[PositionDelta] = []
         for declared in fold.markets:
             markets[declared.org, declared.market] = (declared, tid)
+        for declared_delivery in fold.deliveries:
+            d = declared_delivery.declared
+            deliveries[d.org, d.delivery] = (declared_delivery, tid)
         for capture in fold.captures:
             identity = capture.identity
             minutes = minutes_of(identity.org, identity.market)
-            opened, moved = open_row(capture, at, tid, actor, minutes=minutes)
+            opened, moved = open_row(
+                capture, at, tid, actor, minutes=minutes, windows_of=windows_of
+            )
             blotter[opened.org, opened.trade] = opened
             history[opened.org, opened.trade, opened.terms_version] = history_row(
-                capture.terms, None, at, tid, actor
+                capture.terms, None, at, tid, actor, windows_of=windows_of
             )
             deltas.extend(moved)
         for amendment in fold.amendments:
@@ -761,10 +912,12 @@ def replay(
                     "the ledger forbids this, so the tail is not one ledger's"
                 )
             minutes = minutes_of(current.org, current.market)
-            advanced, moved = advance_row(current, amendment, at, tid, actor, minutes=minutes)
+            advanced, moved = advance_row(
+                current, amendment, at, tid, actor, minutes=minutes, windows_of=windows_of
+            )
             blotter[terms.org, terms.trade] = advanced
             history[terms.org, terms.trade, terms.version] = history_row(
-                terms, amendment.prior_version, at, tid, actor
+                terms, amendment.prior_version, at, tid, actor, windows_of=windows_of
             )
             deltas.extend(moved)
         with exact_sums():
@@ -802,6 +955,10 @@ def replay(
         "position_period": {(*key, net, tid) for key, (net, tid) in positions.items()},
         "trade_valuation": set(valuations.values()),
         "declared_market": {market_row(declared, tid) for declared, tid in markets.values()},
+        "delivery": {declared.row(tid) for declared, tid in deliveries.values()},
+        "delivery_window": {
+            row for declared, tid in deliveries.values() for row in declared.window_rows(tid)
+        },
         "projection_progress": {cursor} if cursor else set(),
     }
     return Replay(tables, folded)
@@ -828,6 +985,8 @@ def rebuild(client: GlasshouseClient, engine: sa.Engine) -> int:
             position_period,
             trade_valuation,
             declared_market,
+            delivery,
+            delivery_window,
             projection_progress,
         ):
             connection.execute(sa.delete(table))

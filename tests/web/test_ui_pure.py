@@ -19,6 +19,7 @@ from glasshouse.api.app import create_app
 from glasshouse.api.asof import parse_instant
 from glasshouse.web import STATIC_DIR
 from glasshouse.web.routes import DOWNLOAD_PIECE, _stream_then_discard
+from tests.imports.test_trades import new_deliveries
 from tests.support import fake_binary
 
 DEAD_DB = "postgresql://127.0.0.1:1/nowhere"
@@ -270,6 +271,7 @@ def _commit_three_rows(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, binary: Path
 ) -> httpx.Response:
     monkeypatch.setenv("GLASSHOUSE_MORPHOLOG_BIN", str(binary))
+    new_deliveries(monkeypatch)
     with TestClient(create_app()) as client:
         return client.post(
             "/ui/imports/commit",
@@ -297,12 +299,13 @@ def test_a_batch_that_stops_names_the_rows_in_each_state(
     assert "1 never attempted" in response.text
 
 
-def test_a_batch_refused_whole_says_nothing_was_committed(
+def test_a_batch_refused_whole_says_no_trade_was_recorded(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     # The binary's own statement, by published code, that it refused the
-    # batch before its first row. Only that statement earns "nothing was
-    # committed" on the page.
+    # batch before its first row. Only that statement earns "no trade was
+    # recorded" on the page; not "nothing", because the deliveries the
+    # rows name were declared in a batch of their own before it.
     refused = fake_binary(
         tmp_path,
         '{"status": "error", "code": "invalid_request", "error": "malformed batch"}\n',
@@ -312,7 +315,7 @@ def test_a_batch_refused_whole_says_nothing_was_committed(
     response = _commit_three_rows(tmp_path, monkeypatch, refused)
     assert response.status_code == 502
     assert "The import was refused whole" in response.text
-    assert "nothing was committed" in response.text
+    assert "no trade was recorded" in response.text
     assert "invalid_request" in response.text
 
 

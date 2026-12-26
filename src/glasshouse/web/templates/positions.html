@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import num, num_cell, choice, badge, empty_state %}
+{% from "_macros.html" import num, num_cell, choice, badge, empty_state, delivery_cell %}
 {% block title %}Positions - {{ org }} - Glasshouse{% endblock %}
 {% block content %}
 <div class="page-header">
@@ -112,8 +112,7 @@
           <th scope="col" class="numeric">Holding (MW)</th>
           <th scope="col" class="numeric">Limit price (per MWh)</th>
           <th scope="col">Currency</th>
-          <th scope="col">Delivery from (UTC)</th>
-          <th scope="col">Delivery to (UTC)</th>
+          <th scope="col">Delivery (UTC)</th>
           <th scope="col">Valid until (UTC)</th>
           <th scope="col">Placed by</th>
           <th scope="col">Approval</th>
@@ -129,8 +128,7 @@
           {{ num_cell(row.holding_mw) }}
           {{ num_cell(row.limit_price) }}
           <td>{{ row.currency }}</td>
-          <td>{{ row.delivery_start | utc }}</td>
-          <td>{{ row.delivery_end | utc }}</td>
+          {{ delivery_cell(org, row) }}
           <td>{{ row.valid_until | utc }}</td>
           <td>{{ row.proposer }}</td>
           <td>{% if row.approval == "approved" %}approved by {{ row.approved_by }}{% elif row.approval == "awaiting" %}{{ badge("quarantined", "awaiting approval") }}{% else %}not required{% endif %}</td>
