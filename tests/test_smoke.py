@@ -92,8 +92,9 @@ def test_readyz_bounds_a_commit_probe_that_hangs(
 ) -> None:
     # --version answers instantly; the governed read hangs. The client's
     # timeout turns that into a fast error verdict, not a stuck request.
+    # Ending a process that ignores the request to stop adds 2.5 s.
     two_faced = tmp_path / "morpholog"
-    two_faced.write_text('#!/bin/sh\nif [ "$1" = "--version" ]; then exit 0; fi\nsleep 5\n')
+    two_faced.write_text('#!/bin/sh\nif [ "$1" = "--version" ]; then exit 0; fi\nexec sleep 30\n')
     two_faced.chmod(0o755)
     monkeypatch.setenv("GLASSHOUSE_MORPHOLOG_BIN", str(two_faced))
     monkeypatch.setenv("GLASSHOUSE_MORPHOLOG_TIMEOUT_SECONDS", "0.2")
@@ -106,4 +107,4 @@ def test_readyz_bounds_a_commit_probe_that_hangs(
     assert response.status_code == 503
     assert response.json()["morpholog"] == "ok"
     assert response.json()["commit"] == "error"
-    assert elapsed < 3  # the probe was bounded, not the sleep
+    assert elapsed < 6  # the probe was bounded, not the sleep

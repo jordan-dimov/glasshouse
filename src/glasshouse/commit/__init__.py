@@ -7,8 +7,9 @@ against the live binary in the integration leg. The client returns
 ``Committed | Rejected`` as typed outcomes and raises ``MorphologError``
 on operational failure, so rejection-vs-failure confusion stays
 unrepresentable. `GlasshouseClient` adds a typed read of one predicate,
-now or as of a past moment. `one_moment` reads several facts together,
-as they stand now, through the generated SQL views.
+now or as of a past moment. `ResidentClient` is the same client for a
+process that makes many calls: it keeps Morpholog running between them.
+`one_moment` reads several facts together, as they stand now, through the generated SQL views.
 
 The one absolute rule of the codebase: writes to governed state only ever
 go through this package. No ORM writes, no raw SQL writes, no exceptions.
@@ -33,6 +34,7 @@ from glasshouse.commit.morpholog_client.adapter import (
     MorphologRequestError,
 )
 from glasshouse.commit.morpholog_client.envelopes import Committed, Rejected
+from glasshouse.commit.resident import ResidentClient
 from glasshouse.commit.views import (
     VIEWS_FILE,
     VIEWS_SCHEMA,
@@ -65,6 +67,7 @@ __all__ = [
     "NamedClaimModel",
     "Outcome",
     "Rejected",
+    "ResidentClient",
     "apply_views",
     "envelopes",
     "exact_decimal",

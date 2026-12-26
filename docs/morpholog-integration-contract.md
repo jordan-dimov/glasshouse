@@ -30,6 +30,7 @@ Every week the substrate canary runs the live suite against Morpholog's main bra
 | The generated views, read at one moment (`one_moment`) | What the screens, the API and the agents' tools show from the ledger as it stands now: limits, market currencies, mandates, and the facts the ledger works out (`InstructionStanding`, `UnansweredBreach`, `ValuationOnBusinessDate`, `ValuationGap`, `BusinessDayTotal`). |
 | `claims_named` | Single facts read before a proposal, such as a trade's terms. |
 | `audit_named` | The Audit screen and the agents' history. |
+| `session` | Morpholog kept running by a process that makes many calls: the web app, the agents' door and the seed (`ResidentClient`). Single commands start one process per call. |
 | `rejections` | The refusal log. It is an operational aid that can miss a refusal, never part of the record, and every answer says so. |
 | `audit_checkpoint`, `audit_export`, `audit_verify_pack`, `audit_verify` | Checkpoints, evidence packs and `glasshouse verify`. |
 | `audit receipt` | `glasshouse prove-totals`: proof of the business day's totals. |
@@ -43,6 +44,7 @@ Every week the substrate canary runs the live suite against Morpholog's main bra
 ## Working rules
 
 - **Use a generated method, not a hand-built command line.** The comparison tests cannot see a hand-built call, and every one we had broke when a name or a line of output changed. If one is unavoidable, pin its arguments in a test, ask upstream for the method, and delete the call when the method arrives. The product has one, `write_checkpoint`, which needs the exact bytes (readiness also asks the binary for its `--version`). Tests call the binary directly for `generate` and `inspect controls`.
+- **A kept process is asked whether it still fits before each use** (`commit/resident.py`). It checks the ledger's version only as it starts, so an old one would go on answering reads after a deploy had upgraded the ledger. `ping` checks again, in under a millisecond. One that fails is replaced before anything is sent, and nothing is ever sent twice. Measured on 26/12/2026 on a laptop, a process per call against a kept one: the demo seed 19.4 s and 2.9 s, recording a trade 191 ms and 37 ms, a dry run 169 ms and 26 ms, reading one fact 63 ms and 1 ms.
 - **Mark every override of a generated method with `@override`.** After a rename, mypy then reports it instead of leaving a method nobody calls.
 - **Report friction upstream. Do not work around it silently.** Every request needs a concrete Glasshouse case behind it.
 - **Morpholog never needs to understand power.** It sees names and rules.
@@ -148,7 +150,6 @@ For many organisations writing at once, use `scripts/classroom_load.py`. Twenty 
 | Closed deployments, `ActorKind`, `serve` | A database login for each service (#85) |
 | Acts signed by the person proposing them ([morpholog#417](https://github.com/jordan-dimov/morpholog/issues/417)) | Upstream, and real identities |
 | Intents and the outbox | Confirmations and other messages out ([#81](https://github.com/jordan-dimov/glasshouse/issues/81)) |
-| `session`: one running process instead of one per call | A measured need ([#53](https://github.com/jordan-dimov/glasshouse/issues/53)) |
 | `inspect guarantees` | The published rule book ([#86](https://github.com/jordan-dimov/glasshouse/issues/86)) |
 | `generate local-days` | Delivery by the day ([#138](https://github.com/jordan-dimov/glasshouse/issues/138)) |
 | Packs about one trade that prove nothing is missing ([morpholog#380](https://github.com/jordan-dimov/morpholog/issues/380)) | Upstream, for [#83](https://github.com/jordan-dimov/glasshouse/issues/83) |

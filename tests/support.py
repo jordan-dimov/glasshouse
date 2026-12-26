@@ -27,6 +27,7 @@ import datetime as dt
 import json
 import os
 import subprocess
+import sys
 from collections.abc import Callable
 from pathlib import Path
 from typing import Concatenate
@@ -43,6 +44,7 @@ from glasshouse.commit import (
     GlasshouseClient,
     Moment,
     Rejected,
+    ResidentClient,
     models,
     one_moment,
 )
@@ -112,12 +114,11 @@ def provision(database_url: str = DB) -> sa.Engine:
 def seeded_ledger(database_url: str = DB) -> tuple[GlasshouseClient, sa.Engine]:
     """A clean slate with the demo book on it, provisioned and seeded: what
     every module that tests against the seeded book starts from, said once.
-    Returns the client that wrote it and the engine, which the caller
-    disposes."""
+    Returns a client for it and the engine, which the caller disposes."""
     engine = provision(database_url)
-    client = GlasshouseClient(str(MODEL_FILE), database_url, binary=str(BINARY))
-    seed_demo(client, CurveStore(engine), engine)
-    return client, engine
+    with ResidentClient(str(MODEL_FILE), database_url, binary=str(BINARY)) as seeding:
+        seed_demo(seeding, CurveStore(engine), engine)
+    return GlasshouseClient(str(MODEL_FILE), database_url, binary=str(BINARY)), engine
 
 
 def now[**P, T](read: Callable[Concatenate[Moment, P], T], *args: P.args, **kwargs: P.kwargs) -> T:
@@ -204,14 +205,45 @@ def fake_binary(
     our constructor): with `stamps()` by default, so the check passes
     and the canned reply serves the call under test; `hash_report`
     substitutes another report to exercise the check itself. argv.txt
-    holds the LAST invocation, which is the call under test."""
+    holds the LAST invocation, which is the call under test.
+
+    `session` answers the resident protocol with the same canned reply,
+    each request numbered as the binary does it; a canned failure ends the
+    process, as an operational failure does."""
     script = tmp_path / "fake-morpholog"
+    ready = {
+        "status": "ready",
+        "protocol": 1,
+        "identity": "open",
+        "program": PROGRAM,
+        "model_hash": MODEL_HASH,
+        "morpholog_version": MORPHOLOG_VERSION,
+    }
+    (tmp_path / "session.py").write_text(
+        "import json, pathlib, sys\n"
+        f"here, ready = pathlib.Path({str(tmp_path)!r}), {json.dumps(ready)!r}\n"
+        "print(ready, flush=True)\n"
+        "for row, line in enumerate(sys.stdin, start=1):\n"
+        "    request = json.loads(line)\n"
+        "    if request['op'] == 'ping':\n"
+        "        print(ready, flush=True)\n"
+        "        continue\n"
+        "    (here / 'request.json').write_text(line)\n"
+        f"    if {exit_code}:\n"
+        "        sys.stderr.write((here / 'stderr.txt').read_text())\n"
+        f"        sys.exit({exit_code})\n"
+        "    answer = json.loads((here / 'stdout.txt').read_text())\n"
+        "    if isinstance(answer, dict):\n"
+        "        answer['row'] = row\n"
+        "    print(json.dumps(answer), flush=True)\n"
+    )
     (tmp_path / "stdout.txt").write_text(stdout)
     (tmp_path / "stderr.txt").write_text(stderr)
     (tmp_path / "hash.txt").write_text(json.dumps(stamps() if hash_report is None else hash_report))
     script.write_text(
         "#!/bin/sh\n"
         f'printf \'%s\\n\' "$@" > "{tmp_path}/argv.txt"\n'
+        f'if [ "$1" = session ]; then exec "{sys.executable}" "{tmp_path}/session.py"; fi\n'
         f'[ -t 0 ] || cat - > "{tmp_path}/stdin.txt"\n'
         f'if [ "$1" = hash ]; then cat "{tmp_path}/hash.txt"; exit 0; fi\n'
         f'cat "{tmp_path}/stdout.txt"\n'
