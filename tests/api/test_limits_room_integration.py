@@ -19,7 +19,6 @@ from glasshouse.api import instructions, limits, queries
 from glasshouse.api.app import create_app
 from glasshouse.commit import GlasshouseClient, Moment, envelopes, models
 from glasshouse.commit.morpholog_client import values
-from glasshouse.compute.deliveries import Window, delivery_id
 from glasshouse.projections import accumulate, catch_up
 from glasshouse.seed import ORG
 from tests.support import BINARY, DB, committed, needs_live_stack, now, seeded_ledger, window
@@ -65,22 +64,6 @@ def place(
         ),
         "alice",
     )
-
-
-def declared(client: GlasshouseClient, market: str, starts: dt.datetime, ends: dt.datetime) -> str:
-    """A delivery of one window, declared if it is not yet, so that
-    asking about a trade on it is one act's question: the ledger answers
-    a declaration and a trade together only from morpholog#1028."""
-    named = delivery_id(ORG, market, (Window(starts, ends),))
-    if not client.read(models.DeliveryClaim, where={"org": ORG, "delivery": named}):
-        committed(
-            client,
-            models.DeclareWindowRequest(
-                org=ORG, delivery=named, market=market, starts=starts, ends=ends
-            ),
-            "alice",
-        )
-    return named
 
 
 def room(book: str, hour: int) -> limits.LimitLine:
@@ -197,10 +180,10 @@ def test_the_ledger_admits_exactly_the_room_shown(
             version="ASK/v1",
             quantity=mw,
             price=Decimal("80"),
-            delivery=declared(client, "de-power", DAY + hour * HOUR, DAY + (hour + 1) * HOUR),
+            delivery=window(DAY + hour * HOUR, DAY + (hour + 1) * HOUR),
             trade_date=TODAY,
         )
-        answer = client.explain(asked.TRANSFORMATION, "alice", asked.to_args_named())
+        answer = submission.explain(client, asked.TRANSFORMATION, "alice", asked.to_args_named())
         if not answer.admissible:
             assert "position_within_limit" in str(answer)
         return answer.admissible

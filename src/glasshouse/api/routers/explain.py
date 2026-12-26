@@ -100,10 +100,10 @@ def flatten_rejection(rejection: object) -> Rejection | None:
 
 def refusal_of(refused: envelopes.Rejected) -> Rejection | None:
     """The refusal as the ledger stated it, from the refused act's own
-    fields, for when no explanation could be asked for: a trade refused
-    beside the declaration of its delivery, which the ledger cannot yet
-    explain (morpholog#1028). A named gate reports the parameters it
-    reads; an invariant does not."""
+    fields, for when it came with no explanation: a trade refused beside
+    the declaration of its delivery. Asking for one afterwards would read
+    a later moment. A named gate reports the parameters it reads; an
+    invariant does not."""
     if refused.explanation is not None:
         return flatten_rejection(refused.explanation.rejection)
     if refused.rule is None:
@@ -136,11 +136,6 @@ def refusal_of(refused: envelopes.Rejected) -> Rejection | None:
             "description": "The rules engine could not evaluate the question (an unknown act, "
             "arguments it cannot read, or it is unreachable).",
         },
-        409: {
-            "model": Problem,
-            "description": "The delivery is not on the record yet, and a trade on a new delivery "
-            "cannot be explained until the ledger explains several acts together.",
-        },
         422: {"model": Problem, "description": "The delivery could not be read."},
     },
 )
@@ -153,8 +148,6 @@ def explain(
         result = submission.explain(client, body.transformation, actor, body.args)
     except UnreadableError as malformed:
         raise HTTPException(status_code=422, detail=str(malformed)) from malformed
-    except submission.UnanswerableError as unanswerable:
-        raise HTTPException(status_code=409, detail=str(unanswerable)) from unanswerable
     except MorphologError as exc:
         # The binary failed or refused the request operationally (a bad
         # transformation name, a codec error, a dead database): an upstream

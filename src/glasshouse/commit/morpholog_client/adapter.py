@@ -938,6 +938,18 @@ class Morpholog:
             )
         )
 
+    def explain_acts(self, acts: list[dict[str, object]]) -> envelopes.ExplainedActs:
+        """``transact``'s acts explained as one decision (``explain
+        --acts -``): each act against the state the acts before it would
+        leave, all at one decision time, ending at the first that is not
+        admissible. Nothing is recorded. It is the kernel's verdict over
+        the sequence, not a promise that ``transact`` commits."""
+        ndjson = "".join(json.dumps(act) + "\n" for act in acts)
+        args = ["explain", self.file, "--acts", "-", "--json", "--database-url", self.database_url]
+        proc = self._run(args, stdin=ndjson, timeout=self.timeout)
+        payload = json.loads(self._decided(proc, args))
+        return envelopes.ExplainedActs.answering(payload, len(acts))
+
     # ------------------------------------------------------------
     # Reading governed state back.
     # ------------------------------------------------------------
@@ -1229,6 +1241,20 @@ class Morpholog:
         if trusted_tsa_file is not None:
             args.extend(["--trusted-tsa-file", str(trusted_tsa_file)])
         return envelopes.VerifyReport.from_json(self._json(*args))
+
+    def inspect_checkpoints(
+        self, *, trusted_tsa_file: str | None = None
+    ) -> envelopes.CheckpointsRead:
+        """The head, every checkpoint as stored, and their witnesses judged
+        against ``trusted_tsa_file`` as ``audit_verify`` judges them,
+        without replaying the log. The head is the stable prefix a
+        checkpoint taken now would cover, and the rows committed past it.
+        A verified witness says its checkpoint existed by then; only
+        ``audit_verify`` proves the log still agrees."""
+        args = ["inspect", "checkpoints", "--database-url", self.database_url]
+        if trusted_tsa_file is not None:
+            args.extend(["--trusted-tsa-file", str(trusted_tsa_file)])
+        return envelopes.CheckpointsRead.from_json(self._json(*args))
 
     def audit_checkpoint(
         self,

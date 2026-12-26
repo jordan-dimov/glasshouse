@@ -1152,6 +1152,41 @@ class Explanation:
 
 
 @dataclass(frozen=True)
+class ExplainedActs:
+    """Several acts explained as one decision: one explanation per act,
+    in order, ending at the first that is not admissible."""
+
+    acts: list[Explanation]
+
+    @property
+    def admissible(self) -> bool:
+        return all(act.admissible for act in self.acts)
+
+    @classmethod
+    def from_json(cls, payload: object) -> ExplainedActs:
+        data = _strict("explained_acts", payload, {"acts"}, optional={"row"})
+        # Through the session, the request row rides beside the acts.
+        data.optional_integer("row", minimum=1)
+        return cls(acts=data.array("acts", Explanation.from_json, non_empty=True))
+
+    @classmethod
+    def answering(cls, payload: object, requested: int) -> ExplainedActs:
+        """The explanations of ``requested`` acts: one per act up to the
+        first that is not admissible, and none after it. An answer that
+        stops early on an admissible act, or runs past the acts sent, is a
+        broken contract, never a verdict: read as one, a lost act would
+        look admitted."""
+        explained = cls.from_json(payload)
+        *before, last = explained.acts
+        if not all(act.admissible for act in before):
+            raise EnvelopeError("explained_acts: an explanation follows an act that is not admissible")
+        count = len(explained.acts)
+        if count > requested or (count < requested and last.admissible):
+            raise EnvelopeError(f"explained_acts: {count} explanations for {requested} acts")
+        return explained
+
+
+@dataclass(frozen=True)
 class SessionReady:
     """The first and only unprompted line a ``morpholog session``
     emits. ``model_hash`` is the canonical rules-identity hash the
@@ -1472,6 +1507,7 @@ class OutboxRow:
     compensation_transition_id: str | None
     locked_by: str | None
     lock_expires_at: datetime | None
+    lease_count: int
 
     @classmethod
     def from_json(cls, payload: object) -> OutboxRow:
@@ -1495,6 +1531,7 @@ class OutboxRow:
                 "compensation_transition_id",
                 "locked_by",
                 "lock_expires_at",
+                "lease_count",
             },
         )
         return cls(
@@ -1514,6 +1551,7 @@ class OutboxRow:
             compensation_transition_id=data.nullable_text("compensation_transition_id"),
             locked_by=data.nullable_text("locked_by"),
             lock_expires_at=data.nullable_timestamp("lock_expires_at"),
+            lease_count=data.integer("lease_count", minimum=0),
         )
 
 
@@ -3699,6 +3737,50 @@ class WitnessesReport:
 
 
 @dataclass(frozen=True)
+class AuditHead:
+    """The committed log as a checkpoint taken now would see it:
+    ``tree_size`` is the stable prefix it would cover, and
+    ``beyond_prefix`` the committed rows beyond the watermark observed
+    during this read. They may be waiting for an earlier writer to finish,
+    or may have committed since the watermark was read."""
+
+    tree_size: int
+    beyond_prefix: int
+
+    @classmethod
+    def from_json(cls, payload: object) -> AuditHead:
+        data = _strict("audit head", payload, {"tree_size", "beyond_prefix"})
+        return cls(
+            tree_size=data.integer("tree_size", minimum=0),
+            beyond_prefix=data.integer("beyond_prefix", minimum=0),
+        )
+
+
+@dataclass(frozen=True)
+class CheckpointsRead:
+    """`inspect checkpoints`: the head, every checkpoint as stored, and
+    their witnesses judged as ``audit verify`` judges them (``None`` when
+    no checkpoint has one). A verified witness says the checkpoint existed
+    by its time, not that the log still agrees with it; nothing here is
+    proved, the tree and the signatures included."""
+
+    head: AuditHead
+    checkpoints: list[Checkpoint]
+    witnesses: WitnessesReport | None = None
+
+    @classmethod
+    def from_json(cls, payload: object) -> CheckpointsRead:
+        data = _strict(
+            "checkpoints read", payload, {"head", "checkpoints"}, optional={"witnesses"}
+        )
+        return cls(
+            head=data.nested("head", AuditHead.from_json),
+            checkpoints=data.array("checkpoints", Checkpoint.from_json),
+            witnesses=data.optional_nested("witnesses", WitnessesReport.from_json),
+        )
+
+
+@dataclass(frozen=True)
 class RoleRebinding:
     """A login-role name seen under a new OID: the role was dropped and
     created again. The transitions are the last and first observed in the
@@ -4910,7 +4992,13 @@ class ViewDescription:
     view may have none. A ``history`` view holds the operations the audit
     log records on the predicate, and its identity is the operation's
     place in the log; ``lookups`` names a function per declared key that
-    returns one entity's rows of it."""
+    returns one entity's rows of it.
+
+    A field is ``None`` where the stored value is not of its declared kind
+    and unit, and ``_morpholog_shape_matches`` is false on that row. SQL's
+    ``SUM`` passes over it, so a total is complete only where
+    ``bool_and(_morpholog_shape_matches)`` is true. A live derived view has
+    ``_morpholog_error`` for this instead."""
 
     predicate: str
     view: str

@@ -64,10 +64,8 @@ def provisioned(cli_binary: None) -> None:
         ),
         (models.GrantCaptureAuthorityRequest(principal="alice", org=ORG, book=BOOK), "bootstrap"),
         (models.GrantCurveAuthorityRequest(principal="carol", org=ORG, market=MARKET), "bootstrap"),
-        # The first of July is on the record already, so asking about a
-        # trade on it is one act's question (the ledger answers a
-        # declaration and a trade together only from morpholog#1028). The
-        # second of July is new, and is declared by the import itself.
+        # The first of July is on the record already. The second is new,
+        # and is declared by the import itself.
         (
             models.DeclareWindowRequest(
                 org=ORG,
@@ -141,6 +139,36 @@ def test_preview_as_an_ungranted_actor_refuses_everything_and_commits_nothing(
 
     client = GlasshouseClient(str(MODEL_FILE), DB)
     assert all(row.trade != "T-3" for row in client.read(models.TradeCapturedClaim))
+
+
+def test_a_preview_asks_about_a_row_on_a_new_delivery_and_declares_nothing(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # The declaration and the trade are asked about as one, so a row whose
+    # delivery nobody has declared is answered like any other: here one
+    # that would be recorded and one the trade's own rule refuses.
+    header, *_ = TRADES.splitlines()
+    row = "{book},{trade},2026-06-10,nordkraft,de-power,{side},1,80,{start},{end}"
+    day = {"start": "2026-07-09T00:00:00Z", "end": "2026-07-10T00:00:00Z"}
+    csv_file = tmp_path / "new-delivery.csv"
+    csv_file.write_text(
+        "\n".join(
+            [
+                header,
+                row.format(book=BOOK, trade="T-NEW", side="buy", **day),
+                row.format(book=BOOK, trade="T-BAD", side="hold", **day),
+            ]
+        )
+    )
+    client = GlasshouseClient(str(MODEL_FILE), DB)
+    before = client.read(models.DeliveryClaim)
+    out = _run(
+        ["import-trades", str(csv_file), "--org", ORG, "--actor", "alice", "--preview"], capsys
+    )
+    assert "1 admissible" in out
+    assert "1 refused" in out
+    assert "direction_is_buy_or_sell" in out
+    assert client.read(models.DeliveryClaim) == before
 
 
 def test_curves_preview_dry_runs_registration(

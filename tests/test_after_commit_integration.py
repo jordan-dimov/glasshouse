@@ -198,6 +198,12 @@ class LosesTheAnswer(GlasshouseClient):
         super().propose(*args, **kwargs)
         raise self.lost
 
+    @override
+    def transact(self, *args: Any, **kwargs: Any) -> Any:
+        # How a trade is sent when it is the first to name its delivery.
+        super().transact(*args, **kwargs)
+        raise self.lost
+
 
 @pytest.mark.parametrize(
     "lost",

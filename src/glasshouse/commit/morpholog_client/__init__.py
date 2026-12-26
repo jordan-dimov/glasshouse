@@ -15,12 +15,12 @@ if sys.version_info < (3, 12):
     )
 
 PROGRAM = "glasshouse"
-MODEL_HASH = "sha256:0f01a1b0d33af6c103876203c03861ab9042235ea511abc536a1c18a325b6dfe"
-MORPHOLOG_VERSION = "0.0.23"
+MODEL_HASH = "sha256:409aa712f2be47c0e29881fbe899442924f7b3562a5d5c7f16f9b570edcc2fe4"
+MORPHOLOG_VERSION = "0.0.24"
 PYTHON_FLOOR = (3, 12)
 
 from . import envelopes, models, values  # noqa: E402
-from .values import digest  # noqa: E402
+from .values import digest, digest_set  # noqa: E402
 from .adapter import (  # noqa: E402
     Morpholog,
     MorphologBatchIncomplete,
@@ -117,6 +117,7 @@ __all__ = [
     "open_session",
     "connect_service",
     "digest",
+    "digest_set",
     "envelopes",
     "models",
     "values",

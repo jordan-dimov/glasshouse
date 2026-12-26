@@ -372,8 +372,6 @@ def _tools(desk: Callable[[], Desk], offer: Offer) -> Iterator[Tool]:
             result = submission.explain(at.client, offer.act, at.actor, arguments_for(at, given))
         except UnreadableError as malformed:
             raise ToolError(f"{offer.name} could not be read: {malformed}") from malformed
-        except submission.UnanswerableError as unanswerable:
-            raise ToolError(str(unanswerable)) from unanswerable
         return WouldBe(
             admissible=result.admissible,
             actor=at.actor,

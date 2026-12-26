@@ -464,14 +464,9 @@ def _open(client: GlasshouseClient, book: str) -> list[Held]:
 
 
 def _verdict(client: GlasshouseClient, request: Request) -> str:
-    """The gates' answer for the act alone. Its delivery is declared
-    first when it is new: a declaration changes no book, and the ledger
-    explains one act at a time until morpholog#1028."""
-    planned = submission.plan(client, request.TRANSFORMATION, request.to_args_named())
-    *declaration, (name, args) = planned.acts
-    for declared, declared_args in declaration:
-        assert isinstance(client.propose(declared, "t", declared_args), Committed)
-    answer = client.explain(name, "t", args)
+    """The gates' answer, for the act and the declaration of its
+    delivery when that is new."""
+    answer = submission.explain(client, request.TRANSFORMATION, "t", request.to_args_named())
     return "admissible" if answer.admissible else str(answer.rejection.rule)  # type: ignore[union-attr]
 
 

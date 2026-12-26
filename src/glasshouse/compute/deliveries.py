@@ -16,8 +16,6 @@ Pure: no database, no binary.
 from __future__ import annotations
 
 import datetime as dt
-import hashlib
-import json
 from collections.abc import Iterable
 from typing import NamedTuple
 
@@ -63,31 +61,12 @@ def delivery_id(org: str, market: str, windows: tuple[Window, ...]) -> str:
     """The id the rules hold this delivery to: the digest of what it is.
     `windows` must be canonical. The organisation is part of it, so two
     organisations that trade the same product never share one. Several
-    windows are committed to as a set (morpholog#1027's `digest_set`), so
-    the order they are sent in cannot make a second delivery of them."""
+    windows are committed to as a set, so the order they are sent in
+    cannot make a second delivery of them."""
     if len(windows) == 1:
         (only,) = windows
         return values.digest(ONE_WINDOW, org, market, only.starts, only.ends)
-    return values.digest(SEVERAL_WINDOWS, org, market, _digest_set(windows))
-
-
-def _digest_set(rows: tuple[Window, ...]) -> str:
-    """PROVISIONAL stand-in for the client's `digest_set(...)`
-    (morpholog#1027, not yet released): each row's key in declared order,
-    the keys sorted by the bytes of their text and committed to under the
-    tag "set". The bytes are a guess until the release's golden vectors;
-    this goes the day the client has `digest_set`, and the rule file
-    checks the id from then on."""
-
-    def text(key: object) -> str:
-        return json.dumps(key, separators=(", ", ": "), ensure_ascii=False)
-
-    def key(value: object) -> object:
-        return values._value_key(value)  # noqa: SLF001 - the client's own encoding, morpholog#1027
-
-    row_keys = {text(k): k for k in (["collection", [key(s), key(e)]] for s, e in rows)}
-    keys = ["set", [row_keys[t] for t in sorted(row_keys, key=str.encode)]]
-    return "sha256:" + hashlib.sha256(text(keys).encode("utf-8")).hexdigest()
+    return values.digest(SEVERAL_WINDOWS, org, market, values.digest_set(windows))
 
 
 def read_window(text: str) -> Window:

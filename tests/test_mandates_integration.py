@@ -429,10 +429,9 @@ def test_people_give_approve_and_suspend_over_mcp_and_the_agent_sees_it(
         "price": "90",
         "delivery": window(WINTER + dt.timedelta(hours=50), WINTER + dt.timedelta(hours=51)),
     }
+    # Asked first, on a delivery nobody has declared, then proposed.
+    assert _tool(algo, "explain_trade_under_mandate", sell)["admissible"]
     assert _tool(algo, "trade_under_mandate", sell)["accepted"]
-    # Asked about on a delivery now on the record: a dry run that would
-    # declare one waits for morpholog#1028.
-    assert _tool(algo, "explain_trade_under_mandate", sell | {"trade": "MCP-2"})["admissible"]
     (mine,) = [
         m for m in _tool(algo, "list_mandates", {"mine_only": True}) if m["mandate"] == "M-MCP"
     ]

@@ -106,8 +106,8 @@ def ledger() -> GlasshouseClient:
 def _refusal(outcome: object) -> Rejected:
     """A refusal by a named rule. Its figures and witness are the
     ledger's own, carried by the refusal whether or not its delivery was
-    declared in the same submission (a refusal of an act on a new
-    delivery has no explanation until morpholog#1028)."""
+    declared in the same submission (a refusal of an act sent with a
+    declaration has no explanation)."""
     assert isinstance(outcome, Rejected), outcome
     assert outcome.rule is not None, outcome
     return outcome

@@ -835,16 +835,15 @@ transformation set_position_limit(org, book, cap):
 -- the description people know it by. Each window must be whole periods
 -- of the market, and the whole must fit in a year. One window has its
 -- own acts below, so that one window always has the same id.
+-- The id is the digest of the windows as a set, so no id can stand for
+-- another delivery, and the order they are sent in makes no second one.
 -- Declaring one that is already there changes nothing: its id is its
 -- content, so it is the delivery asked for.
--- morpholog#1027: the id is to be held to its content here as it is for
--- one window, `delivery = digest(#delivery_v1, org, market,
--- digest_set(windows))`, the windows as a set so that their order makes
--- no second delivery. Until a release has it this file is not released.
 transformation declare_delivery(org, delivery, market, first, last, description, windows: Collection(starts: Timestamp, ends: Timestamp)):
     require may_declare_delivery: MayDeclareDelivery(actor, org, market)
     require actor_is_not_an_agent: not AgentActor(org: org, agent: actor)
     bind market_is_declared: Market(org: org, market: market, minutes: minutes, ..)
+    require delivery_is_its_content: delivery = digest(#delivery_v1, org, market, digest_set(windows))
     require delivery_is_at_most_a_year: last - first no_longer_than duration(PT8784H)
     if not Delivery(org: org, delivery: delivery, ..):
         admit Delivery(org, delivery, market, first, last, actor)

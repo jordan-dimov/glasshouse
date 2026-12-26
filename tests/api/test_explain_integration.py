@@ -56,9 +56,7 @@ def _capture_args(actor_trade: str, hours: int = 3) -> dict[str, object]:
 
 @pytest.fixture(scope="module")
 def granted() -> None:
-    """Alice may capture; bob may not - the difference the gate tests.
-    The delivery the questions name is on the record already, so each is
-    one act's question."""
+    """Alice may capture; bob may not - the difference the gate tests."""
     engine = provision()
     engine.dispose()
     client = GlasshouseClient(str(MODEL_FILE), DB, binary=str(BINARY))
@@ -108,13 +106,12 @@ def test_unauthorised_capture_names_the_missing_claim(api: TestClient) -> None:
     assert "MayCaptureTrade" in predicates
 
 
-def test_a_trade_on_a_new_delivery_cannot_be_asked_about_yet_and_declares_nothing(
+def test_a_trade_on_a_new_delivery_can_be_asked_about_and_declares_nothing(
     api: TestClient,
 ) -> None:
     # Whether a trade on a delivery nobody has declared would be accepted
-    # is a question about two acts, the declaration and the trade, which
-    # the ledger answers one act at a time until morpholog#1028. Until
-    # then the answer says so, and asking leaves no declaration behind.
+    # is a question about two acts, the declaration and the trade, asked
+    # as one. Asking leaves no declaration behind.
     client = GlasshouseClient(str(MODEL_FILE), DB, binary=str(BINARY))
     before = client.read(models.DeliveryClaim, where={"org": ORG})
     with api as web:
@@ -123,6 +120,6 @@ def test_a_trade_on_a_new_delivery_cannot_be_asked_about_yet_and_declares_nothin
             json={"transformation": "capture_trade", "args": _capture_args("T-C", hours=5)},
             headers={"X-Actor": "alice"},
         )
-    assert response.status_code == 409
-    assert "morpholog#1028" in response.json()["detail"]
+    assert response.status_code == 200
+    assert response.json() == {"admissible": True, "rejection": None}
     assert client.read(models.DeliveryClaim, where={"org": ORG}) == before

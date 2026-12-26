@@ -16,7 +16,6 @@ delivery at once both succeed on one declaration, and a delivery is
 never shared across organisations.
 """
 
-import contextlib
 import datetime as dt
 import threading
 from collections import defaultdict
@@ -30,7 +29,6 @@ from typer.testing import CliRunner
 
 from glasshouse import cli
 from glasshouse.acts import UnreadableError, submission
-from glasshouse.acts.submission import UnanswerableError
 from glasshouse.api import delivered, fills
 from glasshouse.api.instructions import list_instructions
 from glasshouse.commit import (
@@ -512,8 +510,7 @@ def test_asking_whether_a_trade_would_be_accepted_declares_nothing(
 ) -> None:
     before = len(deliveries(ledger))
     for delivery in (ASKED["delivery"], "peak 2027-05"):
-        with contextlib.suppress(UnanswerableError):  # morpholog#1028, below
-            submission.explain(ledger, "capture_trade", "desk", ASKED | {"delivery": delivery})
+        submission.explain(ledger, "capture_trade", "desk", ASKED | {"delivery": delivery})
     assert len(deliveries(ledger)) == before
 
 
@@ -526,11 +523,6 @@ def test_a_trade_on_a_delivery_on_the_record_can_be_asked_about(
     assert explanation.admissible
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=UnanswerableError,
-    reason="a trade on a new delivery can be asked about once a release has morpholog#1028",
-)
 @pytest.mark.parametrize("delivery", [ASKED["delivery"], "peak 2027-05"])
 def test_a_trade_on_a_new_delivery_can_be_asked_about(
     ledger: GlasshouseClient, delivery: str
@@ -601,10 +593,6 @@ def test_a_window_declared_under_another_id_is_refused(ledger: GlasshouseClient)
     assert outcome.rule == "delivery_is_its_content"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="the ledger holds several windows to their id once a release has morpholog#1027",
-)
 def test_several_windows_declared_under_another_id_are_refused(ledger: GlasshouseClient) -> None:
     windows = canonical(work_out("eex_germany", "peak", "2027-08").windows)
     forged = delivery_id(ORG, "de-power", windows[1:])
@@ -625,6 +613,7 @@ def test_several_windows_declared_under_another_id_are_refused(ledger: Glasshous
         },
     )
     assert isinstance(outcome, Rejected)
+    assert outcome.rule == "delivery_is_its_content"
 
 
 def _declare_directly(

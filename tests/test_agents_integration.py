@@ -19,10 +19,8 @@ from fastapi.testclient import TestClient
 from mcp import Client, StdioServerParameters
 from mcp.types import CallToolResult
 
-from glasshouse.acts import submission
 from glasshouse.agents import Desk, build_server
 from glasshouse.api.app import create_app
-from glasshouse.commit import Committed
 from glasshouse.compute.store import engine_url
 from glasshouse.seed import AGENT, ALGO, ALGO_MANDATE, ALGO_MODEL, ORG
 from tests.support import BINARY, DB, needs_live_stack, seeded_ledger
@@ -62,14 +60,6 @@ def desk() -> Any:
     the tests below read one story, each from its own trades."""
     client, engine = seeded_ledger()
     engine.dispose()
-    # The window the tests trade in is on the record before any of them
-    # runs, so asking about a trade in it never depends on which test
-    # booked there first (a new delivery cannot be asked about until
-    # morpholog#1028).
-    noon = trade("")["delivery"]
-    _, declaring = submission.declaration(client, org=ORG, market="de-power", written=noon)
-    if declaring is not None:
-        assert isinstance(client.propose(declaring[0], "demo", declaring[1]), Committed)
     reads = sa.create_engine(engine_url(DB))
     yield Desk(client=client, engine=reads, actor=ALGO, org=ORG, model=ALGO_MODEL)
     reads.dispose()

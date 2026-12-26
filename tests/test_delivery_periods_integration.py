@@ -24,7 +24,6 @@ from glasshouse.commit import MODEL_FILE, GlasshouseClient, models, values
 from glasshouse.commit.morpholog_client.envelopes import AtomicCommitted, GateRejection
 from glasshouse.commit.views import apply_views
 from glasshouse.compute.curves import PriceCurve
-from glasshouse.compute.deliveries import Window, delivery_id
 from glasshouse.compute.marking import (
     MarkingError,
     amend_and_remark,
@@ -173,19 +172,8 @@ def test_a_trade_is_whole_delivery_periods_of_its_market(
     ledger: GlasshouseClient, market: str, start: str, end: str, fits: bool
 ) -> None:
     # A window that does not fit is refused at its declaration, which the
-    # doors send with the trade. One that fits is declared, and the trade
-    # on it is then asked about: a dry run of both acts together waits for
-    # morpholog#1028.
+    # doors send, and ask about, together with the trade.
     request = capture(f"W-{market}-{start}-{end}", market, "buy", "1", at(start), at(end))
-    if fits:
-        declared = models.DeclareWindowRequest(
-            org=ORG,
-            delivery=delivery_id(ORG, market, (Window(at(start), at(end)),)),
-            market=market,
-            starts=at(start),
-            ends=at(end),
-        )
-        committed(ledger, declared, "desk")
     answer = submission.explain(ledger, request.TRANSFORMATION, "desk", request.to_args_named())
     assert answer.admissible is fits
     if not fits:
@@ -566,9 +554,8 @@ def test_the_agents_tools_trade_in_half_and_quarter_hours(
         rest = {"counterparty": "albion-power", "price": "75", "trade_date": "2026-06-30"}
         return order(*window) | rest | {"trade": name}
 
-    # Asked and then proposed, off a period and on one, in each market. A
-    # trade on a window not yet declared is asked about once it is: asking
-    # about both acts together waits for morpholog#1028.
+    # Asked and then proposed, off a period and on one, in each market, on
+    # a window nobody has declared.
     for market, minutes in MARKETS.items():
         name, end = f"D-{minutes}", at("12:00") + dt.timedelta(minutes=minutes)
         on = trade(name, market, "2", "12:00", f"{end:%H:%M}")
@@ -577,8 +564,8 @@ def test_the_agents_tools_trade_in_half_and_quarter_hours(
         assert (asked["admissible"], refusal["accepted"]) == (False, False)
         assert asked["refusal"]["rule"] == "window_is_whole_periods"
         assert refusal["refusal"]["rule"] == "window_is_whole_periods"
+        assert tool("explain_trade", **on)["admissible"]
         assert tool("propose_trade", **on)["accepted"]
-        assert tool("explain_trade", **(on | {"trade": f"{name}-again"}))["admissible"]
 
     # 6 MW stand in the first quarter, 4 in the second, 2 until 13:00.
     over = tool("propose_trade", **trade("D-X", "de-quarters", "7", "12:15", "12:45"))
@@ -597,16 +584,6 @@ def test_the_agents_tools_trade_in_half_and_quarter_hours(
     assert tool("place_instruction", **placed)["accepted"]
     held = tool("explain_trade", **trade("D-Y", "de-quarters", "1", "12:30", "12:45"))
     assert held["refusal"]["rule"] == "position_within_limit"
-    # 12:45-13:00 is declared first, so the trade on it can be asked about.
-    last = Window(at("12:45"), at("13:00"))
-    declared = models.DeclareWindowRequest(
-        org=ORG,
-        delivery=delivery_id(ORG, "de-quarters", (last,)),
-        market="de-quarters",
-        starts=last.starts,
-        ends=last.ends,
-    )
-    committed(ledger, declared, "desk")
     assert tool("explain_trade", **trade("D-Z", "de-quarters", "1", "12:45", "13:00"))["admissible"]
 
     shown = {

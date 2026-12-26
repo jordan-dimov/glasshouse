@@ -363,9 +363,6 @@ def preview_trades(client: GlasshouseClient, text: str, *, org: str, actor: str)
         except UnreadableError as unreadable:
             outcomes.append((line, RowOutcome(f"line {line}", QUARANTINED, str(unreadable))))
             continue
-        except submission.UnanswerableError as unanswerable:
-            outcomes.append((line, RowOutcome(f"line {line}", ERROR, str(unanswerable))))
-            continue
         if explanation.admissible:
             outcomes.append((line, RowOutcome(f"line {line}", ADMISSIBLE, "would commit")))
         else:

@@ -592,9 +592,6 @@ def imports_preview(
 # for a half-hour in the British market (so in pounds), and one has a quantity
 # that is not a number. Previewing it shows an acceptance, a refusal by
 # a rule and a row set aside, which is the whole idea of the screen.
-# Its rows name deliveries the demo seed has declared (T-005's and
-# G-002's), so a preview can answer for them: a trade on a delivery not
-# yet on the record can be asked about once morpholog#1028 is released.
 SAMPLE_TRADES = (
     "book,trade,trade_date,counterparty,market,direction,quantity,price,"
     "delivery_start,delivery_end\n"

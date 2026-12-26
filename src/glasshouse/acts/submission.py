@@ -50,12 +50,6 @@ DECLARES = frozenset({"declare_window", "declare_window_under_mandate", "declare
 type Act = tuple[str, dict[str, object]]
 
 
-class UnanswerableError(ValueError):
-    """Whether these acts would be accepted cannot be asked yet: the
-    delivery is not on the record, and the ledger answers that question
-    for one act at a time until morpholog#1028."""
-
-
 @dataclass(frozen=True)
 class Plan:
     """What it takes to do what an act asks: the acts, in order, and the
@@ -176,9 +170,16 @@ def explain(
     client: GlasshouseClient, act: str, actor: str, args: Mapping[str, object]
 ) -> envelopes.Explanation:
     """Would `act` be accepted now, with whatever declaration it needs?
-    Nothing is recorded, a declaration included."""
+    The declaration and the act are asked about as one decision, as they
+    would be sent, and the answer is the act's own unless the declaration
+    would be refused. Nothing is recorded, a declaration included."""
     acts = acts_for(client, act, args)
-    return _explain_all(client, actor, acts)
+    if len(acts) == 1:
+        return client.explain(act, actor, acts[0][1])
+    # One explanation an act, ending with the first that is refused.
+    return client.explain_acts(
+        [{"transformation": name, "actor": actor, "args_named": named} for name, named in acts]
+    ).acts[-1]
 
 
 @dataclass(frozen=True)
@@ -244,23 +245,6 @@ def declare_all(
         for receipt in receipts
         if not isinstance(receipt.outcome, Committed)
     }
-
-
-def _explain_all(
-    client: GlasshouseClient, actor: str, acts: Sequence[Act]
-) -> envelopes.Explanation:
-    """The one place several acts are explained together (morpholog#1028)."""
-    if len(acts) == 1:
-        ((name, named),) = acts
-        return client.explain(name, actor, named)
-    declared = client.explain(acts[0][0], actor, acts[0][1])
-    if not declared.admissible:
-        return declared
-    raise UnanswerableError(
-        "this delivery is not on the record yet, and whether a trade on a new delivery "
-        "would be accepted can only be asked once the ledger explains several acts together "
-        "(morpholog#1028)"
-    )
 
 
 def _refused(outcome: envelopes.AtomicRejected) -> Rejected:
