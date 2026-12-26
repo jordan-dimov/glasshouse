@@ -29,8 +29,8 @@ Upstream's `docs/install.md` carries the whole sequence, and it is the shape eve
 
 ```sh
 # 1. stop every process on the database: sessions, workers, the service
-pg_dump -Fc "$DATABASE_URL" > before-upgrade.dump                  # 2. back up
-morpholog audit checkpoint --database-url "$DATABASE_URL" > before-upgrade.json      # 2b. with the OLD binary; keep it away from the database
+morpholog audit checkpoint --database-url "$DATABASE_URL" > before-upgrade.json      # 2. with the OLD binary; keep it away from the database
+pg_dump -Fc --exclude-table-data=morpholog.audit_order_txn "$DATABASE_URL" > before-upgrade.dump   # 2b. back up, the checkpoint included
 morpholog migrate --check --database-url "$DATABASE_URL"           # 3. ask: exit 1 if behind or ahead
 morpholog migrate --database-url "$DATABASE_URL"                   # 4. bring the schema forward
 morpholog audit verify --anchor-file before-upgrade.json --database-url "$DATABASE_URL"   # 5. the record agrees with itself, and its history is unchanged
@@ -101,7 +101,7 @@ rows() {  # rows <database url> <directory>
     psql "$1" -v ON_ERROR_STOP=1 -qc "COPY (SELECT * FROM $t ORDER BY $t::text) TO STDOUT" > "$2/$t" || return 1
   done
 }
-pg_dump -Fc "$DATABASE_URL" > demo.dump
+pg_dump -Fc --exclude-table-data=morpholog.audit_order_txn "$DATABASE_URL" > demo.dump
 rows "$DATABASE_URL" live
 ```
 
@@ -114,7 +114,7 @@ import os
 from alembic import command
 from glasshouse.provision import alembic_config
 command.upgrade(alembic_config(os.environ['GLASSHOUSE_DATABASE_URL']), 'head')"
-# the ledger, whole, then the curve prices
+# the ledger, whole, then the curve prices (a dump from v0.0.25 or later has no morpholog_read: leave it out twice)
 psql "$GLASSHOUSE_DATABASE_URL" -c 'CREATE SCHEMA morpholog' -c 'CREATE SCHEMA morpholog_read'
 pg_restore --no-owner --no-acl --exit-on-error -n morpholog -n morpholog_read -d "$GLASSHOUSE_DATABASE_URL" demo.dump
 pg_restore --no-owner --no-acl --exit-on-error --data-only -n public -t curve_payload_period -d "$GLASSHOUSE_DATABASE_URL" demo.dump
@@ -123,6 +123,8 @@ uv run python -m glasshouse.cli provision
 uv run python -m glasshouse.cli project
 uv run python -m glasshouse.cli verify
 ```
+
+The dump leaves out the rows of `morpholog.audit_order_txn`, notes about open transactions. Restored onto another server, from a release before v0.0.25, they can make later changes fail with `audit_order_txn_pkey` ([morpholog#1104](https://github.com/jordan-dimov/morpholog/issues/1104)). If a dump has them, run `DELETE FROM morpholog.audit_order_txn` on the copy before anything writes to it.
 
 **3. Compare every row.** `verify` shows that the copy agrees with itself. Only this shows that it is what the live database held:
 
@@ -139,6 +141,7 @@ Restoring onto Render itself (into the live database, or a new one swapped in by
 
 Only for releases a database may still have to cross. The demo is on v0.0.23, and notes for earlier releases are in this file's git history.
 
+- **v0.0.25 (migrations 042 to 045)**: the rules did not change with it. On its own it is an ordinary deploy: `provision` took a ledger seeded on v0.0.24 forward, its 115 changes decide the same, and a checkpoint saved before still verifies. Run the migration as the owner of the ledger's schema. A ledger that has held several versions of the rules also needs `morpholog provision baseline <files>`, with every version of the rule file that wrote claims it still holds. `glasshouse provision` does not run it: it stops after the migration and names the versions it needs. Run the baseline, then `provision` again. A reset needs none of this.
 - **v0.0.24 with deliveries of several windows (migrations 039 to 041, Alembic 0008, rules `409aa712`)**: a trade's terms and an instruction changed shape (they name a delivery), so deploy it in the order for a [model change](#model-changes), with a reset. A ledger from an earlier release cannot be kept. Every view gains the column `_morpholog_shape_matches`, so `SELECT *` on one returns one column more.
 - **v0.0.23 (migrations 036 to 038, rules `39f9f26e`)**: deploy it in the order for a [model change](#model-changes), because the rules changed too. No fact changed shape, so a kept ledger can also be upgraded in place: `provision` took a ledger seeded by the previous release forward in about 3 s, its 84 changes rehearse the same, and a checkpoint saved before still verifies.
   - Before migrating a kept ledger, run `morpholog migrate --check`. It lists any claim held twice because one figure was written two ways (`1` and `1.0`), which migration 038 merges. If `audit verify` then says `respelt`, run `rehearse`: a decision made while both stood may have been wrong.

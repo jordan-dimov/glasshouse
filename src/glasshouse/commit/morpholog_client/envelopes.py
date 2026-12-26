@@ -2794,48 +2794,6 @@ class BelowBaseline:
 
 
 @dataclass(frozen=True)
-class ActivationPreflight:
-    """Where the staged migration's preparation stands, what its cutover
-    would cost, and what refuses it. Present while that migration is
-    pending."""
-
-    state: str
-    steps_done: list[str]
-    legacy_rows: int
-    # How many of them the saved frontier already holds.
-    legacy_rows_prepared: int
-    audit_bytes: int
-    live_claims: int
-    baseline_bytes: int
-    estimated_preparation_ms: int
-    estimated_writer_pause_ms: int
-    # Why the cutover is refused now; empty when it may proceed.
-    refusals: list[str]
-
-    @classmethod
-    def from_json(cls, payload: object) -> ActivationPreflight:
-        data = _strict(
-            "activation preflight",
-            payload,
-            {"state", "steps_done", "legacy_rows", "legacy_rows_prepared", "audit_bytes",
-             "live_claims", "baseline_bytes",
-             "estimated_preparation_ms", "estimated_writer_pause_ms", "refusals"},
-        )
-        return cls(
-            state=data.member("state", {"pending", "preparing", "ready"}),
-            steps_done=data.texts("steps_done"),
-            legacy_rows=data.integer("legacy_rows", minimum=0),
-            legacy_rows_prepared=data.integer("legacy_rows_prepared", minimum=0),
-            audit_bytes=data.integer("audit_bytes", minimum=0),
-            live_claims=data.integer("live_claims", minimum=0),
-            baseline_bytes=data.integer("baseline_bytes", minimum=0),
-            estimated_preparation_ms=data.integer("estimated_preparation_ms", minimum=0),
-            estimated_writer_pause_ms=data.integer("estimated_writer_pause_ms", minimum=0),
-            refusals=data.texts("refusals"),
-        )
-
-
-@dataclass(frozen=True)
 class MigrationReport:
     """What `migrate` found, and what it did about it."""
 
@@ -2850,12 +2808,12 @@ class MigrationReport:
     # Set only when the database is older than the baseline. Nothing is
     # pending then, since this binary can apply nothing to it.
     below_baseline: BelowBaseline | None = None
-    # Present while the staged migration is pending: its preparation state,
-    # the cutover's estimated cost, and what refuses it.
-    activation_preflight: ActivationPreflight | None = None
     # Claims the table held twice: while migration 38 is pending, what it
     # would merge; after it ran, what it merged. `first` is the one kept.
     respelt: list[RespeltClaim] = field(default_factory=list)
+    # The statements that drop the views still reading tables a pending
+    # migration removes, in order. `migrate` applies nothing until then.
+    drop_first: list[str] = field(default_factory=list)
 
     @property
     def is_current(self) -> bool:
@@ -2872,7 +2830,7 @@ class MigrationReport:
             payload,
             {"recorded_version_before", "recorded_version_after", "binary_version",
              "applied", "pending"},
-            {"unknown", "below_baseline", "activation_preflight", "respelt"},
+            {"unknown", "below_baseline", "respelt", "drop_first"},
         )
         return cls(
             recorded_version_before=data.integer("recorded_version_before"),
@@ -2882,10 +2840,12 @@ class MigrationReport:
             pending=data.array("pending", MigrationRef.from_json),
             unknown=data.optional_array("unknown", MigrationRef.from_json),
             below_baseline=data.optional_nested("below_baseline", BelowBaseline.from_json),
-            activation_preflight=data.optional_nested(
-                "activation_preflight", ActivationPreflight.from_json
-            ),
             respelt=data.optional_array("respelt", RespeltClaim.from_json, non_empty=True),
+            drop_first=data.optional_array(
+                "drop_first",
+                lambda item: _text("migration report.drop_first", item),
+                non_empty=True,
+            ),
         )
 
 
@@ -3129,53 +3089,6 @@ class InitReport:
             status=data.member("status", {"initialised", "already-initialised"}),
             schema="morpholog",
             least_privilege=data.optional_nested("least_privilege", LeastPrivilege.from_json),
-        )
-
-
-@dataclass(frozen=True)
-class RefreshDerivedReport:
-    """The published read-model generation (`refresh derived`). The
-    snapshot pair is the latest audit transition visible in the
-    refresh's read snapshot - a coarse freshness marker, never a
-    lossless audit-resume cursor (a writer in flight at snapshot time
-    is excluded and folded in by the next refresh; lossless resume is
-    the audit tail). The pair is present or absent together."""
-
-    derived_claim_count: int
-    derived_predicate_count: int
-    model_hash: str
-    refresh_id: str
-    source_claim_count: int
-    source_snapshot_committed_at: datetime | None = None
-    source_snapshot_transition_id: str | None = None
-
-    @classmethod
-    def from_json(cls, payload: object) -> RefreshDerivedReport:
-        data = _strict(
-            "refresh derived report",
-            payload,
-            {
-                "derived_claim_count",
-                "derived_predicate_count",
-                "model_hash",
-                "refresh_id",
-                "source_claim_count",
-            },
-            {"source_snapshot_committed_at", "source_snapshot_transition_id"},
-        )
-        if ("source_snapshot_transition_id" in data) != ("source_snapshot_committed_at" in data):
-            raise EnvelopeError(
-                "refresh derived report: the snapshot pair must be present "
-                f"or absent together, got {payload!r}"
-            )
-        return cls(
-            derived_claim_count=data.integer("derived_claim_count", minimum=0),
-            derived_predicate_count=data.integer("derived_predicate_count", minimum=0),
-            model_hash=_hash(data, "model_hash"),
-            refresh_id=data.text("refresh_id"),
-            source_claim_count=data.integer("source_claim_count", minimum=0),
-            source_snapshot_committed_at=data.optional_timestamp("source_snapshot_committed_at"),
-            source_snapshot_transition_id=data.optional_text("source_snapshot_transition_id"),
         )
 
 
@@ -3672,13 +3585,17 @@ class WitnessVerdict:
     supplied), ``unsupported`` (this verifier cannot check it), or
     ``invalid`` (it does not vouch for this checkpoint - the one standing
     that fails the command). ``attested_at`` is the authority's time,
-    present whenever the token could be read."""
+    present whenever the token could be read. ``no_later_than`` is the
+    latest time the token supports, ``attested_at`` plus the accuracy it
+    states, and the one to compare with a deadline; absent when the token
+    states no accuracy."""
 
     scheme: str
     submitted_to: str
     status: str
     attested_at: datetime | None = None
     detail: str | None = None
+    no_later_than: datetime | None = None
 
     @classmethod
     def from_json(cls, payload: object) -> WitnessVerdict:
@@ -3686,7 +3603,7 @@ class WitnessVerdict:
             "witness verdict",
             payload,
             {"scheme", "submitted_to", "status"},
-            optional={"attested_at", "detail"},
+            optional={"attested_at", "no_later_than", "detail"},
         )
         return cls(
             scheme=data.member("scheme", {"rfc3161"}),
@@ -3696,6 +3613,7 @@ class WitnessVerdict:
             ),
             attested_at=data.optional_timestamp("attested_at"),
             detail=data.optional_text("detail"),
+            no_later_than=data.optional_timestamp("no_later_than"),
         )
 
 
@@ -3719,8 +3637,7 @@ class CheckpointWitnesses:
 class WitnessesReport:
     """What the external witnesses on a chain of checkpoints prove.
     ``earliest_attested_at`` is the earliest time any VERIFIED witness
-    attests - the figure a "no later than" claim can rest on; absent when
-    none verified."""
+    states; absent when none verified."""
 
     checkpoints: list[CheckpointWitnesses]
     earliest_attested_at: datetime | None = None
@@ -4988,8 +4905,8 @@ class ViewDescription:
     identify a row: the keys the programme guarantees, or every field when
     it declares none, leaving out any set holding a timestamp or a
     duration, whose columns keep microseconds; then the exact
-    ``_morpholog_arguments`` column where the view has one. A live derived
-    view may have none. A ``history`` view holds the operations the audit
+    ``_morpholog_arguments`` column where the view has one. A derived view
+    may have none. A ``history`` view holds the operations the audit
     log records on the predicate, and its identity is the operation's
     place in the log; ``lookups`` names a function per declared key that
     returns one entity's rows of it.
@@ -4997,7 +4914,7 @@ class ViewDescription:
     A field is ``None`` where the stored value is not of its declared kind
     and unit, and ``_morpholog_shape_matches`` is false on that row. SQL's
     ``SUM`` passes over it, so a total is complete only where
-    ``bool_and(_morpholog_shape_matches)`` is true. A live derived view has
+    ``bool_and(_morpholog_shape_matches)`` is true. A derived view has
     ``_morpholog_error`` for this instead."""
 
     predicate: str
@@ -5005,7 +4922,6 @@ class ViewDescription:
     kind: str
     columns: list[ViewColumn] = field(default_factory=list)
     identity: list[list[str]] = field(default_factory=list)
-    source: str | None = None
     lookups: list[ViewLookup] = field(default_factory=list)
 
     @classmethod
@@ -5014,9 +4930,8 @@ class ViewDescription:
             "view_description",
             payload,
             {"predicate", "view", "kind", "columns", "identity"},
-            {"source", "lookups"},
+            {"lookups"},
         )
-        source = data.member("source", {"live", "cache"}) if "source" in data else None
         lookups = data.array("lookups", ViewLookup.from_json) if "lookups" in data else []
         return cls(
             predicate=data.text("predicate"),
@@ -5024,7 +4939,6 @@ class ViewDescription:
             kind=data.member("kind", {"base", "derived", "history"}),
             columns=data.array("columns", ViewColumn.from_json),
             identity=data.array("identity", lambda item: parse_list(item, _text_item)),
-            source=source,
             lookups=lookups,
         )
 
@@ -5038,10 +4952,24 @@ class ViewDescription:
 
 
 @dataclass(frozen=True)
+class ViewLeftOut:
+    """A derived claim the run was told to write no view of, since SQL
+    cannot compute it, and why. `inspect derived` reads it."""
+
+    derived: str
+    reason: str
+
+    @classmethod
+    def from_json(cls, payload: object) -> ViewLeftOut:
+        data = _strict("view_left_out", payload, {"derived", "reason"})
+        return cls(derived=data.text("derived"), reason=data.text("reason"))
+
+
+@dataclass(frozen=True)
 class ViewSurface:
     """What `generate views --describe` wrote: the programme and model
     hash the deployed catalogue must carry, the schema, the catalogue and
-    seal names, and every view."""
+    seal names, every view, and the derived claims left without one."""
 
     format: int
     programme: str
@@ -5050,26 +4978,37 @@ class ViewSurface:
     catalog: str
     seal_table: str
     views: list[ViewDescription] = field(default_factory=list)
+    left_out: list[ViewLeftOut] = field(default_factory=list)
 
     @classmethod
     def from_json(cls, payload: object) -> ViewSurface:
         data = _strict(
             "view_surface",
             payload,
-            {"format", "programme", "model_hash", "schema", "catalog", "seal_table", "views"},
+            {
+                "format",
+                "programme",
+                "model_hash",
+                "schema",
+                "catalog",
+                "seal_table",
+                "views",
+                "left_out",
+            },
         )
-        if data.raw("format") != 5:
+        if data.raw("format") != 6:
             raise EnvelopeError(
-                f"view_surface: format {data.raw('format')!r} is not the 5 this client reads"
+                f"view_surface: format {data.raw('format')!r} is not the 6 this client reads"
             )
         return cls(
-            format=5,
+            format=6,
             programme=data.text("programme"),
             model_hash=_hash(data, "model_hash"),
             schema=data.text("schema"),
             catalog=data.text("catalog"),
             seal_table=data.text("seal_table"),
             views=data.array("views", ViewDescription.from_json),
+            left_out=data.array("left_out", ViewLeftOut.from_json),
         )
 
 
