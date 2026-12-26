@@ -1,9 +1,9 @@
 """Construction and dependencies for the API boundary.
 
 The app factory wires one engine (pooled, lazy - no connection until
-first use) and one client (a stateless subprocess wrapper) from settings
-over the app's lifespan: built on startup, the engine pool disposed on
-shutdown (see `app.py`). They are parked on `app.state`; routers take
+first use) and one client (which keeps a few Morpholog processes, started
+when first needed) from settings over the app's lifespan: built on
+startup, both closed on shutdown (see `app.py`). They are parked on `app.state`; routers take
 them through the `Annotated` dependency aliases below (one word per
 parameter, the accessor named once). Tests get fresh
 objects per `create_app()` call - entered through `TestClient` as a
@@ -21,7 +21,7 @@ from fastapi import Depends, HTTPException, Query, Request
 
 from glasshouse.api import asof
 from glasshouse.api.schemas import Problem
-from glasshouse.commit import MODEL_FILE, GlasshouseClient
+from glasshouse.commit import MODEL_FILE, GlasshouseClient, ResidentClient
 from glasshouse.compute.store import CurveStore, engine_url
 from glasshouse.config import Settings
 
@@ -32,10 +32,10 @@ def build_engine(settings: Settings) -> sa.Engine:
     return sa.create_engine(engine_url(settings.database_url), connect_args={"connect_timeout": 5})
 
 
-def build_client(settings: Settings) -> GlasshouseClient:
+def build_client(settings: Settings) -> ResidentClient:
     # Bounded at the API boundary: a hung binary must become a fast
     # verdict, never a stuck request. The CLI's imports run unbounded.
-    return GlasshouseClient(
+    return ResidentClient(
         str(MODEL_FILE),
         settings.database_url,
         binary=settings.morpholog_bin,

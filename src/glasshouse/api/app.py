@@ -2,8 +2,8 @@
 
 The factory wires the API boundary's two dependencies - the pooled
 engine and the commit-zone client - from settings over a lifespan, so
-the engine pool is built on startup and disposed on shutdown rather than
-leaked at import. Logging is configured for the running process at the
+the engine pool and the kept Morpholog processes end with the app rather
+than being leaked at import. Logging is configured for the running process at the
 same point. `/readyz` answers the deployment hook's real question through
 `health.checks` - the same call the Overview screen's health tile
 renders, so the probe and the screen can never disagree. With
@@ -74,9 +74,9 @@ def create_app() -> FastAPI:
         configure_logging(settings)
         log = get_logger("glasshouse.api")
         engine = build_engine(settings)
-        # The engine is built before the try, then disposed in the finally
-        # whatever happens after: a client build that failed would
-        # otherwise leak the pool on a half-completed startup.
+        # Both are built before the try and closed in the finally, whatever
+        # happens after. Neither connects or starts anything until used.
+        client = build_client(settings)
         sweep: RunningSweep | None = None
         stack = AsyncExitStack()
         try:
@@ -85,7 +85,7 @@ def create_app() -> FastAPI:
                 # manager is entered here, and left before the engine goes.
                 await stack.enter_async_context(agents.session_manager.run())
             app.state.engine = engine
-            app.state.client = build_client(settings)
+            app.state.client = client
             app.state.store = CurveStore(engine)
             if settings.environment == "demo":
                 # The demo profile records overdue instructions' lapses,
@@ -102,6 +102,7 @@ def create_app() -> FastAPI:
                 sweep.stop.set()
                 sweep.thread.join(timeout=5)
             await stack.aclose()
+            client.close()
             engine.dispose()
             log.info("api.shutdown")
 

@@ -42,6 +42,7 @@ from glasshouse.commit import (
     GlasshouseClient,
     MorphologRequestError,
     Rejected,
+    ResidentClient,
     apply_views,
     models,
     views_model_hash,
@@ -802,17 +803,19 @@ def run_seed(
             if not locked:
                 raise SeedError("another seed or reset is already running; refusing to overlap")
             try:
-                client = GlasshouseClient(str(MODEL_FILE), database_url)
-                if reset:
-                    if not allow_downgrade:
-                        refuse_newer_database(client, engine, environment)
-                    reset_app_state(engine, database_url)
-                store = CurveStore(engine)
-                report = seed_demo(client, store, engine)
-                verification = verify(client, engine, store)
-                if not verification.ok:
-                    raise SeedError(f"seeded, but verification failed:\n{verification.render()}")
-                return report
+                with ResidentClient(str(MODEL_FILE), database_url) as client:
+                    if reset:
+                        if not allow_downgrade:
+                            refuse_newer_database(client, engine, environment)
+                        reset_app_state(engine, database_url)
+                    store = CurveStore(engine)
+                    report = seed_demo(client, store, engine)
+                    verification = verify(client, engine, store)
+                    if not verification.ok:
+                        raise SeedError(
+                            f"seeded, but verification failed:\n{verification.render()}"
+                        )
+                    return report
             finally:
                 guard.execute(sa.text("select pg_advisory_unlock(:key)"), {"key": SEED_LOCK_KEY})
     finally:

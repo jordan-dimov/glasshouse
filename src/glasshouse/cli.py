@@ -414,6 +414,7 @@ def mcp_command(
     try:
         require_declared_agent(client, org=served, actor=actor)
     except NotAnAgentError as person:
+        client.close()
         engine.dispose()
         print(f"error: {person}", file=sys.stderr)
         raise typer.Exit(code=2) from None
@@ -422,6 +423,7 @@ def mcp_command(
         # stdout is the protocol's channel; our logs already go to stderr.
         build_server(lambda: desk).run("stdio")
     finally:
+        client.close()
         engine.dispose()
 
 
