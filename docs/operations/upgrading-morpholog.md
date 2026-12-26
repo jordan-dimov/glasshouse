@@ -114,9 +114,9 @@ import os
 from alembic import command
 from glasshouse.provision import alembic_config
 command.upgrade(alembic_config(os.environ['GLASSHOUSE_DATABASE_URL']), 'head')"
-# the ledger, whole, then the curve prices (a dump from v0.0.25 or later has no morpholog_read: leave it out twice)
-psql "$GLASSHOUSE_DATABASE_URL" -c 'CREATE SCHEMA morpholog' -c 'CREATE SCHEMA morpholog_read'
-pg_restore --no-owner --no-acl --exit-on-error -n morpholog -n morpholog_read -d "$GLASSHOUSE_DATABASE_URL" demo.dump
+# the ledger, whole, then the curve prices (for a dump from before v0.0.25, add the schema morpholog_read to both lines)
+psql "$GLASSHOUSE_DATABASE_URL" -c 'CREATE SCHEMA morpholog'
+pg_restore --no-owner --no-acl --exit-on-error -n morpholog -d "$GLASSHOUSE_DATABASE_URL" demo.dump
 pg_restore --no-owner --no-acl --exit-on-error --data-only -n public -t curve_payload_period -d "$GLASSHOUSE_DATABASE_URL" demo.dump
 # everything else is rebuilt from those two
 uv run python -m glasshouse.cli provision
@@ -139,7 +139,7 @@ Restoring onto Render itself (into the live database, or a new one swapped in by
 
 ## Release-specific notes
 
-Only for releases a database may still have to cross. The demo is on v0.0.23, and notes for earlier releases are in this file's git history.
+Only for releases a database may still have to cross. The demo is on v0.0.25, and notes for earlier releases are in this file's git history.
 
 - **v0.0.25 (migrations 042 to 045)**: the rules did not change with it. On its own it is an ordinary deploy: `provision` took a ledger seeded on v0.0.24 forward, its 115 changes decide the same, and a checkpoint saved before still verifies. Run the migration as the owner of the ledger's schema. A ledger that has held several versions of the rules also needs `morpholog provision baseline <files>`, with every version of the rule file that wrote claims it still holds. `glasshouse provision` does not run it: it stops after the migration and names the versions it needs. Run the baseline, then `provision` again. A reset needs none of this.
 - **v0.0.24 with deliveries of several windows (migrations 039 to 041, Alembic 0008, rules `409aa712`)**: a trade's terms and an instruction changed shape (they name a delivery), so deploy it in the order for a [model change](#model-changes), with a reset. A ledger from an earlier release cannot be kept. Every view gains the column `_morpholog_shape_matches`, so `SELECT *` on one returns one column more.
@@ -153,4 +153,4 @@ Only for releases a database may still have to cross. The demo is on v0.0.23, an
 
 A change to a predicate's shape is not a migration: morpholog has no claim migration, so rows admitted under the old declaration are skew to the new binary (the named decode refuses them, the arity guard counts them). Every Glasshouse database today is fresh-`init` and the demo's nightly reset re-provisions, so a reshape costs nothing yet, but the usual order above is wrong for it: web's pre-deploy `provision` would run the app-schema migration (wiping the projections) while the running web instance's projector meets old-shaped rows and refuses (`projector` red on `/readyz` inside about fifteen seconds).
 
-**Order for a model change**: [back up and prove the backup](#restore), deploy the cron, run the one-off `seed --reset` (the governed schema is dropped and re-initialised at the new shape, then seeded and verified), then deploy web. Declare the window; there is no zero-downtime path across a reshape until upstream has a claim migration story.
+**Order for a model change**: [back up and prove the backup](#restore), deploy the cron, run the one-off `seed --reset` (the governed schema is dropped and re-initialised at the new shape, then seeded and verified), then deploy web. Rehearse it on a copy of the live database with the same commands in the same order, the reset first: anything run before it, `provision` included, changes what the reset finds. Declare the window; there is no zero-downtime path across a reshape until upstream has a claim migration story.

@@ -118,9 +118,15 @@ def test_seed_reset_seeds_verifies_and_repeats(capsys: pytest.CaptureFixture[str
         count = connection.execute(sa.select(sa.func.count()).select_from(blotter_trade))
         assert count.scalar() == 14  # the refusal changed nothing
 
-    # The nightly-cron semantics: a second reset succeeds from the top.
+    # The nightly-cron semantics: a second reset succeeds from the top,
+    # also over a database from a Morpholog before v0.0.25, whose cache
+    # tables a later one refuses to set up a ledger beside.
+    with engine.begin() as connection:
+        connection.execute(sa.text("CREATE SCHEMA morpholog_read"))
+        connection.execute(sa.text("CREATE TABLE morpholog_read.derived_claims (id int)"))
     assert cli.main(["seed", "--reset", "--database-url", DB]) == 0
     assert "verify: consistent" in capsys.readouterr().out
+    assert not sa.inspect(engine).has_schema("morpholog_read")
 
 
 def test_seed_refuses_to_overlap_itself(capsys: pytest.CaptureFixture[str]) -> None:
