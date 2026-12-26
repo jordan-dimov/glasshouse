@@ -577,11 +577,7 @@ def test_the_needle_lifecycle(morpholog: GlasshouseClient) -> None:
             valid_until=dt.datetime.now(dt.UTC) + dt.timedelta(seconds=valid_for),
         )
 
-    # I-brief must still be valid when the sweep below is first tried, and
-    # the steps between take a few seconds of binary calls: six is a
-    # margin, not a guess at their speed.
-    for name, valid_for in (("I-keep", 3600), ("I-brief", 6)):
-        assert isinstance(submit(morpholog, instruct(name, valid_for), "alice"), Committed)
+    assert isinstance(submit(morpholog, instruct("I-keep", 3600), "alice"), Committed)
     # A second pair of eyes: the book requires approval, bob may give it,
     # and alice, who placed the instruction, may not approve her own even
     # with the right to.
@@ -605,6 +601,9 @@ def test_the_needle_lifecycle(morpholog: GlasshouseClient) -> None:
         models.CancelInstructionRequest(org=ORG, instruction="I-keep"), actor="alice"
     )
     assert isinstance(cancelled, Committed)
+    # I-brief must still be valid when the sweep is first tried, so it is
+    # placed just before: one call has six seconds, however busy the machine.
+    assert isinstance(submit(morpholog, instruct("I-brief", 6), "alice"), Committed)
     lapse = models.LapseOverdueInstructionsRequest(org=ORG, book=BOOK)
     too_soon = morpholog.submit(lapse, actor="alice")
     assert isinstance(too_soon, Rejected)
