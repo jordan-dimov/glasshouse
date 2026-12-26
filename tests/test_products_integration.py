@@ -76,7 +76,9 @@ MARKETS = {
     "gb-power": (30, "ice_britain"),
     "de-quarters": (15, "eex_germany"),
 }
-BOOKS = ("shapes", "capped", "moved", "filled", "raced", "agent", "lost")
+# One book for each story. "shapes" is the `shaped` fixture's alone: its
+# positions are counted exactly, whatever ran before.
+BOOKS = ("shapes", "pair", "capped", "moved", "filled", "raced", "agent", "lost")
 CURVE = "crv-2027-03"
 STRIKE = Decimal("60")
 
@@ -231,7 +233,7 @@ def capture(
     mw: str,
     delivery: str,
     *,
-    book: str = "shapes",
+    book: str,
     org: str = ORG,
 ) -> Committed | Rejected:
     return submission.propose(
@@ -296,7 +298,10 @@ def shaped(
             for shape, direction, mw in SHAPES:
                 trade = f"{market}-{shape}-{month}"
                 assert isinstance(
-                    capture(ledger, trade, market, direction, mw, f"{shape} {month}"), Committed
+                    capture(
+                        ledger, trade, market, direction, mw, f"{shape} {month}", book="shapes"
+                    ),
+                    Committed,
                 )
                 booked[trade] = (
                     market,
@@ -308,7 +313,8 @@ def shaped(
             trade = f"{market}-ordinary-{month}"
             start, end = (f"{changes_on}T{clock}:00+00:00" for clock in ORDINARY[market])
             assert isinstance(
-                capture(ledger, trade, market, "sell", "4", f"{start}/{end}"), Committed
+                capture(ledger, trade, market, "sell", "4", f"{start}/{end}", book="shapes"),
+                Committed,
             )
             window = (dt.datetime.fromisoformat(start), dt.datetime.fromisoformat(end))
             booked[trade] = (market, "sell", "4", minutes, periods([window], minutes))
@@ -556,15 +562,17 @@ def test_two_desks_asking_for_one_new_delivery_at_once_both_trade(ledger: Glassh
 
 def test_the_same_product_in_two_organisations_is_two_deliveries(ledger: GlasshouseClient) -> None:
     assert isinstance(
-        capture(ledger, "B-1", "de-power", "buy", "1", "peak 2027-04", book="shapes", org=OTHER),
+        capture(ledger, "B-1", "de-power", "buy", "1", "peak 2027-04", book="pair", org=OTHER),
         Committed,
     )
-    assert isinstance(capture(ledger, "A-1", "de-power", "buy", "1", "peak 2027-04"), Committed)
+    assert isinstance(
+        capture(ledger, "A-1", "de-power", "buy", "1", "peak 2027-04", book="pair"), Committed
+    )
     ours, theirs = named_by(ledger, "A-1"), named_by(ledger, "B-1", org=OTHER)
     assert ours != theirs
     assert not ledger.read(models.DeliveryClaim, where={"org": ORG, "delivery": theirs})
     # Naming the other organisation's delivery by its id books nothing.
-    crossed = capture(ledger, "A-2", "de-power", "buy", "1", theirs)
+    crossed = capture(ledger, "A-2", "de-power", "buy", "1", theirs, book="pair")
     assert isinstance(crossed, Rejected)
 
 
@@ -572,7 +580,7 @@ def test_an_unreadable_delivery_is_refused_before_the_ledger_is_asked(
     ledger: GlasshouseClient,
 ) -> None:
     with pytest.raises(UnreadableError):
-        capture(ledger, "U-1", "de-power", "buy", "1", "evening 2027-03")
+        capture(ledger, "U-1", "de-power", "buy", "1", "evening 2027-03", book="pair")
 
 
 # --- identity, held by the ledger ---------------------------------------------------
