@@ -75,24 +75,12 @@
        internal name of each check is one hover away. #}
     <dl class="tile-facts">
       {% for check, verdict in health.items() %}
-      <div><dt title="{{ check }}">{{ {"morpholog": "Rules engine", "database": "Database", "commit": "Recording changes", "projector": "Screens updating"}.get(check, check) }}</dt><dd>{{ badge("ok" if verdict == "ok" else "break", verdict) }}</dd></div>
+      <div><dt title="{{ check }}">{{ {"morpholog": "Rules engine", "database": "Database", "commit": "Recording changes"}.get(check, check) }}</dt><dd>{{ badge("ok" if verdict == "ok" else "break", verdict) }}</dd></div>
       {% endfor %}
-      {% if summary.projection.transition_id %}
-      <div><dt>Screens show changes up to</dt><dd title="record {{ summary.projection.transition_id }}">{{ summary.projection.committed_at | utc }}</dd></div>
-      {% if projector %}
-      {# The time above moves only when something changes, so its age
-         cannot tell an idle system from a stuck one. The last successful
-         check can. #}
-      <div><dt>Last checked for changes</dt><dd>{{ projector.polled_at | ago }}</dd></div>
-      {% if projector.consecutive_failures %}
-      <div>
-        <dt>Failing</dt>
-        <dd>{{ badge("break", projector.consecutive_failures ~ " consecutive, " ~ projector.last_error) }}</dd>
-      </div>
-      {% endif %}
-      {% endif %}
+      {% if summary.latest_change %}
+      <div><dt>Latest change</dt><dd title="record {{ summary.latest_change.transition_id }}">{{ summary.latest_change.committed_at | utc }}</dd></div>
       {% else %}
-      <div><dt>Screens</dt><dd>nothing recorded yet</dd></div>
+      <div><dt>Latest change</dt><dd>nothing recorded yet</dd></div>
       {% endif %}
     </dl>
   </section>

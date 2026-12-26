@@ -1,15 +1,14 @@
-# Local development stack: TimescaleDB-enabled Postgres only.
+# Local development stack: PostgreSQL only.
 # The app itself runs on the host during development (uv run uvicorn ...),
 # with GLASSHOUSE_MORPHOLOG_BIN pointing at the pinned morpholog binary
 # (./scripts/install-morpholog.sh installs it; no Rust toolchain needed).
 #
-# Postgres floor is 18 (CI and the demo run this same image); TimescaleDB
-# is a dependency, not an option - the position_period hypertable needs it.
+# PostgreSQL 18 is the floor, with no extension (CI runs this same image).
 # The tag is an exact release. Change it here and in both workflows
 # (ci.yml, substrate-canary.yml) together.
 services:
   db:
-    image: timescale/timescaledb:2.32.3-pg18
+    image: postgres:18.7
     environment:
       POSTGRES_USER: glasshouse
       POSTGRES_PASSWORD: glasshouse
@@ -17,7 +16,7 @@ services:
     ports:
       - "5432:5432"
     volumes:
-      - dbdata:/var/lib/postgresql/data
+      - dbdata:/var/lib/postgresql
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U glasshouse"]
       interval: 5s

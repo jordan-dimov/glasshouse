@@ -1,8 +1,7 @@
 """As-of viewing against the real stack (glasshouse#41): the seeded book
 read at past instants taken from its own audit tail. The curve correction
 and the amendment are the two moments the numbers must differ across, and
-the present read as-of must equal the present read from the tables,
-which is the replay and the projector agreeing row for row.
+the last moment read as-of must equal the present.
 """
 
 import datetime as dt
@@ -70,8 +69,6 @@ def _get(
 def test_the_present_read_as_of_equals_the_present(
     app: TestClient, moments: dict[str, dt.datetime]
 ) -> None:
-    # The replay up to the last row and the projection tables are the
-    # same rows by the same order, on all three reads.
     with app as client:
         for path, extra in (
             ("/trades", {}),

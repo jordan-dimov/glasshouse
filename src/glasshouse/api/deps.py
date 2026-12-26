@@ -13,6 +13,7 @@ they have just monkeypatched, no module-level singletons to reset.
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Annotated, Any
 
 import sqlalchemy as sa
@@ -23,7 +24,6 @@ from glasshouse.api.schemas import Problem
 from glasshouse.commit import MODEL_FILE, GlasshouseClient
 from glasshouse.compute.store import CurveStore, engine_url
 from glasshouse.config import Settings
-from glasshouse.projections.runner import RunningProjector
 
 
 def build_engine(settings: Settings) -> sa.Engine:
@@ -58,21 +58,12 @@ def get_store(request: Request) -> CurveStore:
     return store
 
 
-def get_projector(request: Request) -> RunningProjector | None:
-    """None in every run mode that does not project in this process (the
-    worker profile, and dev): the health checks then say nothing about a
-    projector rather than inventing a verdict for another service."""
-    projector: RunningProjector | None = request.app.state.projector
-    return projector
-
-
 # The aliases routers spell dependencies with: `engine: EngineDep` reads
 # as a parameter, and the accessor is named in exactly one place. PEP 695
 # aliases: FastAPI resolves a `TypeAliasType` at runtime since 0.128.2.
 type EngineDep = Annotated[sa.Engine, Depends(get_engine)]
 type ClientDep = Annotated[GlasshouseClient, Depends(get_client)]
 type StoreDep = Annotated[CurveStore, Depends(get_store)]
-type ProjectorDep = Annotated[RunningProjector | None, Depends(get_projector)]
 
 
 def get_past(
@@ -84,15 +75,15 @@ def get_past(
             "means UTC). Omitted: the present."
         ),
     ] = None,
-) -> asof.Snapshot | None:
+) -> datetime | None:
     """The as-of mode of a read, resolved once per request: None for the
-    present, otherwise the replayed snapshot every query of this request
-    answers from. A malformed or future instant is the caller's error
+    present, otherwise the settled moment every query of this request
+    answers for. A malformed or future instant is the caller's error
     (422). An instant whose history can still change is refused as a 409
     with `Retry-After`: the request is sound and will be answerable."""
     try:
         at = asof.parse_instant(as_of)
-        return None if at is None else asof.snapshot(client, at)
+        return None if at is None else asof.settled(client, at)
     except ValueError as refused:
         raise HTTPException(status_code=422, detail=f"as_of: {refused}") from refused
     except asof.NotSettledError as unsettled:
@@ -101,7 +92,7 @@ def get_past(
         ) from unsettled
 
 
-type PastDep = Annotated[asof.Snapshot | None, Depends(get_past)]
+type PastDep = Annotated[datetime | None, Depends(get_past)]
 
 # The error answers a caller can get, declared so the API documentation
 # shows them beside each address instead of only the 200.

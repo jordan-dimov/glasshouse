@@ -4,7 +4,7 @@ One organisation (acme-energy), two books, six trades across two
 counterparties with buys and sells, a base, a peak and an off-peak
 product for the delivery day, one official curve for the day, one
 admitted mark per trade, a curve correction with its re-marks, one
-amendment with its re-mark, projections rebuilt from zero - enough for
+amendment with its re-mark - enough for
 every screen to show a negative somewhere (a net-short delivery hour, a
 negative mark) and a supersession of each kind, without fabricating
 anything. Business values are
@@ -26,7 +26,6 @@ plus exit 1.
 from __future__ import annotations
 
 import datetime as dt
-import time
 from dataclasses import dataclass
 from decimal import Decimal
 
@@ -61,9 +60,6 @@ from glasshouse.compute.store import CurveStore, engine_url
 from glasshouse.compute.store import metadata as payload_metadata
 from glasshouse.compute.terms import terms_version_id
 from glasshouse.config import Environment, Settings, get_settings
-from glasshouse.projections import rebuild
-from glasshouse.projections.tables import RETIRED
-from glasshouse.projections.tables import metadata as projection_metadata
 from glasshouse.provision import ALEMBIC_INI, ProvisionError, alembic_config, reconcile_indexes
 from glasshouse.verify import verify
 
@@ -223,17 +219,23 @@ def _window(start: float, end: float) -> str:
 
 class SeedError(Exception):
     """The seed cannot proceed honestly (wrong environment, a ledger
-    that is not empty, an overlapping run, projections the audit tail
-    would not complete, or a failed verification)."""
+    that is not empty, an overlapping run, or a failed verification)."""
 
 
-# How long the seed waits for the audit tail to deliver every transition
-# it committed before refusing. The tail withholds rows at or above the
-# lowest audit order a writer still in flight holds (withheld, never
-# lost), so a proposal in flight beside the seed delays it by a moment
-# and only a stuck writer or an unresolved prepared transaction holds it
-# for long.
-PROJECTION_PATIENCE_SECONDS = 30.0
+# Tables of earlier releases that a reset drops with everything else.
+# Until December 2026 the app kept copies of the ledger's facts in tables.
+RETIRED_TABLES = (
+    "blotter_trade",
+    "declared_market",
+    "delivery",
+    "delivery_window",
+    "market_currency",
+    "position_hour",
+    "position_period",
+    "projection_progress",
+    "trade_terms_version",
+    "trade_valuation",
+)
 
 
 @dataclass(frozen=True)
@@ -365,23 +367,16 @@ def reset_app_state(engine: sa.Engine, database_url: str) -> None:
         # refuses to set up a ledger beside it.
         connection.execute(sa.text("DROP SCHEMA IF EXISTS morpholog_read CASCADE"))
         payload_metadata.drop_all(connection)
-        projection_metadata.drop_all(connection)
-        for table in RETIRED:
+        for table in RETIRED_TABLES:
             connection.execute(sa.text(f"DROP TABLE IF EXISTS {table}"))
         connection.execute(sa.text("DROP TABLE IF EXISTS alembic_version"))
     command.upgrade(config, "head")
 
 
-def seed_demo(
-    client: GlasshouseClient,
-    store: CurveStore,
-    engine: sa.Engine,
-    *,
-    patience: float = PROJECTION_PATIENCE_SECONDS,
-) -> SeedReport:
+def seed_demo(client: GlasshouseClient, store: CurveStore, engine: sa.Engine) -> SeedReport:
     """Provision, apply the inspection model, then run the Monday-morning
     story as governed traffic: grants, captures, the official curve, one
-    mark per trade, projections rebuilt over every one of them. Refuses
+    mark per trade. Refuses
     a ledger with any history - idempotent by refusal, never additive by
     accident. History is counted by the ledger's own replay, not the
     audit tail, which a writer in flight can hold short."""
@@ -688,14 +683,12 @@ def seed_demo(
         raise SeedError(f"the Wednesday amendment was not committed with its mark: {amended!r}")
     close = amended.acts[-1].outcome
 
-    project_everything(client, engine, patience=patience)
     # The close of the story is checkpointed covering its last transition
     # (v0.0.16 `--covering`): the head recorded here is proven to contain
     # the re-mark, so `verify`'s tree leg has something to prove and an
-    # evidence pack exported from this ledger has an anchor. The tail
-    # above was complete, so the transition is inside the stable prefix;
-    # were it not, the binary asks again for up to CHECKPOINT_WAIT seconds
-    # (v0.0.20 `--wait`) and then refuses (`MorphologNotCovered`, nothing
+    # evidence pack exported from this ledger has an anchor. While a
+    # writer in flight may still be placed before it, the binary asks
+    # again for up to CHECKPOINT_WAIT seconds and then refuses (`MorphologNotCovered`, nothing
     # recorded) rather than anchoring a head short of the close.
     anchored = client.audit_checkpoint(covering=close.transition_id, wait=CHECKPOINT_WAIT)
     return SeedReport(
@@ -732,32 +725,6 @@ def ledger_transitions(client: GlasshouseClient) -> int:
     if not isinstance(replay, ReplayConsistent):
         raise SeedError("the ledger's replay diverges from its claims; run glasshouse verify")
     return replay.transitions
-
-
-def project_everything(
-    client: GlasshouseClient, engine: sa.Engine, *, patience: float = PROJECTION_PATIENCE_SECONDS
-) -> int:
-    """Rebuild the projections until they cover every transition the
-    ledger holds, waiting up to `patience` seconds for the audit tail to
-    release what it withholds, then refuse by name. A seed that reported
-    "consistent" over projections holding nothing was the bug this
-    exists for: verify's projection leg compares the tables with a
-    replay of the same tail, so a short tail agreed with itself."""
-    expected = ledger_transitions(client)
-    deadline = time.monotonic() + patience
-    while True:
-        applied = rebuild(client, engine)
-        if applied >= expected:
-            return applied
-        if time.monotonic() >= deadline:
-            raise SeedError(
-                f"seeded, but the audit tail delivered {applied} of {expected} transition(s) "
-                f"within {patience:g} s, so the projections would not be complete. The tail "
-                "withholds rows at or above the lowest audit order a writer still in flight "
-                "holds: look for a stuck proposal (pg_locks, locktype advisory) or an "
-                "unresolved prepared transaction (pg_prepared_xacts)"
-            )
-        time.sleep(1.0)
 
 
 def _capture(
@@ -806,10 +773,9 @@ def run_seed(
     *,
     reset: bool,
     allow_downgrade: bool = False,
-    patience: float = PROJECTION_PATIENCE_SECONDS,
 ) -> SeedReport:
     """The whole operation: fence, lock, (reset,) seed, verify. The
-    report only returns - and the CLI only prints it - after all six
+    report only returns - and the CLI only prints it - after all five
     verification legs are green, so a nightly reset that seeded a
     divergent world exits loudly instead of quietly succeeding.
     `allow_downgrade` lets a reset replace a newer release's database:
@@ -840,25 +806,9 @@ def run_seed(
                 if reset:
                     if not allow_downgrade:
                         refuse_newer_database(client, engine, environment)
-                    # The destructive window is fenced from the live
-                    # projector: holding the projector's own advisory
-                    # lock (session-level, on this guard) makes any
-                    # concurrent catch_up page wait out the drop-and-
-                    # migrate rather than meet missing tables. Released
-                    # as soon as the tables exist again - seeding runs
-                    # alongside a live projector by design (the binary-
-                    # side init gap is covered by the thread's retry).
-                    guard.execute(
-                        sa.text("select pg_advisory_lock(hashtext('glasshouse.projector'))")
-                    )
-                    try:
-                        reset_app_state(engine, database_url)
-                    finally:
-                        guard.execute(
-                            sa.text("select pg_advisory_unlock(hashtext('glasshouse.projector'))")
-                        )
+                    reset_app_state(engine, database_url)
                 store = CurveStore(engine)
-                report = seed_demo(client, store, engine, patience=patience)
+                report = seed_demo(client, store, engine)
                 verification = verify(client, engine, store)
                 if not verification.ok:
                     raise SeedError(f"seeded, but verification failed:\n{verification.render()}")

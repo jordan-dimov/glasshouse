@@ -2,8 +2,8 @@
 
 The audit log in the ledger is the legitimacy-grade record of what was
 proposed and admitted; it is the product. This is the *operational*
-record of the process doing the proposing: imports run, projector pages
-applied, the API starting and stopping, a binary that timed out. The two
+record of the process doing the proposing: imports run, the
+API starting and stopping, a binary that timed out. The two
 never substitute for each other, and nothing here is a write path to
 governed state.
 
@@ -29,7 +29,7 @@ from glasshouse.config import Settings
 
 def _stderr_logger(*_args: object) -> structlog.PrintLogger:
     # Diagnostics to stderr: stdout is the CLI's data channel (the import
-    # report, the projector count), and logs must never bleed into it.
+    # report, a verdict), and logs must never bleed into it.
     # sys.stderr is resolved here, at log time, not captured once at
     # configuration: under pytest's per-test capture the stream is
     # swapped out, so a handle bound once would later be a closed file.
@@ -65,7 +65,7 @@ def configure_logging(settings: Settings) -> None:
 
 def get_logger(name: str) -> structlog.typing.FilteringBoundLogger:
     """A bound logger under `name` (a dotted module-style channel, e.g.
-    `glasshouse.projector`). Works before `configure_logging`; structlog
+    `glasshouse.cli`). Works before `configure_logging`; structlog
     binds lazily on first use."""
     # structlog.get_logger returns a lazy proxy typed as Any; our wrapper
     # class is the filtering bound logger, so name the contract callers get.

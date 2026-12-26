@@ -19,21 +19,14 @@ from mcp.types import CallToolResult, TextContent
 
 from glasshouse import cli
 from glasshouse.agents import INSTRUCTIONS, SETTLE_AN_UNKNOWN, Desk, build_server
+from glasshouse.api import queries
 from glasshouse.api.app import create_app
 from glasshouse.commit import GlasshouseClient, MorphologOutcomeUnknown, models
 from glasshouse.compute.store import CurveStore, engine_url
-from glasshouse.projections import ProjectionError, catch_up, projector
 from glasshouse.seed import ORG
-from glasshouse.web import routes
 from tests.support import BINARY, DB, needs_live_stack, seeded_ledger
 
 pytestmark = needs_live_stack
-
-FAILURES = [
-    sa.exc.OperationalError("select 1", {}, Exception("connection lost")),
-    ProjectionError("the folds must be revisited"),
-    KeyError("a programming mistake"),
-]
 
 
 @pytest.fixture(scope="module")
@@ -96,31 +89,22 @@ def recorded(ledger: GlasshouseClient, name: str) -> list[str]:
 def test_an_accepted_trade_is_shown_by_the_reads_at_once(
     ledger: GlasshouseClient, engine: sa.Engine
 ) -> None:
-    told = said(answer(ledger, engine, "propose_trade", **trade("AC-1")))
-    assert (told["outcome"], told["accepted"], told["reads_show_it"]) == ("accepted", True, True)
+    # Even while another writer holds back the end of the audit history.
+    with engine.connect() as writer:
+        place = writer.execute(sa.text("select nextval('morpholog.audit_order_seq')")).scalar_one()
+        writer.execute(
+            sa.text("select pg_advisory_xact_lock((1::bigint << 62) | :place)"), {"place": place}
+        )
+        told = said(answer(ledger, engine, "propose_trade", **trade("AC-1")))
+        shown = said(answer(ledger, engine, "list_trades"))["result"]
+        writer.rollback()
+    assert (told["outcome"], told["accepted"]) == ("accepted", True)
+    assert "AC-1" in {row["trade"] for row in shown}
     assert recorded(ledger, "AC-1") == [told["transition_id"]]
-
-
-@pytest.mark.parametrize("failure", FAILURES, ids=lambda failure: type(failure).__name__)
-def test_a_projection_that_fails_after_the_commit_leaves_the_trade_accepted(
-    ledger: GlasshouseClient,
-    engine: sa.Engine,
-    monkeypatch: pytest.MonkeyPatch,
-    failure: Exception,
-) -> None:
-    def broken(*_: object, **__: object) -> int:
-        raise failure
-
-    name = f"AC-{type(failure).__name__}"
-    with monkeypatch.context() as patched:
-        patched.setattr(projector, "catch_up", broken)
-        told = said(answer(ledger, engine, "propose_trade", **trade(name)))
-    assert (told["outcome"], told["accepted"], told["reads_show_it"]) == ("accepted", True, False)
-    assert recorded(ledger, name) == [told["transition_id"]]
     # Sent again by mistake, it is refused and nothing is added.
-    again = said(answer(ledger, engine, "propose_trade", **trade(name)))
+    again = said(answer(ledger, engine, "propose_trade", **trade("AC-1")))
     assert (again["outcome"], again["refusal"]["rule"]) == ("refused", "trade_is_new")
-    assert len(recorded(ledger, name)) == 1
+    assert len(recorded(ledger, "AC-1")) == 1
 
 
 def test_a_database_that_is_gone_after_the_commit_leaves_the_trade_accepted(
@@ -130,62 +114,8 @@ def test_a_database_that_is_gone_after_the_commit_leaves_the_trade_accepted(
         "postgresql+psycopg://nobody@127.0.0.1:1/nowhere", connect_args={"connect_timeout": 1}
     )
     told = said(answer(ledger, gone, "propose_trade", **trade("AC-GONE")))
-    assert (told["outcome"], told["reads_show_it"]) == ("accepted", False)
+    assert told["outcome"] == "accepted"
     assert recorded(ledger, "AC-GONE") == [told["transition_id"]]
-
-
-def test_another_projector_at_work_does_not_keep_the_agent_waiting(
-    ledger: GlasshouseClient, engine: sa.Engine, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(projector, "AFTER_COMMIT_PATIENCE_MS", 200)
-    with engine.connect() as busy:
-        busy.execute(sa.text("select pg_advisory_xact_lock(hashtext('glasshouse.projector'))"))
-        told = said(answer(ledger, engine, "propose_trade", **trade("AC-BUSY")))
-        busy.rollback()
-    assert (told["outcome"], told["reads_show_it"]) == ("accepted", False)
-    assert recorded(ledger, "AC-BUSY") == [told["transition_id"]]
-
-
-def test_a_catch_up_that_could_not_reach_the_trade_does_not_claim_to_show_it(
-    ledger: GlasshouseClient, engine: sa.Engine, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    # A writer that took its place in the log first has not finished, so
-    # the log withholds what came after it. The catch-up succeeds and has
-    # simply not got there.
-    really = projector.catch_up
-    applied: list[int] = []
-
-    def watched(client: GlasshouseClient, on: sa.Engine, **bounds: int) -> int:
-        applied.append(really(client, on, **bounds))
-        return applied[-1]
-
-    catch_up(ledger, engine)
-    monkeypatch.setattr(projector, "catch_up", watched)
-    with engine.connect() as writer:
-        place = writer.execute(sa.text("select nextval('morpholog.audit_order_seq')")).scalar_one()
-        writer.execute(
-            sa.text("select pg_advisory_xact_lock((1::bigint << 62) | :place)"), {"place": place}
-        )
-        told = said(answer(ledger, engine, "propose_trade", **trade("AC-HELD")))
-        writer.rollback()
-    assert (told["outcome"], told["reads_show_it"]) == ("accepted", False)
-    assert applied == [0]
-    assert recorded(ledger, "AC-HELD") == [told["transition_id"]]
-
-
-def test_reads_that_are_already_past_the_trade_show_it(
-    ledger: GlasshouseClient, engine: sa.Engine, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    really = projector.catch_up
-
-    def overtaken(client: GlasshouseClient, on: sa.Engine, **bounds: int) -> int:
-        ledger.submit(models.DeclareAgentRequest(org=ORG, agent="late-bot"), "bootstrap")
-        return really(client, on, **bounds)
-
-    monkeypatch.setattr(projector, "catch_up", overtaken)
-    told = said(answer(ledger, engine, "propose_trade", **trade("AC-PAST")))
-    assert ledger.audit_named()[-1].transition_id != told["transition_id"]
-    assert told["reads_show_it"] is True
 
 
 class LosesTheAnswer(GlasshouseClient):
@@ -219,7 +149,6 @@ def test_a_lost_answer_is_unknown_and_the_agent_can_find_out(
     told = said(answer(deaf, engine, "propose_trade", **trade(name)))
     assert (told["outcome"], told["accepted"]) == ("unknown", None)
     assert told["transition_id"] is None
-    assert told["reads_show_it"] is None
     assert SETTLE_AN_UNKNOWN in told["summary"]
     assert "args-named" not in told["summary"]
     # The place it is sent to look does have it, from the ledger itself.
@@ -283,25 +212,16 @@ TRADES_CSV = (
 )
 
 
-@pytest.mark.parametrize("failure", FAILURES, ids=lambda failure: type(failure).__name__)
-def test_an_import_keeps_its_receipts_at_the_screen_and_the_command_line(
-    ledger: GlasshouseClient,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-    failure: Exception,
+def test_an_import_keeps_its_receipts_when_the_screen_around_them_cannot_be_read(
+    ledger: GlasshouseClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def broken(*_: object, **__: object) -> int:
-        raise failure
+    def broken(*_: object, **__: object) -> list[str]:
+        raise queries.ReadUnavailableError
 
     monkeypatch.setenv("GLASSHOUSE_DATABASE_URL", DB)
     monkeypatch.setenv("GLASSHOUSE_MORPHOLOG_BIN", str(BINARY))
-    monkeypatch.setattr(routes, "catch_up", broken)
-    monkeypatch.setattr(cli, "catch_up", broken)
-    kind = type(failure).__name__
-    web, typed = f"AC-WEB-{kind}", f"AC-CLI-{kind}"
-
-    text = base64.b64encode(TRADES_CSV.format(name=web).encode()).decode()
+    monkeypatch.setattr(queries, "list_orgs", broken)
+    text = base64.b64encode(TRADES_CSV.format(name="AC-WEB").encode()).decode()
     with TestClient(create_app()) as client:
         page = client.post(
             "/ui/imports/commit",
@@ -309,16 +229,7 @@ def test_an_import_keeps_its_receipts_at_the_screen_and_the_command_line(
         )
     assert page.status_code == 200
     assert "1 recorded" in page.text
-    assert "the screens have not caught up yet" in page.text
-
-    file = tmp_path / "trades.csv"
-    file.write_text(TRADES_CSV.format(name=typed))
-    args = ["import-trades", str(file), "--org", ORG, "--actor", "alice", "--project"]
-    assert cli.main([*args, "--database-url", DB]) == 0
-    told = capsys.readouterr()
-    assert "1 committed" in told.out
-    assert "the rows above stand" in told.err
-    assert (len(recorded(ledger, web)), len(recorded(ledger, typed))) == (1, 1)
+    assert len(recorded(ledger, "AC-WEB")) == 1
 
 
 def test_a_curve_already_registered_is_reported_when_a_later_one_fails(

@@ -1,9 +1,8 @@
 """The curve query layer: versions, officialness, lineage, payload
 verdicts and the two-version diff.
 
-This sits BESIDE `glasshouse.api.queries` (the projection-query layer)
-rather than inside it: curve versions have no projection table, and
-their honest source is the pinned typed ledger surface - one
+This sits BESIDE `glasshouse.api.queries` (the book, read by SQL)
+rather than inside it: the source for curve versions is the pinned typed ledger surface - one
 `claims_named` call over the four predicates, so every screen renders
 ONE ledger snapshot (separate reads could straddle a concurrent
 correction) - plus the hash-anchored payload store. The same functions

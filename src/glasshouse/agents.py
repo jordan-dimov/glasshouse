@@ -90,7 +90,6 @@ from glasshouse.commit import (
 from glasshouse.commit.morpholog_client import envelopes
 from glasshouse.imports.report import refused_why, why
 from glasshouse.logging import get_logger
-from glasshouse.projections import reads_show
 
 log = get_logger("glasshouse.agents")
 
@@ -120,8 +119,7 @@ INSTRUCTIONS = (
     "record of the model you run on; you can suspend your own mandate. "
     "A refusal is a normal answer, not an error: it names the rule and the figures that "
     "broke it. Read `outcome` on every proposal. `accepted` is final: it is on the record, so "
-    "never send it again, even when `reads_show_it` is false, which only says the read tools "
-    "do not show it yet. `unknown` means it may be on the record. "
+    "never send it again. `unknown` means it may be on the record. "
     f"{SETTLE_AN_UNKNOWN} "
     "An error from a tool that proposes means nothing was recorded. "
     "Quantities are MW. A price is per MWh in the currency of its market, and "
@@ -188,18 +186,14 @@ class ProposalOutcome(BaseModel):
       finding it settles nothing, because a change can reach the history
       late. Never send it again on that ground: tell a person.
 
-    `accepted` is the same answer as true, false or (unknown) null.
-    `reads_show_it` is a separate matter, and only for an accepted
-    proposal: whether the tools that read trades, positions and
-    valuations show it already. False means they may be behind for a
-    moment. audit_history is never behind them, but an accepted change
-    can be missing from it too for a while."""
+    `accepted` is the same answer as true, false or (unknown) null. An
+    accepted proposal is in every read at once, except audit_history,
+    where it can be missing for a while."""
 
     outcome: Literal["accepted", "refused", "unknown"]
     accepted: bool | None
     actor: str
     transition_id: str | None = None
-    reads_show_it: bool | None = None
     summary: str | None = None
     refusal: Rejection | None = Field(default=None, discriminator="kind")
     related_parameters: list[str] | None = None
@@ -244,12 +238,12 @@ class WouldBe(BaseModel):
     refusal: Rejection | None = Field(default=None, discriminator="kind")
 
 
-def _past(desk: Desk, as_of: str | None) -> asof.Snapshot | None:
+def _past(desk: Desk, as_of: str | None) -> dt.datetime | None:
     """The as-of mode of a read tool, with the caller's mistakes and the
     not-yet-final moment said as themselves."""
     try:
         at = asof.parse_instant(as_of)
-        return None if at is None else asof.snapshot(desk.client, at)
+        return None if at is None else asof.settled(desk.client, at)
     except ValueError as refused:
         raise ToolError(f"as_of: {refused}") from refused
     except asof.NotSettledError as unsettled:
@@ -324,10 +318,6 @@ def _proposed(at: Desk, act: str, args: dict[str, object]) -> ProposalOutcome:
         accepted=True,
         actor=at.actor,
         transition_id=outcome.transition_id,
-        # The read tools answer from the projections: bring them up, so
-        # the agent's next read sees its own act whichever process runs
-        # the projector, and say so if they could not be.
-        reads_show_it=reads_show(at.client, at.engine, outcome.transition_id),
     )
 
 

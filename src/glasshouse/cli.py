@@ -8,11 +8,6 @@ import's normal result (the report, not the exit code, is the answer);
 `verify` and `evidence-verify` carry their verdict as the exit code.
 stdout stays the data channel (reports, counts, verdicts); operational
 logs go to stderr.
-
-The projector's three run modes meet the CLI here: `--project` on the
-import commands is the inline mode (catch up after the write),
-`glasshouse project` is the one-shot, and `glasshouse project --follow`
-is the separate-worker loop.
 """
 
 from __future__ import annotations
@@ -69,7 +64,6 @@ from glasshouse.imports import (
     refused_why,
 )
 from glasshouse.logging import configure_logging, get_logger
-from glasshouse.projections import catch_up, follow
 from glasshouse.provision import ProvisionError, run_provision
 from glasshouse.receipts import ProofError, prove_totals
 from glasshouse.seed import SeedError, run_seed
@@ -98,9 +92,7 @@ def _client(db: str) -> GlasshouseClient:
     return GlasshouseClient(str(MODEL_FILE), db)
 
 
-def _run_import(
-    *, curves: bool, file: Path, org: str, actor: str, project: bool, preview: bool, db: str
-) -> None:
+def _run_import(*, curves: bool, file: Path, org: str, actor: str, preview: bool, db: str) -> None:
     text = file.read_text(encoding="utf-8")
     client = _client(db)
     if not curves:
@@ -120,18 +112,6 @@ def _run_import(
         store = CurveStore(sa.create_engine(engine_url(db)))
         report = import_curves(client, store, text, org=org, actor=actor)
     print(report.render())
-    if project:
-        try:
-            applied = catch_up(client, sa.create_engine(engine_url(db)))
-        except Exception as behind:  # noqa: BLE001 - the rows above are recorded whatever fails here
-            log.warning("cli.behind_after_import", error=type(behind).__name__, detail=str(behind))
-            print(
-                "not projected: the rows above stand, but the screens do not show them yet. "
-                "Run `project` to bring them up.",
-                file=sys.stderr,
-            )
-            return
-        print(f"projected: applied {applied} transition(s)")
 
 
 def _committed_or_exit(
@@ -235,9 +215,6 @@ def import_trades_command(
     file: Annotated[Path, typer.Argument(help="the CSV file")],
     org: Annotated[str, typer.Option(help="the organisation imported into")],
     actor: Annotated[str, typer.Option(help="the operator running the import")],
-    project: Annotated[
-        bool, typer.Option(help="catch the projections up after the import (the inline mode)")
-    ] = False,
     preview: Annotated[
         bool,
         typer.Option(help="dry-run: the ledger's admissibility verdict per row, nothing committed"),
@@ -249,7 +226,6 @@ def import_trades_command(
         file=file,
         org=org,
         actor=actor,
-        project=project,
         preview=preview,
         db=_db(database_url),
     )
@@ -260,9 +236,6 @@ def import_curves_command(
     file: Annotated[Path, typer.Argument(help="the CSV file")],
     org: Annotated[str, typer.Option(help="the organisation imported into")],
     actor: Annotated[str, typer.Option(help="the operator running the import")],
-    project: Annotated[
-        bool, typer.Option(help="catch the projections up after the import (the inline mode)")
-    ] = False,
     preview: Annotated[
         bool,
         typer.Option(help="dry-run: the ledger's admissibility verdict per row, nothing committed"),
@@ -274,7 +247,6 @@ def import_curves_command(
         file=file,
         org=org,
         actor=actor,
-        project=project,
         preview=preview,
         db=_db(database_url),
     )
@@ -304,7 +276,7 @@ def provision_command(
 @app.command(
     "seed",
     help="Seed the Monday-morning demo dataset (org acme-energy): grants, six trades, an "
-    "official curve, valuations, projections - then verify all six legs before reporting.",
+    "official curve, valuations - then verify all five legs before reporting.",
 )
 def seed_command(
     reset: Annotated[
@@ -472,23 +444,6 @@ def verify_command(database_url: DatabaseUrl = "") -> None:
 def apply_views_command(database_url: DatabaseUrl = "") -> None:
     apply_views(sa.create_engine(engine_url(_db(database_url))))
     print(f"applied the {VIEWS_SCHEMA} inspection model")
-
-
-@app.command("project", help="Catch the projections up with the ledger.")
-def project_command(
-    follow_: Annotated[
-        bool, typer.Option("--follow", help="keep polling (the separate-worker mode)")
-    ] = False,
-    interval: Annotated[float, typer.Option(help="poll interval in seconds")] = 1.0,
-    database_url: DatabaseUrl = "",
-) -> None:
-    db = _db(database_url)
-    client = _client(db)
-    engine = sa.create_engine(engine_url(db))
-    if follow_:
-        follow(client, engine, interval_seconds=interval)
-        return
-    print(f"applied {catch_up(client, engine)} transition(s)")
 
 
 @app.command(

@@ -24,8 +24,6 @@ from glasshouse.commit.morpholog_client.envelopes import (
     ViewsTampered,
 )
 from glasshouse.compute.store import CurveStore
-from glasshouse.projections import accumulate
-from glasshouse.projections.tables import metadata as projection_metadata
 from glasshouse.verify import (
     Leg,
     VerifyReport,
@@ -86,15 +84,6 @@ def test_a_claim_once_held_twice_is_named_and_never_passed(tmp_path: Path) -> No
     assert "rehearse" in leg.detail
 
 
-def test_the_replay_covers_every_projection_table(tmp_path: Path) -> None:
-    # The projection leg compares every table in the projection metadata,
-    # so a table the replay forgot to return would fail the leg rather
-    # than pass unverified. This pins the other half: the replay returns
-    # exactly that set, over an empty tail.
-    replay = accumulate(client_with(tmp_path, ""))  # an empty tail
-    assert set(replay) == set(projection_metadata.tables)
-
-
 def test_the_model_leg_names_the_binary_version_and_the_hash(tmp_path: Path) -> None:
     leg = _model_leg(client_with(tmp_path, ""))
     assert leg.ok
@@ -129,8 +118,8 @@ def test_a_refused_client_fails_every_ledger_leg_by_name(tmp_path: Path) -> None
     # The client's first-use check (a binary of another version here)
     # refuses before any leg can run. verify does not raise: every leg is
     # total, so each client-backed leg carries the refusal (the client
-    # remembers it), the two database-backed legs name the dead database
-    # they met, and the whole report is DIVERGENT - never a crash and
+    # remembers it), the database-backed leg names the dead database
+    # it met, and the whole report is DIVERGENT - never a crash and
     # never "ok".
     client = client_with(tmp_path, "", hash_report=stamps(morpholog_version="0.0.1"))
     engine = _dead_engine()
@@ -143,8 +132,7 @@ def test_a_refused_client_fails_every_ledger_leg_by_name(tmp_path: Path) -> None
     assert all(not leg.ok for leg in report.legs)
     for name in ("model", "ledger", "tree", "payloads"):
         assert by_name[name].detail.startswith("could not run: the binary is Morpholog 0.0.1")
-    for name in ("projections", "views"):
-        assert by_name[name].detail.startswith("could not run: ")
+    assert by_name["views"].detail.startswith("could not run: ")
 
 
 def test_a_binary_that_cannot_start_fails_every_leg_instead_of_raising() -> None:
@@ -158,7 +146,7 @@ def test_a_binary_that_cannot_start_fails_every_leg_instead_of_raising() -> None
         report = verify(client, engine, CurveStore(engine))
     finally:
         engine.dispose()
-    assert len(report.legs) == 6
+    assert len(report.legs) == 5
     assert all(not leg.ok for leg in report.legs)
     assert all(leg.detail.startswith("could not run: ") for leg in report.legs)
     assert "not/here" in report.legs[0].detail
@@ -302,24 +290,6 @@ def test_the_report_renders_verdict_first() -> None:
     rendered = report.render()
     assert rendered.splitlines()[0] == "glasshouse verify: DIVERGENT"
     assert "FAIL ledger" in rendered
-
-
-def test_readiness_is_its_own_verdict_beside_consistency() -> None:
-    # Consistency and completeness are different questions: projections
-    # that consumed 0 of 32 transitions agree with the prefix they read,
-    # so the report stays ok, and says plainly that it is not caught up.
-    legs = (Leg("projections", True, "0 row(s) match"),)
-    behind = VerifyReport(legs, projection_lag=32)
-    assert behind.ok
-    assert behind.caught_up is False
-    assert behind.render().splitlines()[-1] == (
-        "  readiness: NOT caught up (32 transition(s) not yet projected)"
-    )
-    assert VerifyReport(legs, projection_lag=0).caught_up is True
-    assert VerifyReport(legs, projection_lag=0).readiness() == "caught up"
-    unknown = VerifyReport(legs)
-    assert unknown.caught_up is None
-    assert "unknown" in unknown.readiness()
 
 
 def test_an_old_pack_is_told_to_be_exported_again(

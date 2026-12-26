@@ -1,5 +1,5 @@
 """The room shown under a position limit, against the real ledger: it is
-the room the ledger gives, and it is right while the projection is behind.
+the room the ledger gives.
 
 `api/limits.py` states the cap rule a second time, for speed. These tests
 hold it to the first statement."""
@@ -19,7 +19,6 @@ from glasshouse.api import instructions, limits, queries
 from glasshouse.api.app import create_app
 from glasshouse.commit import GlasshouseClient, Moment, envelopes, models
 from glasshouse.commit.morpholog_client import values
-from glasshouse.projections import accumulate, catch_up
 from glasshouse.seed import ORG
 from tests.support import BINARY, DB, committed, needs_live_stack, now, seeded_ledger, window
 
@@ -83,14 +82,12 @@ def figures(line: limits.LimitLine) -> tuple[str, str, str]:
     return str(line.peak_mw), str(line.held_mw), str(line.room_mw)
 
 
-def test_a_fill_the_projection_has_not_seen_still_uses_its_room(
+def test_a_fill_moves_its_room_from_held_to_used(
     desk: tuple[GlasshouseClient, sa.Engine], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # Nothing runs the projector here but this test. Once filled, the
-    # instruction holds nothing, and the projection does not know the
-    # trade yet: counting one from each would give its room back.
-    client, engine = desk
-    catch_up(client, engine)
+    # Counting the instruction after its fill, or the trade before it,
+    # would give the room back or take it twice.
+    client, _ = desk
     place(client, "BEHIND-1", "spec-de", "buy", "4", 20)
     before = room("spec-de", 20)
     assert figures(before) == ("0", "4", "21")
@@ -112,11 +109,6 @@ def test_a_fill_the_projection_has_not_seen_still_uses_its_room(
     )
     start, end = DAY + 20 * HOUR, DAY + 21 * HOUR
 
-    def projected() -> list[Decimal]:
-        rows = queries.list_positions(engine, org=ORG, book="spec-de", start=start, end=end)
-        return [row.net_mw for row in rows]
-
-    assert projected() == []  # the projector is behind
     after = room("spec-de", 20)
     assert figures(after) == ("4", "0", "21")
 
@@ -127,7 +119,6 @@ def test_a_fill_the_projection_has_not_seen_still_uses_its_room(
     asked = {"org": ORG, "book": "spec-de", "start": start.isoformat(), "end": end.isoformat()}
     with TestClient(create_app()) as screen:
         page = screen.get("/ui/positions", params=asked).text
-    assert projected() == []  # and still is
     section = page[page.index("Against the limits") :]
     cells = re.findall(r"<td[^>]*>([^<]*)</td>", section[: section.index("</tbody>")])
     # One book asked for, one line: another book's cap beside positions
@@ -140,10 +131,6 @@ def test_a_fill_the_projection_has_not_seen_still_uses_its_room(
         "25",
         "21",
     ]
-
-    catch_up(client, engine)
-    assert projected() == [Decimal("4")]
-    assert room("spec-de", 20) == after
 
 
 def test_the_ledger_admits_exactly_the_room_shown(
@@ -264,17 +251,9 @@ def test_the_largest_and_smallest_quantities_add_up_as_the_ledger_adds_them(
     assert Fraction(line.room_mw) == Fraction(compared.right.amount) - used
     assert str(line.held_mw) == "3E-28"
 
-    # The positions table adds up the same trades, and so does the replay
-    # that `glasshouse verify` compares it with.
-    catch_up(client, engine)
+    # The positions add up the same trades.
     start = DAY + hour * HOUR
     rows = queries.list_positions(engine, org=ORG, book="spec-gb", start=start, end=start + HOUR)
     halves = [start, start + HOUR / 2]  # the hour is two periods of this market
     assert [row.period_start for row in rows] == halves
     assert {Fraction(row.net_mw) for row in rows} == {Fraction(line.peak_mw)}
-    replayed = {
-        r[3]: r[4]
-        for r in accumulate(client)["position_period"]
-        if r[:3] == (ORG, "spec-gb", "gb-power") and r[3] in halves
-    }
-    assert replayed == {row.period_start: row.net_mw for row in rows}

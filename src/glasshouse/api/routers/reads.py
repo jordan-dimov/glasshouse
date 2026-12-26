@@ -2,8 +2,8 @@
 
 Thin parameter-parsers over `glasshouse.api.queries`, the one query
 layer the JSON API and the server-rendered UI share (UI law 4). Every
-read is a `select` over a projection table - the primary read model
-(law 4), never raw positional JSONB on governed state. The org is
+read is SQL over the ledger's generated views (law 4), never raw
+positional JSONB. The org is
 required on every scoped endpoint: it is the tenancy boundary (law 6),
 so a read is always scoped to one organisation, with the optional
 narrowings on top of that. Each row carries its source `transition_id`
@@ -12,8 +12,7 @@ is visible in the read rather than stripped at the edge.
 
 A database that cannot answer surfaces as `ReadUnavailableError` from the
 query layer, mapped app-wide to a 503 - an honest "not ready", never a
-500: the projection tables are a cache of the ledger, and their
-unavailability is operational.
+500.
 """
 
 from __future__ import annotations
@@ -45,9 +44,8 @@ type ScopeDep = Annotated[BookScope, Query()]
 
 @router.get("/orgs")
 def list_orgs(engine: EngineDep) -> list[str]:
-    """Organisations currently represented in the projection read model
-    (not a registry - an org absent here is still a valid scope with no
-    projected activity yet)."""
+    """Organisations that have traded (not a registry: an org absent here
+    is still a valid scope with no trades yet)."""
     return queries.list_orgs(engine)
 
 
@@ -57,9 +55,8 @@ def overview(org: str, engine: EngineDep) -> OverviewSummary:
     try:
         return business_day.onto(summary, engine)
     except MorphologError as unreadable:
-        # The books are the read model's and still true; what the trades
-        # are worth today is the ledger's, and is not guessed from
-        # yesterday's marks.
+        # What the trades are worth today is worked out by the ledger, and
+        # is not guessed from yesterday's marks.
         raise HTTPException(status_code=503, detail="the ledger could not be read") from unreadable
 
 

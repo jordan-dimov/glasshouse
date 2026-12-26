@@ -16,14 +16,14 @@ This page has two halves. The first is how to run and change Glasshouse: setup, 
 
 ## Setup
 
-Requires Python 3.13+, [uv](https://docs.astral.sh/uv/), and Docker (for a PostgreSQL with TimescaleDB, which the migrations need; PostgreSQL 18 is the floor, and what the compose file, CI and the demo run).
+Requires Python 3.13+, [uv](https://docs.astral.sh/uv/), and Docker for a PostgreSQL (18 is the floor, with no extension; the compose file, CI and the demo all run it).
 
 The [morpholog](https://github.com/jordan-dimov/morpholog) binary is a checksummed download, not a build: no Rust toolchain, and it is the exact release CI and the deployed image use. The install script picks the artefact for your machine and covers linux x86_64, linux arm64 and macOS on Apple Silicon. On an Intel Mac, build morpholog from source (its README) and point `GLASSHOUSE_MORPHOLOG_BIN` at the result; nothing else differs.
 
 ```bash
 ./scripts/install-morpholog.sh ~/.local/bin   # the pinned release
 export GLASSHOUSE_MORPHOLOG_BIN=~/.local/bin/morpholog
-docker compose up -d                          # PostgreSQL 18 with TimescaleDB on localhost:5432
+docker compose up -d                          # PostgreSQL 18 on localhost:5432
 uv sync --dev
 uv run python -m glasshouse.cli seed --reset  # the demo book (destructive; local databases only in dev)
 uv run uvicorn glasshouse.api.app:app --reload
@@ -55,8 +55,7 @@ Run as `uv run python -m glasshouse.cli <command>`; every command has `--help`.
 | `declare-delivery` | Put a delivery on the record without trading it (`start/end` or a product such as `peak 2027-03`), so that an agent may trade it. Prints its id. |
 | `delivery` | Every window of a delivery, by its id. |
 | `set-limit` | Set or replace a book's cap on its net position, in MW at any time. |
-| `project` | Bring the read tables up to date with the ledger. `--follow` runs it as a worker. |
-| `verify` | Check that the operational database still agrees with the ledger (six independent checks). The exit code says whether it does. |
+| `verify` | Check that the operational database still agrees with the ledger (five independent checks). The exit code says whether it does. |
 | `checkpoint` | Record a tamper-evidence checkpoint over the audit log. |
 | `mcp` | Serve the book to an AI agent over MCP, on standard input and output. `--actor` names who the agent acts as. See [mcp.md](mcp.md). |
 | `evidence-export` | Write the audit history to a file a third party can verify. |
@@ -114,13 +113,13 @@ Configuration is environment-only, prefixed `GLASSHOUSE_`:
 - `GLASSHOUSE_MCP_ACTOR`: the actor a caller with that token acts as (default `agent`).
 - `GLASSHOUSE_MCP_TOKENS`: more callers, each its own named actor, as a JSON object of actor and token: `{"risk-manager": "a-long-secret"}`. Each token must be 12 characters or more and belong to one actor only. A token does not prove who holds it.
 
-Operational logs go to stderr, leaving stdout as the command line's data channel (an import report, a projector count). `dev` renders a readable console line; `demo` and `production` render JSON lines for a log aggregator. The operational log is separate from the audit history in the ledger.
+Operational logs go to stderr, leaving stdout as the command line's data channel (an import report, a verdict). `dev` renders a readable console line; `demo` and `production` render JSON lines for a log aggregator. The operational log is separate from the audit history in the ledger.
 
 ## Provisioning
 
-`glasshouse provision` is the whole sequence and is idempotent; the deployed service runs it as its pre-deploy step. Use it rather than running the steps by hand: their order is part of what keeps a database safe. It brings the ledger's schema up to date, checks that the rules fit what the ledger holds, and only then touches the app schema, the indexes and the inspection views. A ledger these rules cannot serve is refused while the running release still has its read tables.
+`glasshouse provision` is the whole sequence and is idempotent; the deployed service runs it as its pre-deploy step. Use it rather than running the steps by hand: their order is part of what keeps a database safe. It brings the ledger's schema up to date, checks that the rules fit what the ledger holds, and only then touches the app schema, the indexes and the inspection views. A ledger these rules cannot serve is refused before anything of the running release's is touched.
 
-`glasshouse verify`'s `views` check fails until the views step has run, by design: the inspection views are part of what it checks. The app needs them too: it reads limits, instructions, breaches, mandates and the business date through them, and says the ledger cannot be read until they are there.
+`glasshouse verify`'s `views` check fails until the views step has run, by design: the inspection views are part of what it checks. The app needs them too: it reads limits, instructions, breaches, mandates and the business date through them, and says the ledger cannot be read until they are there. Trades, positions and marks are read through them as well.
 
 ## Upgrading
 
@@ -130,7 +129,9 @@ A change to the rule file is different. If it changes the shape of a fact the le
 
 - **Currencies (November 2026).** A valuation gained a `currency` field and every market must now be declared with its currency. A database from before this has no upgrade path. Re-seed it: `uv run python -m glasshouse.cli seed --reset`.
 
-- **Delivery periods (December 2026).** Every market must now be declared with the length of its delivery periods: one fact, `Market`, in place of `MarketCurrency`. The read tables changed with it: `position_hour` became `position_period` and `market_currency` became `declared_market`. A database from before this has no upgrade path: `provision` refuses it, names the old fact, and leaves its read tables as they were. Re-seed it the same way.
+- **Delivery periods (December 2026).** Every market must now be declared with the length of its delivery periods: one fact, `Market`, in place of `MarketCurrency`. A database from before this has no upgrade path: `provision` refuses it and names the old fact. Re-seed it the same way.
+
+- **No read tables (December 2026).** Trades, positions and marks are read from the ledger, so `provision` drops the tables that held copies of them and nothing has to be brought up to date. The rules did not change, so an existing ledger is kept. `glasshouse project` and the `--project` options are gone. TimescaleDB is no longer used; a database that has the extension keeps it until its operator removes it.
 
 - **Instructions (November 2026).** New facts only; nothing existing changed shape, so an older database still fits. But the right to place instructions is granted by the seed, so re-seed to try them.
 
@@ -144,7 +145,7 @@ A market is declared once, with its currency (below) and the length of its deliv
 - A curve has one price for each period, with no gaps. A curve in periods of another length is refused before it is stored, and a curve in a CSV is quarantined with the reason.
 - A position is in MW per period. A valuation multiplies MW by the length of the period in hours, because prices are per MWh.
 - A position limit is in MW at every instant, so it means the same in every market. A trade that breaks it in one half-hour is refused, and the refusal names that half-hour.
-- The days the clocks change are longer or shorter by themselves: a British day has 46, 48 or 50 half-hours. Times may be given in any zone; they are turned into UTC before any arithmetic. `tests/test_dst.py` checks every half-hour of two years against the settlement periods in the [`commodities`](https://pypi.org/project/commodities/) library.
+- The days the clocks change are longer or shorter by themselves: a British day has 46, 48 or 50 half-hours. Times may be given in any zone; they are turned into UTC before any arithmetic. `tests/api/test_book_integration.py` checks the positions of every half-hour of two years against the settlement periods in the [`commodities`](https://pypi.org/project/commodities/) library.
 
 What it costs, measured on 15/12/2026 on a laptop, before and after the change (one capped book of 100 one-month trades; the median of three runs of each):
 
@@ -152,10 +153,8 @@ What it costs, measured on 15/12/2026 on a laptop, before and after the change (
 |---|---|---|---|---|
 | Record a one-month trade | 132 ms | 133 ms | 133 ms | 133 ms |
 | Check a one-year trade against the limit | 469 ms | 459 ms | 466 ms | 469 ms |
-| Bring the position table up to date with 115 trades | 5.8 s | 6.0 s | 11.8 s | 23.2 s |
-| Rebuild all the read tables from the ledger | 6.3 s | 6.6 s | 13.3 s | 26.5 s |
 
-Recording a trade costs the same whatever the period, because the rules look only at the times the book changes, not at every period. Updating the position table grows with the number of periods, since it has one row for each.
+Recording a trade costs the same whatever the period, because the rules look only at the times the book changes, not at every period. Positions are not stored: they are added up when they are read.
 
 This is the length of one delivery period, not a product. Base and peak blocks, gate closures and auctions are not modelled.
 
@@ -212,10 +211,9 @@ An instruction is an intention to buy or sell that has not happened yet, such as
 
 `/trades`, `/positions` and `/valuations` take `as_of`, an ISO 8601 instant (no offset means UTC), and answer as the book stood then. The Trades and Positions screens have the same control in the top bar, and changing the time keeps the filters you had. The other screens show current data and say so.
 
-The answer is computed by replaying the ledger's history up to that instant through the same code that maintains the live tables. Three things follow:
+The past is read by the same query as the present, over the same facts, leaving out those recorded later (DESIGN.md section 6, "Reading from the ledger"). Two things follow:
 
 - An answer, once given, does not change. A moment is refused with a 409 while a write that started before it is still in progress, because that write's rows could still land before it. Morpholog makes that call, not a timer here. Ask again shortly. A future moment is a 422.
-- Read at the present, it matches the live tables whenever the projector has caught up with the ledger. If the projector is behind, the as-of read is the more recent of the two.
-- It shows the past as today's code reads it. If the way positions are computed ever changes, an old moment will be recomputed the new way.
+- It shows the past as today's code reads it. If the way positions are computed ever changes, an old moment will be computed the new way.
 
-Each as-of request replays the whole history, and the work grows with the number of delivery periods as well as the number of transitions. That is fine for the demo book and has not been measured on a large one.
+It costs about what the present does; the times are in DESIGN.md.

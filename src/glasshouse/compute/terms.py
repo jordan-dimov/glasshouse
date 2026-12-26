@@ -47,7 +47,7 @@ def terms_in_force_on(
 
 def current_terms(versions: Iterable[TradeTermsClaim]) -> TradeTermsClaim | None:
     """The latest version overall, whatever the date: the terms the desk
-    means by "the trade" today, and what the blotter projection shows."""
+    means by "the trade" today, and what the blotter shows."""
     rows = list(versions)
     if not rows:
         return None

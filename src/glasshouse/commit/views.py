@@ -14,12 +14,10 @@ The facts the ledger works out (`derived` in the rule file) have views
 too. Each is computed from the claims when it is read, so it is never out
 of date.
 
-The views are the *official inspection model*, not the app's primary
-read model - that stays the projection tables (law 4 again). They are
-for anything that speaks SQL (auditors, BI), for the direct lookups into
-governed facts the app itself makes (`commit/moment.py`), and for
-`glasshouse verify`, which checks the live catalogue still names the
-committed programme.
+The views are the read model (law 4): the app's own reads go through them
+(`api/queries.py`, `commit/moment.py`), as does anything else that speaks
+SQL (auditors, BI), and `glasshouse verify` checks the live catalogue
+still names the committed programme.
 """
 
 from __future__ import annotations

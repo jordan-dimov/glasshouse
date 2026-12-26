@@ -1,10 +1,10 @@
 """Room under the position limits, as the ledger would judge it.
 
 Everything here comes from facts of the ledger read at one moment: the
-caps, the trades and their terms, and what open instructions hold. None
-of it comes from the positions projection. That follows the ledger a
-moment behind, so beside a fresh reading of the instructions it could
-miss a fill in both places and show room that is not there.
+caps, the trades and their terms, and what open instructions hold. All
+at one moment, because a fill moves its room from an instruction to a
+trade: read apart, the two could both miss it and show room that is not
+there.
 
 The sum is the cap rule's own (`keeps_each_side` in the rule file),
 worked out here only because asking the ledger for it on every instant of a

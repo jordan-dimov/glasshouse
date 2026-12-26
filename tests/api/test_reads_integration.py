@@ -20,7 +20,6 @@ from glasshouse.compute.curves import PriceCurve
 from glasshouse.compute.marking import correct_curve_version, register_curve_version, value_trade
 from glasshouse.compute.store import CurveStore
 from glasshouse.compute.terms import terms_version_id
-from glasshouse.projections import rebuild
 from tests.support import (
     BINARY,
     DB,
@@ -177,7 +176,6 @@ def seeded() -> sa.Engine:
         ),
         Committed,
     )
-    rebuild(client, engine)
     return engine
 
 
@@ -294,7 +292,7 @@ def test_valuations_narrow_by_book_and_market(api: TestClient) -> None:
     assert other_market == []
 
 
-def test_orgs_lists_projected_organisations(api: TestClient) -> None:
+def test_orgs_lists_the_organisations_that_have_traded(api: TestClient) -> None:
     with api as client:
         assert client.get("/orgs").json() == [ORG]
 
@@ -311,7 +309,7 @@ def test_overview_summarises_one_coherent_snapshot(api: TestClient) -> None:
     assert summary["valuations"] == []
     assert summary["awaiting_valuation"] == 1
     assert (summary["missing_curve"], summary["no_terms_in_force"]) == (0, 0)
-    assert summary["projection"]["transition_id"]  # the cursor is set after rebuild
+    assert summary["latest_change"]["transition_id"]
     # The business date is the ledger's, rolled by the setup (#44).
     assert summary["business_date"] == AS_OF.isoformat()
 

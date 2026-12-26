@@ -78,7 +78,7 @@ UI build-out beyond the demo's six screens (corrections workbench, counterparty/
 ### v3 — the layers above
 The Educational ETRM Simulator (etrmsim) rewritten as a thin layer over Glasshouse's API (auth, pedagogy, presentation; student sandboxes map onto books/orgs); multi-commodity extensions if and when pulled; plug-in valuation engines.
 
-**Extensibility doctrine: product packs, not commodity expansion.** The core knows about the four primitives plus books, counterparties, authority and time — and nothing about power periods, PPA structures, BESS legs, gas days or certificate vintages. Product knowledge (vocabulary, capture fields, delivery-period expansion, valuation inputs, projection folds, import formats, evidence templates) lives in a clearly bounded module per product family: a **product pack**. v0 ships exactly one, `power-fixed-price`, built in-tree with the boundary observed but no plugin machinery; the pack *interface* is extracted when the second pack (PPA pay-as-produced or BESS asset-linked, v1) forces it — the same forced-by-example discipline the substrate uses. The boundary is doctrine from day one; the framework waits for the second customer of it.
+**Extensibility doctrine: product packs, not commodity expansion.** The core knows about the four primitives plus books, counterparties, authority and time — and nothing about power periods, PPA structures, BESS legs, gas days or certificate vintages. Product knowledge (vocabulary, capture fields, delivery-period expansion, valuation inputs, import formats, evidence templates) lives in a clearly bounded module per product family: a **product pack**. v0 ships exactly one, `power-fixed-price`, built in-tree with the boundary observed but no plugin machinery; the pack *interface* is extracted when the second pack (PPA pay-as-produced or BESS asset-linked, v1) forces it — the same forced-by-example discipline the substrate uses. The boundary is doctrine from day one; the framework waits for the second customer of it.
 
 ## 6. Architecture
 
@@ -117,12 +117,12 @@ Three zones, one law: the unit of governance is the lifecycle event, not the dat
 
 **What it replaces.** A projector replayed the transition log into seven tables, and the screens read those. A second path replayed the same log in memory to answer for a past moment. Each trade's row was therefore worked out in two places, the tables ran a moment behind the ledger, and a good part of the code existed to manage that: the cursor, the lock, three run modes, a readiness verdict, the `verify` leg that compared the tables with a replay, and the flag that told an agent whether the read tables showed its own trade yet.
 
-**How it works.** Morpholog generates one SQL view for each kind of fact, and every fact in it names the change that recorded it. A read is one SQL statement over those views (`api/book.py`).
+**How it works.** Morpholog generates one SQL view for each kind of fact, and every fact in it names the change that recorded it. A read is one SQL statement over those views (`api/queries.py`).
 
 - **Now and the past are the same statement.** Every fact behind these reads (captured trades, their terms, deliveries and their windows, markets, marks) is append only: it is admitted once and never removed. So the book as it stood at a moment is the same facts, less those recorded after it. The statement takes the moment as a parameter; with none it answers for the present. A test of the rule file fails if one of these facts ever stops being append only, because the past could then no longer be read this way.
 - **When a past moment may be answered** is still Morpholog's to say. A write that began before the moment may still be in progress; the question is then refused, not answered twice.
 - **A position is a running total.** At each start and end of a window the book's net MW changes by the trade's quantity. Added up in time order, that gives the position over every stretch, and each stretch is cut into the market's delivery periods only for the dates asked about. A trade delivering over a year therefore costs two steps, not 8,760 rows.
-- **A fact that does not fit today's rules stops the read.** The generated views show an empty field where a stored value is not of the declared kind. A sum would quietly leave it out, so each statement counts such facts and the read is refused if there are any.
+- **A fact that does not fit today's rules stops the read.** The generated views show an empty field where a stored value is not of the declared kind. A sum would quietly leave it out, so the view's own check column is asked in the same moment, and the read is refused if a fact fails it. Marks are checked as they are returned, because there can be hundreds of thousands and none is summed away.
 - **The same transaction rules as before.** Facts the ledger works out itself (limits, instructions, breaches, the business day) are read through `commit/moment.py`, several at one moment where they must agree.
 
 **What goes.** The projector and its tables, `glasshouse project` and the `--project` options, the projector's readiness verdict, the projections leg of `verify` (five legs remain), and TimescaleDB, whose only use was the position table. That removes the obstacle to PostgreSQL 19 recorded in section 15.
@@ -133,14 +133,15 @@ Three zones, one law: the unit of governance is the lifecycle event, not the dat
 
 | Read | 36,000 marks | 360,000 marks |
 |---|---|---|
-| Every trade, now | 90 ms | 260 ms |
-| Every trade, at a past moment | 94 ms | 83 ms |
-| Positions, one day | 94 ms | 251 ms |
-| Positions, one month | 97 ms | 256 ms |
-| One trade's marks | 37 ms | 383 ms |
-| The newest mark of every trade | 202 ms | 2,750 ms |
+| A page of trades, now | 106 ms | 411 ms |
+| Every trade, now | 155 ms | 499 ms |
+| Every trade, at a past moment | 157 ms | 452 ms |
+| Positions, one day | 110 ms | 367 ms |
+| Positions, one month | 111 ms | 356 ms |
+| One trade's marks | 134 ms | 172 ms |
+| The newest mark of every trade | 309 ms | 1,784 ms |
 
-The answers were the projector's own, row for row, at the present and at 60 past moments, and the positions matched a separate period-by-period count. The projector took 1.2 s to take in one trade of base for a year.
+Each time is the whole read, from the call to the finished answer. On the demo book the answers were the projector's own, character for character, at the present and at 20 past moments. A test compares every read with a separate count, period by period, from Morpholog's own as-of answers. The projector took 1.2 s to take in one trade of base for a year.
 
 - **PostgreSQL has to be told not to join by looping.** It keeps no statistics on a view's worked-out columns, guesses that each has one row, and took 15.8 s for the first line of the table. With `enable_nestloop` off for that one transaction it takes 71 ms.
 - **The cost grows with the record**, where a table's does not. If a real book outgrows it, the answer is a stored copy of the same statement (`CREATE MATERIALIZED VIEW`), refreshed on a schedule and labelled with its age: a cache of one definition, never a second definition.

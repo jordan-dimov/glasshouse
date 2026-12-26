@@ -198,7 +198,7 @@
         <tr>
           <td>{{ position.book }}</td>
           <td>{{ position.market }}</td>
-          <td title="last changed by record {{ position.transition_id }}">{{ position.period_start | window(position.period_end) }}</td>
+          <td>{{ position.period_start | window(position.period_end) }}</td>
           {{ num_cell(position.net_mw) }}
         </tr>
         {% endfor %}

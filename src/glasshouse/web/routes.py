@@ -52,7 +52,6 @@ from glasshouse.api.curves import (
 from glasshouse.api.deps import (
     ClientDep,
     EngineDep,
-    ProjectorDep,
     StoreDep,
 )
 from glasshouse.api.limits import LimitLine
@@ -81,7 +80,6 @@ from glasshouse.imports import (
     preview_trades,
 )
 from glasshouse.logging import get_logger
-from glasshouse.projections import catch_up
 from glasshouse.receipts import bundle, prove_totals
 from glasshouse.verify import VerifyReport
 from glasshouse.verify import verify as run_verify
@@ -125,9 +123,9 @@ def unavailable_page(request: Request) -> Response:
 
 def _past(
     request: Request, client: GlasshouseClient, org: str, active: str, raw: str | None
-) -> asof.Snapshot | Response | None:
+) -> dt.datetime | Response | None:
     """The screen's as-of mode from its `as_of` query value: None for the
-    present, the snapshot for a past instant, the 422 page for a value
+    present, the settled moment for a past instant, the 422 page for a value
     that is not an instant or not yet history, or the 409 page for an
     instant whose history can still change. Database-free on the 422
     path, like the filter check on the positions screen."""
@@ -136,7 +134,7 @@ def _past(
     context: dict[str, Any] = {"org": org, "active": active, "as_of_refused": True}
     try:
         at = asof.parse_instant(raw)
-        return None if at is None else asof.snapshot(client, at)
+        return None if at is None else asof.settled(client, at)
     except ValueError as refused:
         context |= {
             "title": "Check the as-of time",
@@ -176,7 +174,6 @@ def home(
     request: Request,
     engine: EngineDep,
     client: ClientDep,
-    projector: ProjectorDep,
     org: str | None = None,
 ) -> Response:
     if not org:
@@ -190,11 +187,7 @@ def home(
     context = _chrome(engine, org, "overview") | {
         "summary": summary,
         "ledger_answered": ledger_answered,
-        # The projector's own progress, where it runs in this process: a
-        # cursor advances only when the ledger moves, so cursor age alone
-        # cannot tell an idle projector from a stuck one.
-        "projector": projector.status.progress() if projector else None,
-        "health": health.checks(get_settings(), engine, client, projector),
+        "health": health.checks(get_settings(), engine, client),
     }
     return templates.TemplateResponse(request, "overview.html", context)
 
@@ -223,7 +216,7 @@ def blotter(
     )
     context: dict[str, Any] = {
         "org": org,
-        "as_of": asof.canonical(past.at) if past else "",
+        "as_of": asof.canonical(past) if past else "",
         "book": book,
         "market": market,
         "trades": rows[:PAGE_SIZE],
@@ -251,9 +244,9 @@ def _filter_options(engine: sa.Engine, org: str) -> dict[str, Any]:
 
 def _overview(engine: sa.Engine, org: str) -> tuple[OverviewSummary, bool]:
     """The overview with the business date's valuations, and whether the
-    ledger answered. When it did not, the books still show (they are the
-    read model's) and the date and values say they could not be read:
-    the latest marks are never shown as today's."""
+    ledger could work them out. When it could not, the books still show and
+    the date and values say they could not be read: the latest marks are
+    never shown as today's."""
     summary = queries.overview(engine, org=org)
     try:
         return business_day.onto(summary, engine), True
@@ -350,7 +343,7 @@ def curves(
 ) -> Response:
     if not org:
         return RedirectResponse("/ui", status_code=303)
-    # Chrome first: a dead database is one verdict (the projection 503)
+    # Chrome first: a dead database is one verdict (the read 503)
     # before any binary work.
     context = _chrome(engine, org, "curves")
     markets = curve_queries.list_markets(client, org=org)
@@ -759,18 +752,8 @@ def imports_commit(
         )
     except MorphologError as failure:
         return _import_failed(request, org, kind, failure)
-    # The inline projector mode: the screens read projections, so the
-    # commit catches them up before showing receipts. A catch-up failure
-    # must never cost the operator their receipts: the writes above are
-    # committed, so render them with the lag stated instead of an error
-    # page that would misreport the ledger. The chrome degrades for the
-    # same reason - receipts outrank the org selector.
-    applied: int | None
-    try:
-        applied = catch_up(client, engine)
-    except Exception:
-        log.exception("web.import_projection_lagged", org=org)
-        applied = None
+    # The writes above are committed, so a database that fails now must not
+    # cost the operator their receipts: they outrank the org selector.
     try:
         chrome = _chrome(engine, org, "imports")
     except queries.ReadUnavailableError:
@@ -779,7 +762,6 @@ def imports_commit(
         "kind": kind,
         "actor": actor,
         "report": report,
-        "applied": applied,
     }
     return templates.TemplateResponse(request, "imports_result.html", context)
 
@@ -988,8 +970,7 @@ def positions(
     # Limits, open instructions and breaches are read from the ledger as
     # it stands now; set beside a past moment's positions they would mix
     # then and now on one screen. For a past moment they are left out
-    # until they can be read as of it. The room under the limits uses
-    # nothing of the positions below, which can be a moment behind.
+    # until they can be read as of it.
     now = None if past else _ledger_now(engine, org, book, start=start_at, end=end_at)
     # The filter bar governs every section: the instructions listed are
     # those in the chosen book that deliver inside the chosen window.
@@ -1007,7 +988,7 @@ def positions(
             "market": market,
             "start": start or "",
             "end": end or "",
-            "as_of": asof.canonical(past.at) if past else "",
+            "as_of": asof.canonical(past) if past else "",
             "positions": queries.list_positions(
                 engine, org=org, book=book, market=market, start=start_at, end=end_at, past=past
             ),

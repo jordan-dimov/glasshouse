@@ -10,7 +10,7 @@ How a new Morpholog release reaches each database Glasshouse uses. The code half
 
 Releases from before this check (any commit without `--allow-downgrade`) are not held back. Their reset succeeds, reports `consistent` and leaves a database the newer release cannot use. Rehearsed on 13/12/2026 with the v0.0.20 release against migration 35.
 
-Both directions stop **governed operations**: writes and every ledger read (the audit tail, `verify`, the curves and audit screens). They do not stop the whole service. Projection-backed screens (overview, blotter, positions) keep serving from the tables as they last stood, which is stale data rather than an error, so `/readyz` is the signal to trust, not whether pages load. No process may run an older binary against a database a newer one has migrated, and a window in which one does is an outage to declare, not a detail to hide.
+Both directions stop **governed operations**: writes and every ledger read (the audit tail, `verify`, the curves and audit screens). Screens that read only the views may still answer, so `/readyz` is the signal to trust, not whether pages load. No process may run an older binary against a database a newer one has migrated, and a window in which one does is an outage to declare, not a detail to hide.
 
 ## The databases
 
@@ -55,10 +55,10 @@ Render's deploy history for both services shows no GitHub commit trigger ever fi
    ```
 3. **Back up, and prove the backup** by following [Restore](#restore) to the end: the restored copy matches the live tables row for row, and the release that is live now runs on it. **Nothing on the live services changes until both have passed.** A fault found after the deploy is found too late, because by then the backup is the only copy.
 4. **Open the window**, well clear of 02:30 UTC. Leave enough time to finish step 6 before the reset. Do not suspend the cron at this point: a suspended Render service refuses deploys, and step 6 has to deploy it.
-5. **Deploy web**, pinned to the exact commit: `render deploys create <web-id> --commit "$(git rev-parse origin/main)" --wait --confirm`. The pre-deploy `provision` runs `migrate`; check its log for `migrated (...)`. **The one skew this procedure accepts**: on Render the migration runs while the old web instance still serves, so for the length of the deploy an old binary and its projector sit on the migrated schema. Governed writes and ledger reads fail and projection screens go stale. For the demo that is the declared outage. A deployment that cannot accept it must stop the old web before migrating and run the migration as its own step from the new image, then start the new consumers.
+5. **Deploy web**, pinned to the exact commit: `render deploys create <web-id> --commit "$(git rev-parse origin/main)" --wait --confirm`. The pre-deploy `provision` runs `migrate`; check its log for `migrated (...)`. **The one skew this procedure accepts**: on Render the migration runs while the old web instance still serves, so for the length of the deploy an old binary sits on the migrated schema. Governed writes and ledger reads fail. For the demo that is the declared outage. A deployment that cannot accept it must stop the old web before migrating and run the migration as its own step from the new image, then start the new consumers.
 6. **Deploy the cron**: `render deploys create <cron-id> --wait --confirm`. Cron services refuse `--commit` (HTTP 400) and build the branch head, so confirm the head is the commit web took. That check is a **manual L0 guard**, not a guarantee that both services run the same image. The production shape is build once and deploy the identical image digest to every consumer, which matters more than any migration tooling. If this deploy fails, go to [If only one service deploys](#if-only-one-service-deploys).
-7. **Verify, read-only, then close the window**: `morpholog audit verify --database-url "$DATABASE_URL" --views-schema morpholog_views` must report replay `consistent`, tree `intact` and views `intact`. Then run `glasshouse verify` (all six legs) and `/readyz` (all verdicts `ok`), and confirm the deployed commit with `render deploys list <service-id>` for both services (`/healthz` does not name the commit yet).
-8. **Optionally re-seed now** instead of waiting for 02:30: `render jobs create <cron-id> --start-command "uv run python -m glasshouse.cli seed --reset"`. It reports only after all six verify legs pass.
+7. **Verify, read-only, then close the window**: `morpholog audit verify --database-url "$DATABASE_URL" --views-schema morpholog_views` must report replay `consistent`, tree `intact` and views `intact`. Then run `glasshouse verify` (all five legs) and `/readyz` (all verdicts `ok`), and confirm the deployed commit with `render deploys list <service-id>` for both services (`/healthz` does not name the commit yet).
+8. **Optionally re-seed now** instead of waiting for 02:30: `render jobs create <cron-id> --start-command "uv run python -m glasshouse.cli seed --reset"`. It reports only after all five verify legs pass.
 
 `render deploys create` exits 0 on an API 404/400, so read its output rather than trusting the exit code.
 
@@ -89,38 +89,27 @@ Migrations are forward-only, so rolling back rebuilds the schema at the old vers
 
 A backup counts only once it has been restored, compared and run. All of this happens **before** any live service changes.
 
-**A plain `pg_restore` of the whole dump is not enough.** The dump carries TimescaleDB's own catalogue, which fits only the version that wrote it. On 13/12/2026 a dump from Render (TimescaleDB 2.23.0) restored into 2.30.1 printed errors, brought the ledger back whole and left the one hypertable (then `position_hour`, now `position_period`) empty. Compare the two versions first, with `SELECT installed_version, default_version FROM pg_available_extensions WHERE name = 'timescaledb'` on each side (an empty database has only the second). The steps below do not need them to match: they bring back only what cannot be rebuilt (the ledger and the curve prices) and let Glasshouse rebuild the rest. Followed as written on 14/12/2026 between those same two versions: 144 rows in six tables, none different.
+These steps are for a dump of a release without read tables (from [#183](https://github.com/jordan-dimov/glasshouse/pull/183)). A dump from before it carries TimescaleDB's catalogue and tables that a plain restore loses: use this page as it stood at 9bf5f0e, with that release.
 
-**1. Take the dump and the rows to compare it with**, while nobody is writing. The table names are the live release's: one from before delivery periods ([#116](https://github.com/jordan-dimov/glasshouse/issues/116)) has `position_hour` and `market_currency` in place of `position_period` and `declared_market`:
+**1. Take the dump and the rows to compare it with**, while nobody is writing:
 
 ```sh
 export PGTZ=UTC
 rows() {  # rows <database url> <directory>
   mkdir -p "$2"
-  for t in blotter_trade trade_terms_version position_period trade_valuation declared_market curve_payload_period; do
-    psql "$1" -v ON_ERROR_STOP=1 -qc "COPY (SELECT * FROM $t ORDER BY $t::text) TO STDOUT" > "$2/$t" || return 1
+  for t in morpholog.claims morpholog.audit public.curve_payload_period; do
+    psql "$1" -v ON_ERROR_STOP=1 -qc "COPY (SELECT * FROM $t t ORDER BY t::text COLLATE \"C\") TO STDOUT" > "$2/$t" || return 1
   done
 }
 pg_dump -Fc --exclude-table-data=morpholog.audit_order_txn "$DATABASE_URL" > demo.dump
 rows "$DATABASE_URL" live
 ```
 
-**2. Restore into a new, empty database** on a server with TimescaleDB. Work in a checkout of the release that is **live now**, not the one about to be deployed, with `GLASSHOUSE_MORPHOLOG_BIN` naming that release's binary and `GLASSHOUSE_DATABASE_URL` naming the new database:
+**2. Restore into a new, empty database.** Work in a checkout of the release that is **live now**, not the one about to be deployed, with `GLASSHOUSE_MORPHOLOG_BIN` naming that release's binary and `GLASSHOUSE_DATABASE_URL` naming the new database:
 
 ```sh
-# the app tables, made by the release itself
-uv run python -c "
-import os
-from alembic import command
-from glasshouse.provision import alembic_config
-command.upgrade(alembic_config(os.environ['GLASSHOUSE_DATABASE_URL']), 'head')"
-# the ledger, whole, then the curve prices (for a dump from before v0.0.25, add the schema morpholog_read to both lines)
-psql "$GLASSHOUSE_DATABASE_URL" -c 'CREATE SCHEMA morpholog'
-pg_restore --no-owner --no-acl --exit-on-error -n morpholog -d "$GLASSHOUSE_DATABASE_URL" demo.dump
-pg_restore --no-owner --no-acl --exit-on-error --data-only -n public -t curve_payload_period -d "$GLASSHOUSE_DATABASE_URL" demo.dump
-# everything else is rebuilt from those two
+pg_restore --no-owner --no-acl --exit-on-error -d "$GLASSHOUSE_DATABASE_URL" demo.dump
 uv run python -m glasshouse.cli provision
-uv run python -m glasshouse.cli project
 uv run python -m glasshouse.cli verify
 ```
 
@@ -133,7 +122,7 @@ rows "$GLASSHOUSE_DATABASE_URL" restored
 diff -r live restored && wc -l live/*     # no differences, and the counts you expect
 ```
 
-**4. Run that release on the copy**: start the application against it, check that every verdict on `/readyz` is `ok` (the demo has a fourth, `projector`, which a local run does not start), and open Overview, Trades, Positions and Curves.
+**4. Run that release on the copy**: start the application against it, check that every verdict on `/readyz` is `ok`, and open Overview, Trades, Positions and Curves.
 
 Restoring onto Render itself (into the live database, or a new one swapped in by URL) has **not** been rehearsed. Until it has, the reset job is the rollback path for the demo, and the dump is the safety net for anything the reset cannot rebuild.
 
@@ -151,6 +140,6 @@ Only for releases a database may still have to cross. The demo is on v0.0.25, an
 
 ## Model changes
 
-A change to a predicate's shape is not a migration: morpholog has no claim migration, so rows admitted under the old declaration are skew to the new binary (the named decode refuses them, the arity guard counts them). Every Glasshouse database today is fresh-`init` and the demo's nightly reset re-provisions, so a reshape costs nothing yet, but the usual order above is wrong for it: web's pre-deploy `provision` would run the app-schema migration (wiping the projections) while the running web instance's projector meets old-shaped rows and refuses (`projector` red on `/readyz` inside about fifteen seconds).
+A change to a predicate's shape is not a migration: morpholog has no claim migration, so rows admitted under the old declaration are skew to the new binary (the named decode refuses them, the arity guard counts them). Every Glasshouse database today is fresh-`init` and the demo's nightly reset re-provisions, so a reshape costs nothing yet, but the usual order above is wrong for it: web's pre-deploy `provision` would refuse the old ledger, or leave the running web instance reading rows of the old shape.
 
 **Order for a model change**: [back up and prove the backup](#restore), deploy the cron, run the one-off `seed --reset` (the governed schema is dropped and re-initialised at the new shape, then seeded and verified), then deploy web. Rehearse it on a copy of the live database with the same commands in the same order, the reset first: anything run before it, `provision` included, changes what the reset finds. Declare the window; there is no zero-downtime path across a reshape until upstream has a claim migration story.
