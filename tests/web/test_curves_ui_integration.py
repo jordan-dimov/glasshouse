@@ -53,7 +53,7 @@ def test_the_diff_shows_exactly_the_revised_hours_and_each_versions_marks(
     # Hours 08-11 were revised up by exactly 3 EUR; every other hour is
     # identical, so the delta column carries exactly four 3s.
     assert response.text.count('class="numeric">3</td>') == 4
-    # Each version carries all six marks (every trade re-marked).
+    # Each version carries its marks (every trade re-marked).
     assert response.text.count("<h2>Trades valued with") == 2
     with ui as client:
         json_diff = client.get(
@@ -62,11 +62,12 @@ def test_the_diff_shows_exactly_the_revised_hours_and_each_versions_marks(
         ).json()
     deltas = [p["delta"] for p in json_diff["periods"] if p["delta"] != "0"]
     assert deltas == ["3", "3", "3", "3"]  # exact strings on the wire
-    assert len(json_diff["base_marks"]) == 6
+    # Six trades and the day's base, peak and off-peak products.
+    assert len(json_diff["base_marks"]) == 9
     # T-003 was re-marked on the corrected curve under its amended
-    # terms, so the correction carries seven marks: one per trade, and
+    # terms, so the correction carries ten marks: one per trade, and
     # T-003 once per terms version, each named.
-    assert len(json_diff["compare_marks"]) == 9  # seven German trades and the two fills
+    assert len(json_diff["compare_marks"]) == 12  # ten German trades and the two fills
     assert [m["terms_version"] for m in json_diff["compare_marks"] if m["trade"] == "T-003"] == [
         "T-003/v1",
         "T-003/v2",
@@ -102,5 +103,5 @@ def test_the_json_twin_lists_versions_with_exact_hashes(ui: TestClient) -> None:
     assert by_version[CURVE_V2]["supersedes"] == CURVE_V1
     assert all(v["payload"] == "ok" for v in versions)
     assert all(v["payload_hash"].startswith("sha256:") for v in versions)
-    assert by_version[CURVE_V1]["mark_count"] == 6
+    assert by_version[CURVE_V1]["mark_count"] == 9
     assert sorted(by_version[CURVE_V1]["books"]) == ["hedge-de", "spec-de"]

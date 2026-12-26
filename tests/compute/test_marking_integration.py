@@ -39,7 +39,16 @@ from glasshouse.compute.marking import (
 )
 from glasshouse.compute.store import CurveStore, StoreError
 from glasshouse.compute.terms import terms_version_id
-from tests.support import BINARY, DB, login_role, needs_live_stack, open_business_day, provision
+from tests.support import (
+    BINARY,
+    DB,
+    login_role,
+    needs_live_stack,
+    open_business_day,
+    provision,
+    submit,
+    window,
+)
 
 ORG, BOOK, MARKET = "acme-energy", "spec-de", "de-power"
 AS_OF = dt.date(2026, 6, 8)
@@ -91,7 +100,8 @@ def monday(morpholog: GlasshouseClient, store: CurveStore) -> None:
         assert isinstance(morpholog.submit(grant, actor="bootstrap"), Committed)
     open_business_day(morpholog, ORG, AS_OF)
     assert isinstance(
-        morpholog.submit(
+        submit(
+            morpholog,
             CaptureTradeRequest(
                 org=ORG,
                 book=BOOK,
@@ -102,11 +112,10 @@ def monday(morpholog: GlasshouseClient, store: CurveStore) -> None:
                 version=terms_version_id("T-001", 1),
                 quantity=Decimal("10"),
                 price=Decimal("86.25"),
-                delivery_start=T0,
-                delivery_end=T0 + dt.timedelta(hours=3),
+                delivery=window(T0, T0 + dt.timedelta(hours=3)),
                 trade_date=TRADE_DATE,
             ),
-            actor="alice",
+            "alice",
         ),
         Committed,
     )

@@ -163,6 +163,18 @@ def why(explanation: envelopes.Explanation | None) -> str:
             return message
 
 
+def refused_why(refused: envelopes.Rejected) -> str:
+    """One line for a refusal: its same-snapshot explanation when the
+    ledger gave one, otherwise what the refusal itself states, its rule,
+    the figures it compared and where. Never a second question: a
+    refusal is explained only by the decision that made it."""
+    if refused.explanation is not None:
+        return why(refused.explanation)
+    shown = figures(refused.compared, refused.compared_branches)
+    detail = f"{shown}{witnessed('', refused.witness)}" if shown is not None else refused.reason
+    return f"{refused.rule}: {detail}" if refused.rule else detail
+
+
 @dataclass(frozen=True)
 class RowOutcome:
     """One input's fate. `ref` names the input ("line 7" for a CSV row,

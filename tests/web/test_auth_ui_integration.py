@@ -21,7 +21,7 @@ pytestmark = needs_live_stack
 PASSWORD = "integration-demo-pw"
 CSV = (
     "book,trade,trade_date,counterparty,market,direction,quantity,price,delivery_start,delivery_end\n"
-    "spec-de,T-500,2026-06-30,nordkraft,de-power,buy,2,79,2026-07-01T06:00:00Z,2026-07-01T08:00:00Z\n"
+    "spec-de,T-500,2026-06-30,nordkraft,de-power,buy,2,79,2026-07-01T08:00:00Z,2026-07-01T10:00:00Z\n"
 )
 
 

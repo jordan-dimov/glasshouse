@@ -18,6 +18,9 @@ from glasshouse.api.app import create_app
 from tests.support import fake_binary
 
 DEAD_DB = "postgresql://127.0.0.1:1/nowhere"
+# A trade naming a delivery by its id: the shared submission then has
+# nothing to work out or declare, and asks the binary alone.
+NAMED = {"org": "acme-energy", "delivery": "sha256:" + "0" * 64}
 
 _TRANSITION = {"transformation": "capture_trade", "args": [], "actor": "alice"}
 
@@ -78,7 +81,7 @@ def _post(
     with TestClient(create_app()) as client:
         response: httpx.Response = client.post(
             "/explain",
-            json={"transformation": "capture_trade", "args": {}},
+            json={"transformation": "capture_trade", "args": NAMED},
             headers={"X-Actor": "bob"},
         )
     return response

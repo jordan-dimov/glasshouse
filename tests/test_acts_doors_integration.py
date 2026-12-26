@@ -112,8 +112,7 @@ def test_both_doors_get_the_same_decision(ledger: GlasshouseClient, capsys: Any)
             "direction": "buy",
             "quantity": "0.1",
             "limit_price": "80",
-            "delivery_start": "2026-12-24T00:00:00+00:00",
-            "delivery_end": "2026-12-24T01:00:00+00:00",
+            "delivery": "2026-12-24T00:00:00+00:00/2026-12-24T01:00:00+00:00",
             "valid_until": expires.isoformat(),
         }
         placed = by_tool(ledger, "place_instruction", "demo", order)

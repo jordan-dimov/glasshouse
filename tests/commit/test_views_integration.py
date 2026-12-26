@@ -108,7 +108,7 @@ def test_the_applied_surface_seals_itself(applied: sa.Engine) -> None:
     # inventory: 31 base and 5 derived predicate views plus the catalogue.
     client = GlasshouseClient(str(MODEL_FILE), DB, binary=str(BINARY))
     verdict = client.audit_verify(views_schema=VIEWS_SCHEMA).views
-    assert verdict == envelopes.ViewsIntact(views_checked=45)
+    assert verdict == envelopes.ViewsIntact(views_checked=50)
 
 
 def test_applying_does_not_leak_autocommit(applied: sa.Engine) -> None:

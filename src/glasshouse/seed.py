@@ -1,7 +1,8 @@
 """`glasshouse seed`: the Monday-morning demo dataset, deterministically.
 
 One organisation (acme-energy), two books, six trades across two
-counterparties with buys and sells, one official 24-hour curve, one
+counterparties with buys and sells, a base, a peak and an off-peak
+product for the delivery day, one official curve for the day, one
 admitted mark per trade, a curve correction with its re-marks, one
 amendment with its re-mark, projections rebuilt from zero - enough for
 every screen to show a negative somewhere (a net-short delivery hour, a
@@ -34,6 +35,7 @@ from alembic.config import Config
 from alembic.script import ScriptDirectory
 
 from alembic import command
+from glasshouse.acts import submission
 from glasshouse.api import fills
 from glasshouse.commit import (
     MODEL_FILE,
@@ -89,6 +91,7 @@ MARKET_MINUTES = Decimal(60)
 GB_MARKET = "gb-power"
 GB_CURRENCY = "GBP"
 GB_MINUTES = Decimal(30)
+CONVENTIONS = {MARKET: "eex_germany", GB_MARKET: "ice_britain"}
 GB_BOOK = "spec-gb"
 GB_CURVE = "crv-gb-2026-07-01-v1"
 # The actor an MCP client acts as by default (`GLASSHOUSE_MCP_ACTOR`,
@@ -129,8 +132,13 @@ AMENDMENT_EFFECTIVE = AS_OF
 
 # The official German curve: 24 hourly prices, 70 EUR/MWh at midnight
 # rising by one each hour - dull on purpose, so every mark is checkable by eye.
+# From the start of the delivery day in Germany (22:00 UTC the evening
+# before, in summer) to the end of the UTC day, so the day's products
+# and the trades in UTC hours are all covered.
+_HOURS = range(-2, 24)
+
 CURVE = PriceCurve(
-    tuple((DAY + dt.timedelta(hours=hour), Decimal(str(70 + hour))) for hour in range(24)),
+    tuple((DAY + dt.timedelta(hours=hour), Decimal(str(70 + hour))) for hour in _HOURS),
     minutes=60,
 )
 
@@ -141,7 +149,7 @@ CURVE = PriceCurve(
 CORRECTED_CURVE = PriceCurve(
     tuple(
         (DAY + dt.timedelta(hours=hour), Decimal(str(70 + hour + (3 if 8 <= hour < 12 else 0))))
-        for hour in range(24)
+        for hour in _HOURS
     ),
     minutes=60,
 )
@@ -193,6 +201,24 @@ _TRADES: tuple[tuple[str, str, str, str, str, str, int, int], ...] = (
     ("T-005", "spec-de", "stadtwerk-x", "buy", "20", "84", 12, 18),
     ("T-006", "hedge-de", "nordkraft", "sell", "15", "80", 9, 11),
 )
+
+# The delivery day as products, each one trade over all its windows
+# (glasshouse#173): base is the whole German day, peak 08:00-20:00 there,
+# off-peak the two stretches either side of it.
+_PRODUCTS: tuple[tuple[str, str, str, str, str, str], ...] = (
+    ("P-001", "base 2026-07-01", "stadtwerk-x", "buy", "5", "78"),
+    ("P-002", "peak 2026-07-01", "nordkraft", "sell", "4", "84"),
+    ("P-003", "offpeak 2026-07-01", "stadtwerk-x", "buy", "3", "72"),
+)
+PRODUCT_BOOK = "hedge-de"
+
+
+def _window(start: float, end: float) -> str:
+    """A window of the delivery day, as the doors take it."""
+    return (
+        f"{(DAY + dt.timedelta(hours=start)).isoformat()}/"
+        f"{(DAY + dt.timedelta(hours=end)).isoformat()}"
+    )
 
 
 class SeedError(Exception):
@@ -415,6 +441,17 @@ def seed_demo(
         models.DeclareMarketRequest(
             org=ORG, market=GB_MARKET, currency=GB_CURRENCY, minutes=GB_MINUTES
         ),
+        # The exchange whose hours each market's products follow, and
+        # who may declare a product of several windows (off-peak).
+        *(
+            models.DeclareMarketConventionRequest(org=ORG, market=market, convention=convention)
+            for market, convention in CONVENTIONS.items()
+        ),
+        *(
+            models.GrantDeliveryAuthorityRequest(principal=who, org=ORG, market=market)
+            for who in ("alice", "demo")
+            for market in CONVENTIONS
+        ),
         models.GrantCaptureAuthorityRequest(principal="alice", org=ORG, book=GB_BOOK),
         models.GrantCurveAuthorityRequest(principal="carol", org=ORG, market=GB_MARKET),
         models.GrantValuationAuthorityRequest(principal="risk-engine", org=ORG, book=GB_BOOK),
@@ -493,24 +530,16 @@ def seed_demo(
     # The British book first, whole: its trades, its curve, its marks.
     # The German story below then runs to its close uninterrupted.
     for trade, counterparty, direction, quantity, price, start, end in _GB_TRADES:
-        _committed(
-            client.submit(
-                models.CaptureTradeRequest(
-                    org=ORG,
-                    book=GB_BOOK,
-                    trade=trade,
-                    counterparty=counterparty,
-                    market=GB_MARKET,
-                    direction=direction,
-                    version=terms_version_id(trade, 1),
-                    quantity=Decimal(quantity),
-                    price=Decimal(price),
-                    delivery_start=DAY + dt.timedelta(hours=start),
-                    delivery_end=DAY + dt.timedelta(hours=end),
-                    trade_date=TRADE_DATE,
-                ),
-                actor="alice",
-            )
+        _capture(
+            client,
+            GB_BOOK,
+            trade,
+            counterparty,
+            GB_MARKET,
+            direction,
+            quantity,
+            price,
+            _window(start, end),
         )
     _committed(
         register_curve_version(
@@ -530,24 +559,20 @@ def seed_demo(
         )
 
     for trade, book, counterparty, direction, quantity, price, start, end in _TRADES:
-        _committed(
-            client.submit(
-                models.CaptureTradeRequest(
-                    org=ORG,
-                    book=book,
-                    trade=trade,
-                    counterparty=counterparty,
-                    market=MARKET,
-                    direction=direction,
-                    version=terms_version_id(trade, 1),
-                    quantity=Decimal(quantity),
-                    price=Decimal(price),
-                    delivery_start=DAY + dt.timedelta(hours=start),
-                    delivery_end=DAY + dt.timedelta(hours=end),
-                    trade_date=TRADE_DATE,
-                ),
-                actor="alice",
-            )
+        _capture(
+            client,
+            book,
+            trade,
+            counterparty,
+            MARKET,
+            direction,
+            quantity,
+            price,
+            _window(start, end),
+        )
+    for trade, product, counterparty, direction, quantity, price in _PRODUCTS:
+        _capture(
+            client, PRODUCT_BOOK, trade, counterparty, MARKET, direction, quantity, price, product
         )
 
     _committed(
@@ -564,6 +589,10 @@ def seed_demo(
     )
     for trade, book, *_ in _TRADES:
         _committed(value_trade(client, store, actor="risk-engine", org=ORG, book=book, trade=trade))
+    for trade, *_ in _PRODUCTS:
+        _committed(
+            value_trade(client, store, actor="risk-engine", org=ORG, book=PRODUCT_BOOK, trade=trade)
+        )
 
     # The Tuesday correction: v2 supersedes v1 (lineage linked, the old
     # version and its marks stay on the record) and every trade is
@@ -582,30 +611,33 @@ def seed_demo(
         new_version=CURVE_V2,
         curve=CORRECTED_CURVE,
     )
-    if not isinstance(corrected, AtomicCommitted) or len(corrected.acts) != 1 + len(_TRADES):
+    if not isinstance(corrected, AtomicCommitted) or len(corrected.acts) != 1 + len(_TRADES) + len(
+        _PRODUCTS
+    ):
         raise SeedError(f"the Tuesday correction was not committed whole: {corrected!r}")
 
     # Thursday's orders and their fills (see _FILLS), each fill booked as
     # a trade and marked like any other.
     for instruction, execution, trade, quantity, limit_price, fill_price in _FILLS:
         _committed(
-            client.submit(
-                models.PlaceInstructionRequest(
-                    org=ORG,
-                    book=FILL_BOOK,
-                    instruction=instruction,
-                    market=MARKET,
-                    direction="buy",
-                    quantity=Decimal(quantity),
-                    limit_price=Decimal(limit_price),
-                    delivery_start=DAY + dt.timedelta(hours=FILL_HOURS[0]),
-                    delivery_end=DAY + dt.timedelta(hours=FILL_HOURS[1]),
-                    placed_on=AS_OF,
+            submission.propose(
+                client,
+                "place_instruction",
+                "alice",
+                {
+                    "org": ORG,
+                    "book": FILL_BOOK,
+                    "instruction": instruction,
+                    "market": MARKET,
+                    "direction": "buy",
+                    "quantity": quantity,
+                    "limit_price": limit_price,
+                    "delivery": _window(*FILL_HOURS),
+                    "placed_on": AS_OF.isoformat(),
                     # Valid from the moment the seed runs: an instruction
                     # cannot be placed already out of time.
-                    valid_until=dt.datetime.now(dt.UTC) + dt.timedelta(days=1),
-                ),
-                actor="alice",
+                    "valid_until": (dt.datetime.now(dt.UTC) + dt.timedelta(days=1)).isoformat(),
+                },
             )
         )
         _committed(
@@ -645,8 +677,7 @@ def seed_demo(
         trade=trade,
         quantity=AMENDED_QUANTITY,
         price=Decimal(price),
-        delivery_start=DAY + dt.timedelta(hours=start),
-        delivery_end=DAY + dt.timedelta(hours=end),
+        delivery=_window(start, end),
         effective_from=AMENDMENT_EFFECTIVE,
     )
     if not isinstance(amended, AtomicCommitted) or len(amended.acts) != 2:
@@ -666,10 +697,10 @@ def seed_demo(
     return SeedReport(
         org=ORG,
         books=len(BOOKS) + 1,
-        trades=len(_TRADES) + len(_GB_TRADES) + len(_FILLS),
+        trades=len(_TRADES) + len(_PRODUCTS) + len(_GB_TRADES) + len(_FILLS),
         curves=3,
         amendments=1,
-        valuations=2 * len(_TRADES) + 1 + len(_GB_TRADES) + len(_FILLS),
+        valuations=2 * (len(_TRADES) + len(_PRODUCTS)) + 1 + len(_GB_TRADES) + len(_FILLS),
         limits=len(LIMITS),
         checkpoint_rows=anchored.checkpoint.tree_size,
     )
@@ -723,6 +754,41 @@ def project_everything(
                 "unresolved prepared transaction (pg_prepared_xacts)"
             )
         time.sleep(1.0)
+
+
+def _capture(
+    client: GlasshouseClient,
+    book: str,
+    trade: str,
+    counterparty: str,
+    market: str,
+    direction: str,
+    quantity: str,
+    price: str,
+    delivery: str,
+) -> None:
+    """Capture a trade as every door does, declaring its delivery in the
+    same decision when it is new."""
+    _committed(
+        submission.propose(
+            client,
+            "capture_trade",
+            "alice",
+            {
+                "org": ORG,
+                "book": book,
+                "trade": trade,
+                "counterparty": counterparty,
+                "market": market,
+                "direction": direction,
+                "version": terms_version_id(trade, 1),
+                "quantity": quantity,
+                "price": price,
+                "delivery": delivery,
+                "trade_date": TRADE_DATE.isoformat(),
+            },
+        )
+    )
 
 
 def _committed(outcome: object) -> Committed:

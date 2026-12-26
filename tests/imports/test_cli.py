@@ -7,13 +7,14 @@ from pathlib import Path
 import pytest
 
 from glasshouse import cli
-from tests.imports.test_trades import HEADER, MIXED, RECEIPTS
+from tests.imports.test_trades import HEADER, MIXED, RECEIPTS, new_deliveries
 from tests.support import fake_binary
 
 
 def test_import_trades_prints_the_report_and_exits_zero(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    new_deliveries(monkeypatch)
     monkeypatch.setenv("GLASSHOUSE_MORPHOLOG_BIN", str(fake_binary(tmp_path, RECEIPTS)))
     csv_file = tmp_path / "trades.csv"
     csv_file.write_text(MIXED)
@@ -46,6 +47,7 @@ def test_a_batch_that_stops_prints_the_report_then_exits_one(
     # those before re-running the file.
     first_receipt = RECEIPTS.splitlines(keepends=True)[0]
     killed = fake_binary(tmp_path, first_receipt, stderr="Killed", exit_code=137)
+    new_deliveries(monkeypatch)
     monkeypatch.setenv("GLASSHOUSE_MORPHOLOG_BIN", str(killed))
     csv_file = tmp_path / "trades.csv"
     csv_file.write_text(MIXED)

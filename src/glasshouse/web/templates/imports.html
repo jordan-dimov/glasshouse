@@ -50,6 +50,7 @@
        template tests). #}
     <p class="tile__note">Trades: the first line must be exactly</p>
     <p class="mono">book,trade,trade_date,counterparty,market,direction,quantity,price,delivery_start,delivery_end</p>
+    <p>Or one column <span class="mono">delivery</span> in place of the last two: <span class="mono">start/end</span>, or a product such as <span class="mono">peak 2027-03</span>, <span class="mono">base 2027-Q2</span> or <span class="mono">offpeak 2027</span>.</p>
     <p class="tile__note">Prices: the first line must be exactly</p>
     <p class="mono">market,as_of,version,period_start,price</p>
     <p class="tile__note">Dates look like 2026-06-30. Times need an offset, like 2026-07-01T12:00:00+00:00, and must be where a delivery period of the market starts: on the hour in an hourly market, also at half past in a half-hourly one. Direction is buy or sell. Quantity is MW and price is per MWh, in the currency of the market.</p>

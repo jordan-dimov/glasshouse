@@ -146,11 +146,14 @@ def test_positions_show_the_short_hour_and_current_marks(ui: TestClient) -> None
     with ui as client:
         response = client.get("/ui/positions", params={"org": ORG})
     assert response.status_code == 200
-    # T-006 alone in hedge-de makes a net-short hour; T-001, struck above
-    # the curve, carries a negative mark - both rendered loud.
-    assert 'class="numeric neg">-15<' in response.text
+    # T-006's sale in hedge-de makes a net-short hour, net of the day's
+    # base and peak there (-15 + 5 - 4); T-001, struck above the curve,
+    # carries a negative mark - both rendered loud.
+    assert 'class="numeric neg">-14<' in response.text
     assert 'class="numeric neg">-100<' in response.text
-    assert response.text.count("crv-2026-07-01-v2") == 8  # one current mark per trade, all on v2
+    # One current mark per German trade, all on v2: eight, and the day's
+    # three products.
+    assert response.text.count("crv-2026-07-01-v2") == 11
     with ui as client:
         windowed = client.get(
             "/ui/positions",
@@ -169,7 +172,8 @@ def test_the_positions_filter_bar_narrows_the_marks_too(ui: TestClient) -> None:
         by_market = client.get("/ui/positions", params={"org": ORG, "market": "fr-power"})
     assert "T-003" in by_book.text  # a hedge-de mark stays
     assert "T-001" not in by_book.text  # every spec-de mark is gone
-    assert by_book.text.count("crv-2026-07-01-v2") == 5  # hedge-de's five current marks only
+    # hedge-de's current marks only: five trades and the three products.
+    assert by_book.text.count("crv-2026-07-01-v2") == 8
     assert by_market.text.count("crv-2026-07-01-v2") == 0
     assert "No trade here has been valued" in by_market.text
 

@@ -219,14 +219,14 @@ wheels = [
 
 [[package]]
 name = "commodities"
-version = "0.6.0"
+version = "0.9.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "tzdata", marker = "sys_platform == 'win32'" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/88/2d/d39513e444cea5676d8d3a498adff25db929eb5d3aa4a61657e3a142b74a/commodities-0.6.0.tar.gz", hash = "sha256:5aa97b9f5cfb8d6a874f4802c37db457dd6f660131646926ec2df48838c36a33", size = 37760, upload-time = "2026-12-14T18:33:01.24Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/21/0e/45248041a93b86af1e939e53fd7a25f51ffd4c09aa9fb340af59c8468b02/commodities-0.9.0.tar.gz", hash = "sha256:fce0ae4d0fbd935208aa103b35f5c8477b31e3a3d03186227bc05410eed10e13", size = 51182, upload-time = "2026-12-17T17:53:27.603Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/8a/d8/9c8ca4ef7ce558fc3c5b6c9285ce6d8282db080f94bcb2632ccce1b86407/commodities-0.6.0-py3-none-any.whl", hash = "sha256:e47555e4b46ffb381fc199ac636e5420202e39f132b139bc773e49218d527a5b", size = 36618, upload-time = "2026-12-14T18:33:00.028Z" },
+    { url = "https://files.pythonhosted.org/packages/68/b9/78ea0d0ebfcb3623c2525b197729d77d0d7a6d99e484350d669563c5499a/commodities-0.9.0-py3-none-any.whl", hash = "sha256:7e77d9121be6861dd39825601cedb805fc444908e941a82e0b9541401b5c9914", size = 52610, upload-time = "2026-12-17T17:53:26.573Z" },
 ]
 
 [[package]]
@@ -415,6 +415,7 @@ version = "0.1.0a0"
 source = { editable = "." }
 dependencies = [
     { name = "alembic" },
+    { name = "commodities" },
     { name = "fastapi" },
     { name = "jinja2" },
     { name = "mcp" },
@@ -430,7 +431,6 @@ dependencies = [
 
 [package.dev-dependencies]
 dev = [
-    { name = "commodities" },
     { name = "httpx2" },
     { name = "hypothesis" },
     { name = "mypy" },
@@ -443,6 +443,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "alembic", specifier = ">=1.20.1" },
+    { name = "commodities", specifier = ">=0.9.0" },
     { name = "fastapi", specifier = ">=0.168.0" },
     { name = "jinja2", specifier = ">=3.1" },
     { name = "mcp", specifier = ">=2.3.0" },
@@ -458,7 +459,6 @@ requires-dist = [
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "commodities", specifier = ">=0.6.0" },
     { name = "httpx2", specifier = ">=2.18.1" },
     { name = "hypothesis", specifier = ">=6.173.2" },
     { name = "mypy", specifier = ">=2.4.1" },

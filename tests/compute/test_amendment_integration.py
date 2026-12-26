@@ -38,6 +38,8 @@ from tests.support import (
     needs_live_stack,
     open_business_day,
     provision,
+    submit,
+    window,
 )
 
 pytestmark = needs_live_stack
@@ -96,11 +98,10 @@ def _desk(
             version=terms_version_id(f"{org}/{trade}", 1),
             quantity=Decimal("10"),
             price=Decimal("80"),
-            delivery_start=T0,
-            delivery_end=T0 + dt.timedelta(hours=2),
+            delivery=window(T0, T0 + dt.timedelta(hours=2)),
             trade_date=trade_date,
         )
-        assert isinstance(client.submit(capture, actor="alice"), Committed)
+        assert isinstance(submit(client, capture, "alice"), Committed)
     assert isinstance(
         register_curve_version(
             client,
@@ -124,8 +125,7 @@ def _amend(client: GlasshouseClient, org: str, quantity: str, effective: dt.date
         trade=f"{org}/T-1",
         quantity=Decimal(quantity),
         price=Decimal("80"),
-        delivery_start=T0,
-        delivery_end=T0 + dt.timedelta(hours=2),
+        delivery=window(T0, T0 + dt.timedelta(hours=2)),
         effective_from=effective,
     )
 
@@ -195,7 +195,8 @@ def test_lineage_is_a_chain_and_dates_strictly_increase(
     assert isinstance(_amend(client, org, "30", AS_OF), Rejected)
     assert isinstance(_amend(client, org, "30", TRADE_DATE), Rejected)
     # A fork off the superseded version, by hand: refused at the no-fork gate.
-    fork = client.submit(
+    fork = submit(
+        client,
         models.AmendTradeRequest(
             org=org,
             trade=f"{org}/T-1",
@@ -203,11 +204,10 @@ def test_lineage_is_a_chain_and_dates_strictly_increase(
             new_version=f"{org}/T-1/v3",
             quantity=Decimal("30"),
             price=Decimal("80"),
-            delivery_start=T0,
-            delivery_end=T0 + dt.timedelta(hours=2),
+            delivery=window(T0, T0 + dt.timedelta(hours=2)),
             effective_from=AS_OF + dt.timedelta(days=1),
         ),
-        actor="alice",
+        "alice",
     )
     assert isinstance(fork, Rejected)
     # The flow finds the tip on its own and extends the chain.
@@ -323,8 +323,7 @@ def _amend_and_remark(
         trade=f"{org}/T-1",
         quantity=Decimal("20"),
         price=Decimal("80"),
-        delivery_start=T0,
-        delivery_end=T0 + dt.timedelta(hours=2),
+        delivery=window(T0, T0 + dt.timedelta(hours=2)),
         effective_from=effective,
     )
 

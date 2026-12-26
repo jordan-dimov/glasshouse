@@ -66,3 +66,16 @@
 {% macro outcome_key() -%}
 <p class="tile__note"><strong>Refused</strong> means a rule said no. The line in small type is the rule's own name and the figures it compared. <strong>Could not be read</strong> means the row has a mistake in it (a missing value, a number that is not a number), so no rule was asked.</p>
 {%- endmacro %}
+
+{# What a trade or an order delivers, linked to its windows: a delivery of
+   several windows says so, and never reads as one stretch from its first
+   start to its last end. #}
+{% macro delivery_cell(org, row) -%}
+<td><a href="/ui/deliveries/{{ row.delivery | urlencode }}?org={{ org | urlencode }}" title="every window">
+{%- if row.windows > 1 -%}
+{{ row.description or (row.windows ~ " windows") }} <span class="tile__note">({{ row.windows }} windows, {{ row.delivery_start | window(row.delivery_end) }})</span>
+{%- else -%}
+{{ row.delivery_start | window(row.delivery_end) }}
+{%- endif -%}
+</a></td>
+{%- endmacro %}

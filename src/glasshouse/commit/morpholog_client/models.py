@@ -268,6 +268,24 @@ class DeclareMarketRequest:
 
 
 @dataclass(frozen=True)
+class DeclareMarketConventionRequest:
+    """Arguments for `declare_market_convention`."""
+
+    TRANSFORMATION: ClassVar[str] = "declare_market_convention"
+
+    org: str
+    market: str
+    convention: str
+
+    def to_args_named(self) -> dict[str, object]:
+        return {
+            "org": values.encode_named(self.org),
+            "market": values.encode_named(self.market),
+            "convention": values.encode_named(self.convention),
+        }
+
+
+@dataclass(frozen=True)
 class SetPositionLimitRequest:
     """Arguments for `set_position_limit`."""
 
@@ -287,6 +305,108 @@ class SetPositionLimitRequest:
 
 
 @dataclass(frozen=True)
+class DeclareDeliveryWindowsItem:
+    """One row of `windows`, for `declare_delivery`."""
+
+    starts: datetime
+    ends: datetime
+
+    def to_args_named(self) -> dict[str, object]:
+        return {
+            "starts": values.encode_named(self.starts),
+            "ends": values.encode_named(self.ends),
+        }
+
+
+@dataclass(frozen=True)
+class DeclareDeliveryRequest:
+    """Arguments for `declare_delivery`."""
+
+    TRANSFORMATION: ClassVar[str] = "declare_delivery"
+
+    org: str
+    delivery: str
+    market: str
+    first: datetime
+    last: datetime
+    description: str
+    windows: list[DeclareDeliveryWindowsItem]
+
+    def to_args_named(self) -> dict[str, object]:
+        return {
+            "org": values.encode_named(self.org),
+            "delivery": values.encode_named(self.delivery),
+            "market": values.encode_named(self.market),
+            "first": values.encode_named(self.first),
+            "last": values.encode_named(self.last),
+            "description": values.encode_named(self.description),
+            "windows": [row.to_args_named() for row in self.windows],
+        }
+
+
+@dataclass(frozen=True)
+class DeclareWindowRequest:
+    """Arguments for `declare_window`."""
+
+    TRANSFORMATION: ClassVar[str] = "declare_window"
+
+    org: str
+    delivery: str
+    market: str
+    starts: datetime
+    ends: datetime
+
+    def to_args_named(self) -> dict[str, object]:
+        return {
+            "org": values.encode_named(self.org),
+            "delivery": values.encode_named(self.delivery),
+            "market": values.encode_named(self.market),
+            "starts": values.encode_named(self.starts),
+            "ends": values.encode_named(self.ends),
+        }
+
+
+@dataclass(frozen=True)
+class DeclareWindowUnderMandateRequest:
+    """Arguments for `declare_window_under_mandate`."""
+
+    TRANSFORMATION: ClassVar[str] = "declare_window_under_mandate"
+
+    org: str
+    mandate: str
+    delivery: str
+    starts: datetime
+    ends: datetime
+
+    def to_args_named(self) -> dict[str, object]:
+        return {
+            "org": values.encode_named(self.org),
+            "mandate": values.encode_named(self.mandate),
+            "delivery": values.encode_named(self.delivery),
+            "starts": values.encode_named(self.starts),
+            "ends": values.encode_named(self.ends),
+        }
+
+
+@dataclass(frozen=True)
+class GrantDeliveryAuthorityRequest:
+    """Arguments for `grant_delivery_authority`."""
+
+    TRANSFORMATION: ClassVar[str] = "grant_delivery_authority"
+
+    principal: str
+    org: str
+    market: str
+
+    def to_args_named(self) -> dict[str, object]:
+        return {
+            "principal": values.encode_named(self.principal),
+            "org": values.encode_named(self.org),
+            "market": values.encode_named(self.market),
+        }
+
+
+@dataclass(frozen=True)
 class CaptureTradeRequest:
     """Arguments for `capture_trade`."""
 
@@ -302,8 +422,7 @@ class CaptureTradeRequest:
     quantity: Decimal
     # amount in MW (the declaration carries the unit)
     price: Decimal
-    delivery_start: datetime
-    delivery_end: datetime
+    delivery: str
     trade_date: date
 
     def to_args_named(self) -> dict[str, object]:
@@ -317,8 +436,7 @@ class CaptureTradeRequest:
             "version": values.encode_named(self.version),
             "quantity": values.encode_named(self.quantity),
             "price": values.encode_named(self.price),
-            "delivery_start": values.encode_named(self.delivery_start),
-            "delivery_end": values.encode_named(self.delivery_end),
+            "delivery": values.encode_named(self.delivery),
             "trade_date": values.encode_named(self.trade_date),
         }
 
@@ -478,8 +596,7 @@ class TradeUnderMandateRequest:
     quantity: Decimal
     # amount in MW (the declaration carries the unit)
     price: Decimal
-    delivery_start: datetime
-    delivery_end: datetime
+    delivery: str
     trade_date: date
     model: str
 
@@ -493,8 +610,7 @@ class TradeUnderMandateRequest:
             "direction": values.encode_named(self.direction),
             "quantity": values.encode_named(self.quantity),
             "price": values.encode_named(self.price),
-            "delivery_start": values.encode_named(self.delivery_start),
-            "delivery_end": values.encode_named(self.delivery_end),
+            "delivery": values.encode_named(self.delivery),
             "trade_date": values.encode_named(self.trade_date),
             "model": values.encode_named(self.model),
         }
@@ -513,8 +629,7 @@ class AmendTradeRequest:
     quantity: Decimal
     # amount in MW (the declaration carries the unit)
     price: Decimal
-    delivery_start: datetime
-    delivery_end: datetime
+    delivery: str
     effective_from: date
 
     def to_args_named(self) -> dict[str, object]:
@@ -525,8 +640,7 @@ class AmendTradeRequest:
             "new_version": values.encode_named(self.new_version),
             "quantity": values.encode_named(self.quantity),
             "price": values.encode_named(self.price),
-            "delivery_start": values.encode_named(self.delivery_start),
-            "delivery_end": values.encode_named(self.delivery_end),
+            "delivery": values.encode_named(self.delivery),
             "effective_from": values.encode_named(self.effective_from),
         }
 
@@ -545,8 +659,7 @@ class PlaceInstructionRequest:
     quantity: Decimal
     # amount in MW (the declaration carries the unit)
     limit_price: Decimal
-    delivery_start: datetime
-    delivery_end: datetime
+    delivery: str
     placed_on: date
     valid_until: datetime
 
@@ -559,8 +672,7 @@ class PlaceInstructionRequest:
             "direction": values.encode_named(self.direction),
             "quantity": values.encode_named(self.quantity),
             "limit_price": values.encode_named(self.limit_price),
-            "delivery_start": values.encode_named(self.delivery_start),
-            "delivery_end": values.encode_named(self.delivery_end),
+            "delivery": values.encode_named(self.delivery),
             "placed_on": values.encode_named(self.placed_on),
             "valid_until": values.encode_named(self.valid_until),
         }
@@ -790,6 +902,26 @@ class MayRegisterCurveClaim:
             actor=values.named_text("MayRegisterCurve.actor", args["actor"]),
             org=values.named_text("MayRegisterCurve.org", args["org"]),
             market=values.named_text("MayRegisterCurve.market", args["market"]),
+        )
+
+
+@dataclass(frozen=True)
+class MayDeclareDeliveryClaim:
+    """One admitted `MayDeclareDelivery` claim, decoded by declared kind."""
+
+    PREDICATE: ClassVar[str] = "MayDeclareDelivery"
+
+    actor: str
+    org: str
+    market: str
+
+    @classmethod
+    def from_named(cls, args: dict[str, object]) -> MayDeclareDeliveryClaim:
+        values.named_fields("MayDeclareDelivery", args, ("actor", "org", "market"))
+        return cls(
+            actor=values.named_text("MayDeclareDelivery.actor", args["actor"]),
+            org=values.named_text("MayDeclareDelivery.org", args["org"]),
+            market=values.named_text("MayDeclareDelivery.market", args["market"]),
         )
 
 
@@ -1037,6 +1169,29 @@ class MarketClaim:
 
 
 @dataclass(frozen=True)
+class MarketConventionClaim:
+    """One admitted `MarketConvention` claim, decoded by declared kind."""
+
+    PREDICATE: ClassVar[str] = "MarketConvention"
+
+    org: str
+    market: str
+    convention: str
+
+    @classmethod
+    def from_named(cls, args: dict[str, object]) -> MarketConventionClaim:
+        values.named_fields("MarketConvention", args, ("org", "market", "convention"))
+        return cls(
+            org=values.named_text("MarketConvention.org", args["org"]),
+            market=values.named_text("MarketConvention.market", args["market"]),
+            convention=values.named_text(
+                "MarketConvention.convention",
+                args["convention"],
+            ),
+        )
+
+
+@dataclass(frozen=True)
 class TradeCapturedClaim:
     """One admitted `TradeCaptured` claim, decoded by declared kind."""
 
@@ -1070,6 +1225,92 @@ class TradeCapturedClaim:
 
 
 @dataclass(frozen=True)
+class DeliveryClaim:
+    """One admitted `Delivery` claim, decoded by declared kind."""
+
+    PREDICATE: ClassVar[str] = "Delivery"
+
+    org: str
+    delivery: str
+    market: str
+    first: datetime
+    last: datetime
+    declared_by: str
+
+    @classmethod
+    def from_named(cls, args: dict[str, object]) -> DeliveryClaim:
+        values.named_fields(
+            "Delivery",
+            args,
+            ("org", "delivery", "market", "first", "last", "declared_by"),
+        )
+        return cls(
+            org=values.named_text("Delivery.org", args["org"]),
+            delivery=values.named_text("Delivery.delivery", args["delivery"]),
+            market=values.named_text("Delivery.market", args["market"]),
+            first=values.named_timestamp("Delivery.first", args["first"]),
+            last=values.named_timestamp("Delivery.last", args["last"]),
+            declared_by=values.named_text("Delivery.declared_by", args["declared_by"]),
+        )
+
+
+@dataclass(frozen=True)
+class DeliveryWindowClaim:
+    """One admitted `DeliveryWindow` claim, decoded by declared kind."""
+
+    PREDICATE: ClassVar[str] = "DeliveryWindow"
+
+    org: str
+    delivery: str
+    starts: datetime
+    ends: datetime
+
+    @classmethod
+    def from_named(cls, args: dict[str, object]) -> DeliveryWindowClaim:
+        values.named_fields(
+            "DeliveryWindow",
+            args,
+            ("org", "delivery", "starts", "ends"),
+        )
+        return cls(
+            org=values.named_text("DeliveryWindow.org", args["org"]),
+            delivery=values.named_text("DeliveryWindow.delivery", args["delivery"]),
+            starts=values.named_timestamp("DeliveryWindow.starts", args["starts"]),
+            ends=values.named_timestamp("DeliveryWindow.ends", args["ends"]),
+        )
+
+
+@dataclass(frozen=True)
+class DeliveryDescriptionClaim:
+    """One admitted `DeliveryDescription` claim, decoded by declared kind."""
+
+    PREDICATE: ClassVar[str] = "DeliveryDescription"
+
+    org: str
+    delivery: str
+    description: str
+
+    @classmethod
+    def from_named(cls, args: dict[str, object]) -> DeliveryDescriptionClaim:
+        values.named_fields(
+            "DeliveryDescription",
+            args,
+            ("org", "delivery", "description"),
+        )
+        return cls(
+            org=values.named_text("DeliveryDescription.org", args["org"]),
+            delivery=values.named_text(
+                "DeliveryDescription.delivery",
+                args["delivery"],
+            ),
+            description=values.named_text(
+                "DeliveryDescription.description",
+                args["description"],
+            ),
+        )
+
+
+@dataclass(frozen=True)
 class TradeTermsClaim:
     """One admitted `TradeTerms` claim, decoded by declared kind."""
 
@@ -1081,8 +1322,7 @@ class TradeTermsClaim:
     quantity: Decimal
     # amount in MW (the declaration carries the unit)
     price: Decimal
-    delivery_start: datetime
-    delivery_end: datetime
+    delivery: str
     effective_from: date
 
     @classmethod
@@ -1096,8 +1336,7 @@ class TradeTermsClaim:
                 "version",
                 "quantity",
                 "price",
-                "delivery_start",
-                "delivery_end",
+                "delivery",
                 "effective_from",
             ),
         )
@@ -1107,14 +1346,7 @@ class TradeTermsClaim:
             version=values.named_text("TradeTerms.version", args["version"]),
             quantity=values.named_decimal("TradeTerms.quantity", args["quantity"]),
             price=values.named_decimal("TradeTerms.price", args["price"]),
-            delivery_start=values.named_timestamp(
-                "TradeTerms.delivery_start",
-                args["delivery_start"],
-            ),
-            delivery_end=values.named_timestamp(
-                "TradeTerms.delivery_end",
-                args["delivery_end"],
-            ),
+            delivery=values.named_text("TradeTerms.delivery", args["delivery"]),
             effective_from=values.named_date(
                 "TradeTerms.effective_from",
                 args["effective_from"],
@@ -1313,8 +1545,7 @@ class InstructionClaim:
     quantity: Decimal
     # amount in MW (the declaration carries the unit)
     limit_price: Decimal
-    delivery_start: datetime
-    delivery_end: datetime
+    delivery: str
     placed_on: date
     valid_until: datetime
 
@@ -1332,8 +1563,7 @@ class InstructionClaim:
                 "direction",
                 "quantity",
                 "limit_price",
-                "delivery_start",
-                "delivery_end",
+                "delivery",
                 "placed_on",
                 "valid_until",
             ),
@@ -1353,14 +1583,7 @@ class InstructionClaim:
                 "Instruction.limit_price",
                 args["limit_price"],
             ),
-            delivery_start=values.named_timestamp(
-                "Instruction.delivery_start",
-                args["delivery_start"],
-            ),
-            delivery_end=values.named_timestamp(
-                "Instruction.delivery_end",
-                args["delivery_end"],
-            ),
+            delivery=values.named_text("Instruction.delivery", args["delivery"]),
             placed_on=values.named_date("Instruction.placed_on", args["placed_on"]),
             valid_until=values.named_timestamp(
                 "Instruction.valid_until",
@@ -1381,8 +1604,7 @@ class InstructionOpenClaim:
     direction: str
     remaining: Decimal
     # amount in MW (the declaration carries the unit)
-    delivery_start: datetime
-    delivery_end: datetime
+    delivery: str
     valid_until: datetime
 
     @classmethod
@@ -1396,8 +1618,7 @@ class InstructionOpenClaim:
                 "instruction",
                 "direction",
                 "remaining",
-                "delivery_start",
-                "delivery_end",
+                "delivery",
                 "valid_until",
             ),
         )
@@ -1413,14 +1634,7 @@ class InstructionOpenClaim:
                 "InstructionOpen.remaining",
                 args["remaining"],
             ),
-            delivery_start=values.named_timestamp(
-                "InstructionOpen.delivery_start",
-                args["delivery_start"],
-            ),
-            delivery_end=values.named_timestamp(
-                "InstructionOpen.delivery_end",
-                args["delivery_end"],
-            ),
+            delivery=values.named_text("InstructionOpen.delivery", args["delivery"]),
             valid_until=values.named_timestamp(
                 "InstructionOpen.valid_until",
                 args["valid_until"],
@@ -1841,8 +2055,7 @@ class InstructionStandingClaim:
     # amount in MW (the declaration carries the unit)
     limit_price: Decimal
     currency: str
-    delivery_start: datetime
-    delivery_end: datetime
+    delivery: str
     placed_on: date
     valid_until: datetime
     proposer: str
@@ -1866,8 +2079,7 @@ class InstructionStandingClaim:
                 "quantity",
                 "limit_price",
                 "currency",
-                "delivery_start",
-                "delivery_end",
+                "delivery",
                 "placed_on",
                 "valid_until",
                 "proposer",
@@ -1901,13 +2113,9 @@ class InstructionStandingClaim:
                 "InstructionStanding.currency",
                 args["currency"],
             ),
-            delivery_start=values.named_timestamp(
-                "InstructionStanding.delivery_start",
-                args["delivery_start"],
-            ),
-            delivery_end=values.named_timestamp(
-                "InstructionStanding.delivery_end",
-                args["delivery_end"],
+            delivery=values.named_text(
+                "InstructionStanding.delivery",
+                args["delivery"],
             ),
             placed_on=values.named_date(
                 "InstructionStanding.placed_on",

@@ -22,9 +22,11 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 from itertools import pairwise
 
+from glasshouse.api.delivered import windows_by_delivery
 from glasshouse.api.schemas import InstructionRow
 from glasshouse.commit import Moment, models
 from glasshouse.commit.decimals import exact_sums
+from glasshouse.compute.deliveries import Window
 
 _FLAT = Decimal(0)
 
@@ -37,8 +39,7 @@ class BookedTerms:
     book: str
     trade: str
     mw: Decimal
-    delivery_start: dt.datetime
-    delivery_end: dt.datetime
+    windows: tuple[Window, ...]
     effective_from: dt.date
 
 
@@ -90,6 +91,7 @@ def booked(ledger: Moment, *, org: str, book: str | None = None) -> list[BookedT
     book of the organisation."""
     where = {"org": org} if book is None else {"org": org, "book": book}
     trades = {t.trade: t for t in ledger.read(models.TradeCapturedClaim, **where)}
+    windows = windows_by_delivery(ledger, org=org)
     return [
         BookedTerms(
             book=trades[terms.trade].book,
@@ -98,8 +100,7 @@ def booked(ledger: Moment, *, org: str, book: str | None = None) -> list[BookedT
             mw=terms.quantity
             if trades[terms.trade].direction == "buy"
             else terms.quantity.copy_negate(),
-            delivery_start=terms.delivery_start,
-            delivery_end=terms.delivery_end,
+            windows=windows[terms.delivery],
             effective_from=terms.effective_from,
         )
         for terms in ledger.read(models.TradeTermsClaim, org=org)
@@ -124,19 +125,28 @@ def _in_force(versions: Iterable[BookedTerms], on: dt.date) -> list[BookedTerms]
     return list(latest.values())
 
 
-def _stretches(terms: Iterable[BookedTerms], held: Iterable[InstructionRow]) -> Iterator[_Stretch]:
+def _stretches(
+    terms: Iterable[BookedTerms],
+    held: Iterable[InstructionRow],
+    windows: dict[str, tuple[Window, ...]],
+) -> Iterator[_Stretch]:
+    """Every stretch of time the book delivers in, between two instants
+    where a window of a trade or an instruction starts or ends: so a gap
+    between two windows of one delivery holds nothing."""
     changes: defaultdict[dt.datetime, _Change] = defaultdict(_Change)
     for trade in terms:
-        for at, sign in ((trade.delivery_start, 1), (trade.delivery_end, -1)):
-            changes[at].net += sign * trade.mw
-            changes[at].delivering += sign
+        for window in trade.windows:
+            for at, sign in ((window.starts, 1), (window.ends, -1)):
+                changes[at].net += sign * trade.mw
+                changes[at].delivering += sign
     for instruction in held:
-        for at, sign in ((instruction.delivery_start, 1), (instruction.delivery_end, -1)):
-            if instruction.direction == "buy":
-                changes[at].bought += sign * instruction.holding_mw
-            else:
-                changes[at].sold += sign * instruction.holding_mw
-            changes[at].delivering += sign
+        for window in windows[instruction.delivery]:
+            for at, sign in ((window.starts, 1), (window.ends, -1)):
+                if instruction.direction == "buy":
+                    changes[at].bought += sign * instruction.holding_mw
+                else:
+                    changes[at].sold += sign * instruction.holding_mw
+                changes[at].delivering += sign
     at_once = _Change()
     instants = sorted(changes)
     for start, end in pairwise(instants):
@@ -154,6 +164,7 @@ def against_limits(
     held: Iterable[InstructionRow],
     caps: dict[str, Decimal],
     *,
+    windows: dict[str, tuple[Window, ...]],
     today: dt.date,
     start: dt.datetime | None = None,
     end: dt.datetime | None = None,
@@ -170,9 +181,12 @@ def against_limits(
     which the book changes. So does this, for an act dated `today`: a
     trade cut from next month still uses its room until then. `start` and
     `end` are the delivery window asked about; times outside it are left
-    out. Added up exactly, as the ledger adds (`exact_sums`)."""
+    out. `windows` are those of the deliveries the instructions name.
+    Added up exactly, as the ledger adds (`exact_sums`)."""
     with exact_sums():
-        return _against_limits(versions, held, caps, today=today, start=start, end=end)
+        return _against_limits(
+            versions, held, caps, windows=windows, today=today, start=start, end=end
+        )
 
 
 def _against_limits(
@@ -180,6 +194,7 @@ def _against_limits(
     held: Iterable[InstructionRow],
     caps: dict[str, Decimal],
     *,
+    windows: dict[str, tuple[Window, ...]],
     today: dt.date,
     start: dt.datetime | None,
     end: dt.datetime | None,
@@ -196,7 +211,7 @@ def _against_limits(
         dates = {today} | {v.effective_from for v in by_book[book] if v.effective_from > today}
         tightest: _Stretch | None = None
         for on in sorted(dates):
-            for stretch in _stretches(_in_force(by_book[book], on), holding[book]):
+            for stretch in _stretches(_in_force(by_book[book], on), holding[book], windows):
                 if (end is not None and stretch.start >= end) or (
                     start is not None and stretch.end <= start
                 ):
@@ -237,6 +252,7 @@ def read(
         booked(ledger, org=org, book=book),
         [row for row in held if book is None or row.book == book],
         {c.book: c.cap for c in ledger.read(models.PositionLimitClaim, **where)},
+        windows=windows_by_delivery(ledger, org=org),
         today=(now or dt.datetime.now(dt.UTC)).date(),
         start=start,
         end=end,

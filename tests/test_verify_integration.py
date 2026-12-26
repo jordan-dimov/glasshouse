@@ -29,7 +29,16 @@ from glasshouse.compute.terms import terms_version_id
 from glasshouse.projections import catch_up, rebuild, replay
 from glasshouse.projections.tables import metadata as projection_metadata
 from glasshouse.verify import verify
-from tests.support import BINARY, DB, login_role, needs_live_stack, open_business_day, provision
+from tests.support import (
+    BINARY,
+    DB,
+    login_role,
+    needs_live_stack,
+    open_business_day,
+    provision,
+    submit,
+    window,
+)
 
 ORG, BOOK, MARKET = "acme-energy", "spec-de", "de-power"
 T0 = dt.datetime(2026, 7, 1, tzinfo=dt.UTC)
@@ -72,7 +81,8 @@ def monday(morpholog: GlasshouseClient, engine: sa.Engine, store: CurveStore) ->
         assert isinstance(morpholog.submit(grant, actor="bootstrap"), Committed)
     open_business_day(morpholog, ORG, dt.date(2026, 6, 8))
     assert isinstance(
-        morpholog.submit(
+        submit(
+            morpholog,
             models.CaptureTradeRequest(
                 org=ORG,
                 book=BOOK,
@@ -83,11 +93,10 @@ def monday(morpholog: GlasshouseClient, engine: sa.Engine, store: CurveStore) ->
                 version=terms_version_id("T-001", 1),
                 quantity=Decimal("10"),
                 price=Decimal("86.25"),
-                delivery_start=T0,
-                delivery_end=T0 + dt.timedelta(hours=3),
+                delivery=window(T0, T0 + dt.timedelta(hours=3)),
                 trade_date=TRADE_DATE,
             ),
-            actor="alice",
+            "alice",
         ),
         Committed,
     )
@@ -124,8 +133,7 @@ def monday(morpholog: GlasshouseClient, engine: sa.Engine, store: CurveStore) ->
             trade="T-001",
             quantity=Decimal("6"),
             price=Decimal("86.25"),
-            delivery_start=T0,
-            delivery_end=T0 + dt.timedelta(hours=3),
+            delivery=window(T0, T0 + dt.timedelta(hours=3)),
             effective_from=dt.date(2026, 6, 8),
         ),
         Committed,

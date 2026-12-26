@@ -43,6 +43,7 @@ from glasshouse.projections.projector import replay
 from glasshouse.projections.tables import (
     blotter_trade,
     declared_market,
+    delivery,
     position_period,
     trade_valuation,
 )
@@ -156,11 +157,21 @@ def snapshot(
         (row["org"], row["market"]): row
         for row in _dicts(declared_market, replayed.tables["declared_market"])
     }
+    # And what a trade delivers, from the deliveries declared by then.
+    deliveries = {
+        (row["org"], row["delivery"]): {
+            "windows": row["windows"],
+            "description": row["description"],
+        }
+        for row in _dicts(delivery, replayed.tables["delivery"])
+    }
     return Snapshot(
         at=at,
         transitions=replayed.transitions,
         trades=[
-            row | {"currency": markets[row["org"], row["market"]]["currency"]}
+            row
+            | {"currency": markets[row["org"], row["market"]]["currency"]}
+            | deliveries[row["org"], row["delivery"]]
             for row in _dicts(blotter_trade, replayed.tables["blotter_trade"])
         ],
         positions=[
