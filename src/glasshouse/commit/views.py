@@ -11,10 +11,8 @@ hand-rolled, which law 4 forbids), and our gate is that the committed
 artefact still matches what the binary produces.
 
 The facts the ledger works out (`derived` in the rule file) have views
-too, generated with `--derived live`: each is computed from the claims
-when it is read, so it is never out of date. Morpholog's other choice is
-a cache that something must refresh. Nothing here did, so until v0.0.23
-those views were always empty.
+too. Each is computed from the claims when it is read, so it is never out
+of date.
 
 The views are the *official inspection model*, not the app's primary
 read model - that stays the projection tables (law 4 again). They are
@@ -34,8 +32,8 @@ import psycopg.errors
 import sqlalchemy as sa
 
 # The committed, byte-exact view surface; regenerate with
-# `morpholog generate views <MODEL_FILE> --derived live --out` and the drift gate keeps
-# it honest against the pinned binary.
+# `morpholog generate views <MODEL_FILE> --out` and the drift gate keeps it
+# honest against the pinned binary.
 VIEWS_FILE = Path(__file__).parent / "morpholog_views.sql"
 
 # Where the generated script lands its views and catalogue.
@@ -75,7 +73,7 @@ def apply_views(engine: sa.Engine) -> None:
 
     PostgreSQL will not replace a view with one whose columns differ.
     Only the views of the facts the ledger works out can come to that (a
-    surface from before they were live, or a changed `derived`): a stored
+    changed `derived`): a stored
     fact cannot change shape under a ledger that is kept, because
     `provision` checks the rules against its claims first. Those views,
     and the catalogue, which depends on them, are dropped and created

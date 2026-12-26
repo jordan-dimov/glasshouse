@@ -284,10 +284,14 @@ def test_a_writer_that_never_ends_is_a_refusal_not_a_hang(
 
 
 def _earlier_surface(engine: sa.Engine, path: Path) -> None:
-    """The surface releases before v0.0.23 applied, its derived views read
-    from a cache: other columns under the same names."""
+    """The surface of earlier rules, in which a fact the ledger works out
+    had a field by another name: another column in the same view."""
+    rules = MODEL_FILE.read_text()
+    assert rules.count("approved_by") == 2  # declared, and worked out
+    earlier = path.with_suffix(".morph")
+    earlier.write_text(rules.replace("approved_by", "approver"))
     subprocess.run(
-        [str(BINARY), "generate", "views", str(MODEL_FILE), "--out", str(path)],
+        [str(BINARY), "generate", "views", str(earlier), "--out", str(path)],
         check=True,
         capture_output=True,
     )
@@ -302,7 +306,7 @@ def test_views_whose_columns_changed_are_replaced(
     book: tuple[GlasshouseClient, sa.Engine], tmp_path: Path
 ) -> None:
     client, engine = book
-    _earlier_surface(engine, tmp_path / "cached.sql")
+    _earlier_surface(engine, tmp_path / "earlier.sql")
     apply_views(engine)
     assert views_model_hash(engine) == MODEL_HASH
     verdict = client.audit_verify(views_schema=VIEWS_SCHEMA).views
@@ -319,7 +323,7 @@ ROLES = ('"gh-auditor"', "gh_partial", "gh_stranger")
 def roles(book: tuple[GlasshouseClient, sa.Engine], tmp_path: Path) -> Iterator[sa.Engine]:
     """Three readers of the surface an earlier release applied."""
     _, engine = book
-    _earlier_surface(engine, tmp_path / "cached.sql")
+    _earlier_surface(engine, tmp_path / "earlier.sql")
     with engine.begin() as connection:
         for role in ROLES:
             connection.execute(sa.text(f"CREATE ROLE {role}"))
@@ -423,7 +427,7 @@ def test_replacing_views_never_drops_an_operators_own(
     book: tuple[GlasshouseClient, sa.Engine], tmp_path: Path
 ) -> None:
     _, engine = book
-    _earlier_surface(engine, tmp_path / "cached.sql")
+    _earlier_surface(engine, tmp_path / "earlier.sql")
     with engine.begin() as connection:
         connection.execute(
             sa.text(
@@ -432,14 +436,15 @@ def test_replacing_views_never_drops_an_operators_own(
             )
         )
     try:
+        before = views_model_hash(engine)
+        assert before != MODEL_HASH
         with pytest.raises(psycopg.errors.DependentObjectsStillExist, match="my_report"):
             apply_views(engine)
         with pytest.raises(ProvisionError, match=r"not its views: (.|\n)*my_report"):
             run_provision(DB)
         with engine.connect() as connection:  # and nothing was changed
-            # Planned, not run: a cache nobody has refreshed refuses to answer.
-            connection.execute(sa.text("EXPLAIN SELECT * FROM public.my_report")).all()
-        assert views_model_hash(engine) == MODEL_HASH
+            connection.execute(sa.text("SELECT * FROM public.my_report")).all()
+        assert views_model_hash(engine) == before
     finally:
         with engine.begin() as connection:
             connection.execute(sa.text("DROP VIEW IF EXISTS public.my_report"))

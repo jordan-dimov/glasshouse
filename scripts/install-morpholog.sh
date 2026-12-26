@@ -37,10 +37,10 @@
 # for the substrate canary, which is deliberately never a merge gate.
 set -eu
 
-VERSION=v0.0.24
-SHA256_LINUX_X86_64=385bb37ff10550830d7d859478ccd762961848e0fbed2df401e234d1db947568
-SHA256_LINUX_ARM64=50bfd37e6ef51fcea37e04b7661529e4b0d0c7d893106037b821a8d354ee492a
-SHA256_MACOS_ARM64=9aabfdde620accffc36ac4cfe492d18acfe87d8dc02c7406cce01560772d469c
+VERSION=v0.0.25
+SHA256_LINUX_X86_64=0056520f74c0773681aabd460b9e151725da989fbaf33cb87f9dca9b4f5216da
+SHA256_LINUX_ARM64=fafe4b3d392a9b63c0326269df9aeab0e58d7f9e6d3be3ab6f3d951f30c60e1f
+SHA256_MACOS_ARM64=62f99f04c21318569fcfc7a1368faaad9316f8fbcb1e921ecb1159f3e6ab8249
 
 dest=${1:?usage: install-morpholog.sh <dest-dir> [main-latest]}
 channel=${2:-pinned}

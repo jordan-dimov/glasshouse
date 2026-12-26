@@ -54,7 +54,7 @@ Read the note of every release, above all its "For embedders" list, but upgrade 
 1. Write down the reason, and what the notes since our version say about anything we use.
 2. Change the version and all three checksums in `scripts/install-morpholog.sh`. Fetch the published `.sha256` files; do not retype them.
 3. Run `check --verbose` and `check --strict`. Every invariant must be on the compiled route. The only predicate read whole should be the one in `establish_ledger`, which runs once.
-4. Regenerate the client (`generate python-client ... --out src/glasshouse/commit`), the views (`generate views ... --derived live`) and the schema (`schema --all ... > src/glasshouse/commit/morpholog_schema.json`), and read the differences.
+4. Regenerate the client (`generate python-client ... --out src/glasshouse/commit`), the views (`generate views ...`) and the schema (`schema --all ... > src/glasshouse/commit/morpholog_schema.json`), and read the differences.
 5. Rehearse on a ledger seeded by the old release: `glasshouse provision`, `audit verify` against a checkpoint saved before the upgrade, `glasshouse verify`, and `rehearse` over its history. Read every row that is not `same`, and `final_record`, which lists the rules the record breaks as it stands.
 6. Run the full live suite.
 7. Update this page where it is no longer true, and the runbook if the database steps differ.
@@ -100,7 +100,7 @@ If `MODEL_HASH` did not move, the deploy is the ordinary one. If it did, follow 
 - **`hash()` can be stale once.** The first call after the first-use check returns that check's answer. `glasshouse verify` asks twice and uses the second.
 - **An as-of read refuses a moment that is not final.** The refusal has no code, so `api/asof.py` recognises the words `is not settled`. If the wording changes, the reader gets an error, never a wrong answer, and a live test fails.
 - **`let` in a definition is substituted as text.** It names a figure without storing it. Since v0.0.21 one evaluation computes each repeated sum once.
-- **A worked-out fact's view is live.** It is computed from the claims on every read (`--derived live`). Morpholog's default is a cache that something must refresh. Glasshouse never refreshed it, so before v0.0.23 those five views were always empty, whatever the ledger held. The screens never read them; anyone querying them in SQL was told there was nothing.
+- **A worked-out fact's view is computed from the claims on every read.** Since v0.0.25 there is no other kind. (Before v0.0.23 ours read a cache that nothing refreshed, so those five views were always empty, whatever the ledger held.)
 - **A live view names what it could not work out**, in `_morpholog_error`, and keeps the row. Count those rows before relying on a total. `one_moment` refuses the read if there is one.
 - **A plain fact's view shows a value of another kind or unit as empty,** and `_morpholog_shape_matches` is false on that row. SQL's `SUM` passes over it without a word; `one_moment` refuses the read. (Until v0.0.24 a stored 5000 kW read as 5000 in a column of MW.) No act can store one. `glasshouse provision` compares every stored claim with the rules and stops if one does not fit, and `glasshouse verify` finds a claim that no act put there.
 - **Room under a limit is worked out in Python, from facts read at one moment** (`api/limits.py`), never from the projection, which follows the ledger a moment behind. As a live view, one side of the sum took 59 s for a book of 1,000 trades. A test holds the Python to the rule: the ledger admits exactly the room shown.
@@ -111,6 +111,7 @@ If `MODEL_HASH` did not move, the deploy is the ordinary one. If it did, follow 
 - **Numbers are held exactly or refused:** at most 28 decimal places and 29 digits. Read them from text with `glasshouse.commit.decimals`. A compared figure that no decimal can hold is shown as a fraction, such as `1/3 MW`.
 - **A fact in the wrong shape is an error, not a refusal.** `provision` checks the rule file against the stored facts before any write resumes.
 - **A receipt needs a complete evidence pack and a checkpoint.** It proves a figure as of a checkpoint, not as of any moment.
+- **Check a receipt with the release that made it.** A later release whose semantics version moved answers `not_re_evaluated` and exits 1. That says it did not decide, not that the figure is wrong.
 
 ## What it costs
 

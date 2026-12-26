@@ -468,9 +468,7 @@ class Morpholog:
             args.append("--confirm")
         return envelopes.InitReport.from_json(self._json(*args))
 
-    def migrate(
-        self, *, check: bool = False, prepare: bool = False
-    ) -> envelopes.MigrationReport:
+    def migrate(self, *, check: bool = False) -> envelopes.MigrationReport:
         """Bring the database up to the schema this binary expects.
 
         The migrations are embedded in the binary, so an upgrade needs
@@ -491,20 +489,10 @@ class Morpholog:
 
             if not client.migrate(check=True).is_current:
                 ...
-
-        `prepare` does everything except the one step that pauses writers:
-        the plain migrations and every preparation step of the staged one,
-        which then stays pending with its `activation_preflight` reporting
-        `ready`. A later plain `migrate()` completes it, in the window you
-        choose. `check` and `prepare` exclude each other.
         """
-        if check and prepare:
-            raise ValueError("check and prepare exclude each other")
         args = ["migrate", "--database-url", self.database_url]
         if check:
             args.append("--check")
-        if prepare:
-            args.append("--prepare")
         return envelopes.MigrationReport.from_json(self._report(self._invoke(*args)))
 
     def provision_indexes(
@@ -1038,9 +1026,8 @@ class Morpholog:
 
     def derived(self, name: str, *, as_of: str | None = None) -> list[envelopes.ClaimInstance]:
         """Compute a read-side view (a derived claim) directly from the
-        admitted claims - the authoritative, always-live read; it never
-        consults the ``refresh_derived`` cache. Rows are tagged
-        ``ClaimInstance``s, the same shape ``claims`` returns.
+        admitted claims - the authoritative, always-live read. Rows are
+        tagged ``ClaimInstance``s, the same shape ``claims`` returns.
 
         `as_of` computes the view over the state as it was at a past
         moment - a transition id, or an RFC 3339 timestamp resolved to
@@ -1166,20 +1153,6 @@ class Morpholog:
             self._json(
                 "inspect", "coverage", self.file,
                 "--json",
-                "--database-url", self.database_url,
-            )
-        )
-
-    def refresh_derived(self) -> envelopes.RefreshDerivedReport:
-        """Recompute every derived claim with the kernel and publish a
-        new generation of the ``morpholog_read`` cache that the
-        generated derived SQL views read. Operational, out of band:
-        run it after an import or on a schedule. It feeds only the SQL
-        views - the ``derived`` reads above compute live and never
-        need it."""
-        return envelopes.RefreshDerivedReport.from_json(
-            self._json(
-                "refresh", "derived", self.file,
                 "--database-url", self.database_url,
             )
         )

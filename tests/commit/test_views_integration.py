@@ -67,8 +67,6 @@ def test_the_committed_views_are_what_the_binary_generates(tmp_path: Path) -> No
             "generate",
             "views",
             str(MODEL_FILE),
-            "--derived",
-            "live",
             "--out",
             str(regenerated),
         ],
