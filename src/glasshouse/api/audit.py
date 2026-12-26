@@ -8,7 +8,7 @@ to the ledger, not to one organisation - callers present all of it and
 may highlight the rows that mention their org, never silently filter.
 
 The whole tail is fetched and sliced by the caller: the upstream tail
-deliberately has no limit (the poll loop is the projector's own), which
+deliberately has no limit, which
 is honest at demo scale; a bounded read is part of the filed upstream
 ask.
 """

@@ -45,7 +45,6 @@ from glasshouse.acts import submission
 from glasshouse.commit import MODEL_FILE, Committed, GlasshouseClient
 from glasshouse.commit.morpholog_client import models
 from glasshouse.compute.store import engine_url
-from glasshouse.projections import catch_up
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent.parent
@@ -474,11 +473,6 @@ def one_task(
     seed(url)
     client = GlasshouseClient(str(MODEL_FILE), url)
     door = run_setup(client, task["setup"])
-    # Setups are written as people through the commit layer; the read
-    # model the door serves must see them before the agent looks.
-    projected = sa.create_engine(engine_url(url))
-    catch_up(client, projected)
-    projected.dispose()
     before = len(audit_rows(client))
     since = dt.datetime.now(dt.UTC)
     with tempfile.TemporaryDirectory() as tmp:

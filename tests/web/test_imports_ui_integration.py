@@ -1,6 +1,6 @@
 """The Imports workbench against the real stack: the first governed
 writes from a browser. Preview commits nothing; commit produces
-receipts with transition ids and catches the projections up; a
+receipts with transition ids; a
 re-commit of the same bytes comes back all rejected (the double-submit
 story proven, not tokenised). Self-provisioned module slate.
 """
@@ -76,8 +76,7 @@ def test_the_workbench_previews_commits_and_survives_a_resubmit(ui: TestClient) 
         assert "1 recorded" in receipts.text
         assert "badge--committed" in receipts.text
         assert "badge--quarantined" in receipts.text
-        assert "The screens are up to date" in receipts.text
-        # The inline catch-up made the write visible on the blotter.
+        # And the write is on the blotter at once.
         assert "T-100" in client.get("/ui/blotter", params={"org": ORG}).text
 
         # The double-submit story, proven: the same bytes again come

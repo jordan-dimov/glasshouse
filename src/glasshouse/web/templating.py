@@ -37,25 +37,6 @@ def _window(start: dt.datetime, end: dt.datetime) -> str:
     return f"{first:%Y-%m-%d %H:%M} - {to}Z"
 
 
-def _ago(instant: dt.datetime | None, *, now: dt.datetime | None = None) -> str:
-    """How long ago, in the coarsest honest unit. Operational wall-clock
-    only - never a delivery period, whose instants are exact by law."""
-    if instant is None:
-        return "never"
-    seconds = ((now or dt.datetime.now(dt.UTC)) - instant.astimezone(dt.UTC)).total_seconds()
-    if seconds < 0:
-        # A clock that disagrees with the database is worth showing as
-        # itself rather than rendering a negative age as "just now".
-        return "ahead of this clock"
-    if seconds < 90:
-        return f"{int(seconds)}s ago"
-    if seconds < 5400:
-        return f"{int(seconds // 60)}m ago"
-    if seconds < 172800:
-        return f"{int(seconds // 3600)}h ago"
-    return f"{int(seconds // 86400)}d ago"
-
-
 # What each rule's refusal means to someone who has never read the rule
 # file. The rule's own name and figures are always shown beside it: this
 # is a gloss, never a replacement, and a rule not listed here simply has
@@ -301,7 +282,6 @@ templates.env.globals["static_version"] = hashlib.sha256(
 ).hexdigest()[:10]
 templates.env.filters["utc"] = _utc
 templates.env.filters["window"] = _window
-templates.env.filters["ago"] = _ago
 templates.env.globals["viewing"] = _viewing
 templates.env.filters["plain_rule"] = _plain_rule
 templates.env.globals["outcome_words"] = OUTCOMES_IN_PLAIN_WORDS

@@ -26,9 +26,10 @@ Every week the substrate canary runs the live suite against Morpholog's main bra
 | `propose_batch` | Trade imports. Each row is its own decision, so part of a file can be accepted. |
 | `explain`, `explain_acts` | Import previews, `/explain` and the agents' dry runs. Nothing is recorded. `explain_acts` asks about a trade and the declaration of its new delivery as one decision, the way `transact` would take them. |
 | `digest`, `digest_set`, in the rules and in the client | A delivery's id is the digest of its windows. The ledger refuses any other. |
+| The generated views, with `morpholog.audit` for who and when (`api/queries.py`) | Trades, their terms, positions and marks, now and at a past moment. |
 | The generated views, read at one moment (`one_moment`) | What the screens, the API and the agents' tools show from the ledger as it stands now: limits, market currencies, mandates, and the facts the ledger works out (`InstructionStanding`, `UnansweredBreach`, `ValuationOnBusinessDate`, `ValuationGap`, `BusinessDayTotal`). |
 | `claims_named` | Single facts read before a proposal, such as a trade's terms. |
-| `audit_named` | The projector, as-of viewing and the Audit screen. |
+| `audit_named` | The Audit screen and the agents' history. |
 | `rejections` | The refusal log. It is an operational aid that can miss a refusal, never part of the record, and every answer says so. |
 | `audit_checkpoint`, `audit_export`, `audit_verify_pack`, `audit_verify` | Checkpoints, evidence packs and `glasshouse verify`. |
 | `audit receipt` | `glasshouse prove-totals`: proof of the business day's totals. |
@@ -45,7 +46,6 @@ Every week the substrate canary runs the live suite against Morpholog's main bra
 - **Mark every override of a generated method with `@override`.** After a rename, mypy then reports it instead of leaving a method nobody calls.
 - **Report friction upstream. Do not work around it silently.** Every request needs a concrete Glasshouse case behind it.
 - **Morpholog never needs to understand power.** It sees names and rules.
-- **TimescaleDB stays beside Morpholog, never under it.** Hypertables belong only in Glasshouse's own schema.
 
 ## Upgrading to a new release
 
@@ -98,12 +98,15 @@ If `MODEL_HASH` did not move, the deploy is the ordinary one. If it did, follow 
 - **Audit order is the order of effects, not the order of decisions.** Of two acts at the same moment, one decided on the earlier state can be listed second. Test what an act was decided on, not where it is listed.
 - **Read the audit log through the client, never with SQL.** The client withholds rows that a write in progress could still precede. A stuck writer or an unresolved prepared transaction can hold it back; an idle transaction cannot.
 - **`hash()` can be stale once.** The first call after the first-use check returns that check's answer. `glasshouse verify` asks twice and uses the second.
+- **The book is read from append-only facts, so the past needs no replay.** A fact names the change that recorded it (`_morpholog_asserted_in`), and the audit row of that change gives its place in time: `coalesce(ordered_at, committed_at)`, the instant Morpholog's own as-of reads go by. A test holds every fact these reads use to `append only` in the rules, and another compares the answers with `claims_named(as_of=)`.
+- **Reads that join the views turn `enable_nestloop` off, for their own transaction.** PostgreSQL has no statistics on a view's worked-out columns and expects one row from each: 15.8 s against 0.07 s at 3,516 trades.
+- **A view says when a stored fact is not of the declared shape** (`_morpholog_shape_matches`). A read that meets one is refused, because a sum would leave it out unseen.
 - **An as-of read refuses a moment that is not final.** The refusal has no code, so `api/asof.py` recognises the words `is not settled`. If the wording changes, the reader gets an error, never a wrong answer, and a live test fails.
 - **`let` in a definition is substituted as text.** It names a figure without storing it. Since v0.0.21 one evaluation computes each repeated sum once.
 - **A worked-out fact's view is computed from the claims on every read.** Since v0.0.25 there is no other kind. (Before v0.0.23 ours read a cache that nothing refreshed, so those five views were always empty, whatever the ledger held.)
 - **A live view names what it could not work out**, in `_morpholog_error`, and keeps the row. Count those rows before relying on a total. `one_moment` refuses the read if there is one.
 - **A plain fact's view shows a value of another kind or unit as empty,** and `_morpholog_shape_matches` is false on that row. SQL's `SUM` passes over it without a word; `one_moment` refuses the read. (Until v0.0.24 a stored 5000 kW read as 5000 in a column of MW.) No act can store one. `glasshouse provision` compares every stored claim with the rules and stops if one does not fit, and `glasshouse verify` finds a claim that no act put there.
-- **Room under a limit is worked out in Python, from facts read at one moment** (`api/limits.py`), never from the projection, which follows the ledger a moment behind. As a live view, one side of the sum took 59 s for a book of 1,000 trades. A test holds the Python to the rule: the ledger admits exactly the room shown.
+- **Room under a limit is worked out in Python, from facts read at one moment** (`api/limits.py`). As a live view, one side of the sum took 59 s for a book of 1,000 trades. A test holds the Python to the rule: the ledger admits exactly the room shown.
 - **In a worked-out fact, match every claim before comparing anything.** A live view narrows to one organisation only by the claims it matches before its first comparison. So a condition that compares (`trade_terms_in_force_on`) goes last, and never inside a definition that is the whole `over` line ([morpholog#1013](https://github.com/jordan-dimov/morpholog/issues/1013)). With 40 organisations of 100 trades, that order took one organisation's valuations from 2,032 ms to 121 ms, and one organisation's unreadable date no longer stopped the others' reads.
 - **Name each result once in the `over` line,** or its figures are computed once per match ([morpholog#1011](https://github.com/jordan-dimov/morpholog/issues/1011)).
 - **`one_moment` waits for the writes in flight**, a few milliseconds beside an import. One transaction left open would hold it for ever, so it gives up after ten seconds.

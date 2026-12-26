@@ -44,7 +44,6 @@ from glasshouse.commit import GlasshouseClient, MorphologError
 from glasshouse.compute.store import CurveStore
 from glasshouse.config import Settings, get_settings
 from glasshouse.logging import configure_logging, get_logger
-from glasshouse.projections.runner import RunningProjector, start_projector_thread
 from glasshouse.sweep import RunningSweep, start_sweep_thread
 from glasshouse.web import STATIC_DIR
 from glasshouse.web import routes as web
@@ -78,7 +77,6 @@ def create_app() -> FastAPI:
         # The engine is built before the try, then disposed in the finally
         # whatever happens after: a client build that failed would
         # otherwise leak the pool on a half-completed startup.
-        projector: RunningProjector | None = None
         sweep: RunningSweep | None = None
         stack = AsyncExitStack()
         try:
@@ -89,16 +87,8 @@ def create_app() -> FastAPI:
             app.state.engine = engine
             app.state.client = build_client(settings)
             app.state.store = CurveStore(engine)
-            app.state.projector = None
             if settings.environment == "demo":
-                # The DESIGN section 13 demo profile: one process, the
-                # background-thread projector. Dev composes its own run
-                # mode; production runs the separate worker. It rides
-                # app.state so the health checks can answer for its
-                # PROGRESS, not merely its liveness.
-                projector = start_projector_thread(app.state.client, engine)
-                app.state.projector = projector
-                # The same profile records overdue instructions' lapses,
+                # The demo profile records overdue instructions' lapses,
                 # so their room comes free within a minute of expiring.
                 sweep = start_sweep_thread(app.state.client, actor=settings.sweep_actor)
             if agent_tokens:
@@ -111,19 +101,6 @@ def create_app() -> FastAPI:
                 # on its own event: setting it ends the loop at once.
                 sweep.stop.set()
                 sweep.thread.join(timeout=5)
-            if projector is not None:
-                thread, stop = projector.thread, projector.stop
-                stop.set()
-                # Joined BEFORE the engine is disposed: the thread reads
-                # through this pool. A join that times out is loud, and
-                # gets one longer chance - disposing under a live thread
-                # would break the lifecycle guarantee silently.
-                thread.join(timeout=5)
-                if thread.is_alive():
-                    log.error("api.projector_join_timed_out", waited_seconds=5)
-                    thread.join(timeout=30)
-                    if thread.is_alive():
-                        log.error("api.projector_still_alive_at_dispose", waited_seconds=35)
             await stack.aclose()
             engine.dispose()
             log.info("api.shutdown")
@@ -230,9 +207,7 @@ def create_app() -> FastAPI:
 
     @app.get("/readyz")
     def readyz(response: Response) -> dict[str, str]:
-        # The projector verdict comes from the shared checks (which the
-        # Overview tile renders too), never from this route.
-        verdicts = health.checks(settings, app.state.engine, app.state.client, app.state.projector)
+        verdicts = health.checks(settings, app.state.engine, app.state.client)
         if any(verdict != "ok" for verdict in verdicts.values()):
             response.status_code = 503
         return verdicts

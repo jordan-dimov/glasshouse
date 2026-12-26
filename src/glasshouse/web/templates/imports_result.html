@@ -7,10 +7,7 @@
   <p class="page-header__note">What happened to every row of the file.</p>
 </div>
 
-<p>{{ report.committed }} recorded, {{ report.rejected }} refused by the rules, {{ report.errored }} failed, {{ report.quarantined }} could not be read{% if applied is not none %}. The screens are up to date{% endif %}.</p>
-{% if applied is none %}
-<p class="empty-state">The rows above are recorded, but the screens have not caught up yet. Reload in a moment, or run <span class="mono">glasshouse project</span>. Nothing is lost.</p>
-{% endif %}
+<p>{{ report.committed }} recorded, {{ report.rejected }} refused by the rules, {{ report.errored }} failed, {{ report.quarantined }} could not be read.</p>
 
 {% if report.outcomes %}
 {{ outcome_table(report.outcomes, "Import results") }}

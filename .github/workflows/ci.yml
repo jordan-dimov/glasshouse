@@ -31,11 +31,11 @@ jobs:
       - run: uv run mypy
       - run: uv run pytest
 
-  # The live leg: the pinned morpholog release against the same TimescaleDB
+  # The live leg: the pinned morpholog release against the same PostgreSQL
   # image compose uses, running the FULL suite - the needle lifecycle,
   # the client drift check (regenerate-and-diff + the model hash
-  # assertion), imports through the real batch surface, the projector's
-  # rebuild-from-zero equality - with the coverage gate on top.
+  # assertion), imports through the real batch surface, the book at past
+  # moments - with the coverage gate on top.
   #
   # scripts/install-morpholog.sh pins the substrate (version and
   # checksum), and the Docker image installs from the same script, so the
@@ -45,7 +45,7 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: timescale/timescaledb:2.32.3-pg18
+        image: postgres:18.7
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres

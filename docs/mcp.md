@@ -43,7 +43,7 @@ Every tool that proposes a change answers with an `outcome`:
 
 An error from one of these tools, in place of an answer, means nothing was recorded.
 
-`reads_show_it` is a separate matter, given with an accepted change: whether the tools that read trades, positions and valuations show it yet. They read tables that follow the ledger. When those are behind, the change is still accepted, and `reads_show_it` is false. `audit_history` reads the ledger itself.
+An accepted change is in every read at once, with one exception: `audit_history` can miss it for a while.
 
 ### When the outcome is unknown
 

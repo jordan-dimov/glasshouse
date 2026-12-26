@@ -93,16 +93,6 @@ def test_a_missing_file_exits_one(tmp_path: Path, capsys: pytest.CaptureFixture[
     assert "error:" in capsys.readouterr().err
 
 
-def test_project_follow_enters_the_worker_loop(monkeypatch: pytest.MonkeyPatch) -> None:
-    entered: list[float] = []
-    monkeypatch.setattr(
-        cli, "follow", lambda client, engine, *, interval_seconds: entered.append(interval_seconds)
-    )
-    code = cli.main(["project", "--follow", "--interval", "0.5", "--database-url", "postgres:///x"])
-    assert code == 0
-    assert entered == [0.5]
-
-
 def test_a_refused_setting_is_a_clean_exit_not_a_traceback(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -114,6 +104,6 @@ def test_a_refused_setting_is_a_clean_exit_not_a_traceback(
     # No --database-url: the command reads its database from settings,
     # and settings refuse an environment they do not know.
     monkeypatch.setenv("GLASSHOUSE_ENVIRONMENT", "staging")
-    code = cli.main(["project"])
+    code = cli.main(["verify"])
     assert code == 1
     assert "error:" in capsys.readouterr().err

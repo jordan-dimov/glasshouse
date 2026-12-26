@@ -1,7 +1,7 @@
 """The curve payload store: the first hash-anchored payload table.
 
-The read-side law admits exactly two kinds of app-schema table:
-projections and hash-anchored payloads. This is a payload table: bulk
+The read-side law admits one kind of app-schema table, the hash-anchored
+payload, and this is the one there is: bulk
 curve content keyed by the registered identity, whose hash was admitted
 in the governed claim (`CurveRegistered.payload_hash`). It is immutable
 per version - a correction registers a new version with new content;

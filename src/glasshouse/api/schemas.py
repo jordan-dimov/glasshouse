@@ -1,9 +1,8 @@
 """Pydantic models at the HTTP boundary.
 
 These live here, not in the commit zone: DESIGN.md section 7 keeps
-Pydantic at the edge, built *from* the generated types and the projection
-tables, never under governed state. The read models project the
-projection tables (the primary read model, law 4); the explain models
+Pydantic at the edge, built *from* the generated types and the rows
+of the generated views, never under governed state. The explain models
 flatten the generated `Explanation` envelope so the same-snapshot "why"
 travels over HTTP unchanged.
 
@@ -92,7 +91,6 @@ class PositionPeriod(BaseModel):
     period_start: datetime
     period_end: datetime
     net_mw: ExactDecimal
-    transition_id: str
 
 
 class TradeValuation(BaseModel):
@@ -132,12 +130,12 @@ class ValuationSummary(BaseModel):
     total_mtm: ExactDecimal
 
 
-class ProjectionCursor(BaseModel):
-    """How fresh the read model is: the transition the projector last
-    applied. Both fields `None` when nothing has ever been projected."""
+class LatestChange(BaseModel):
+    """The newest change on the record, of any organisation: what the
+    screens are up to date with."""
 
-    committed_at: datetime | None
-    transition_id: str | None
+    committed_at: datetime
+    transition_id: str
 
 
 class OverviewSummary(BaseModel):
@@ -148,7 +146,7 @@ class OverviewSummary(BaseModel):
     # One entry per currency that has a mark, ordered by currency. Empty
     # when nothing is marked yet.
     valuations: list[ValuationSummary]
-    projection: ProjectionCursor
+    latest_change: LatestChange | None  # None on an empty ledger
     # The day the organisation's valuations are for, rolled by an act in
     # the ledger; None before the first roll. `valuations` are the marks
     # struck for that day, and every other trade is counted by why it has

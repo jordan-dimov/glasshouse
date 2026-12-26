@@ -33,7 +33,6 @@ from glasshouse.compute.marking import (
 from glasshouse.compute.store import CurveStore, engine_url
 from glasshouse.compute.terms import terms_version_id
 from glasshouse.imports.report import why
-from glasshouse.projections import accumulate, catch_up, position_period, rebuild
 from glasshouse.verify import verify
 from tests.support import (
     BINARY,
@@ -216,7 +215,6 @@ def test_the_limit_refuses_the_half_hour_it_breaks_in(
         "desk",
     )
 
-    catch_up(ledger, engine)
     shown = queries.list_positions(engine, org=ORG, book="capped")
     assert [(p.period_start, p.period_end, p.net_mw) for p in shown] == [
         (at("12:00"), at("12:30"), Decimal("10")),
@@ -275,7 +273,6 @@ def test_a_quarter_hour_order_is_filled_and_shown_in_quarter_hours(
         trade_date="2026-06-30",
     )
     committed(ledger, fill, "recon")
-    catch_up(ledger, engine)
     shown = queries.list_positions(engine, org=ORG, book="filled")
     assert [(p.period_start, p.period_end, p.net_mw) for p in shown] == [
         (at("12:15"), at("12:30"), Decimal("-4")),
@@ -332,9 +329,9 @@ def test_an_amendment_is_held_to_the_market_s_periods_and_moves_the_position(
 
     assert refused(ledger, amended("09:10", "10:00"), "desk").rule == "window_is_whole_periods"
     committed(ledger, amended("09:30", "10:30"), "desk")
-    catch_up(ledger, engine)
     held = {p.period_start: p.net_mw for p in queries.list_positions(engine, org=ORG, book="moved")}
-    assert held == {at("09:00"): 0, at("09:30"): 3, at("10:00"): 3}
+    # Nothing delivers from 09:00 any more, so it is no position at all.
+    assert held == {at("09:30"): 3, at("10:00"): 3}
 
 
 def test_a_mandate_counts_a_half_hour_as_half_an_hour_of_energy(
@@ -424,11 +421,7 @@ def test_a_half_hour_is_marked_for_half_an_hour(
     assert (mark.mtm, mark.currency) == (Decimal("7.5"), "GBP")  # 6 MW x 0.5 h x 2.50
 
 
-def test_a_year_of_quarter_hours_is_projected_rebuilt_and_verified(
-    ledger: GlasshouseClient, engine: sa.Engine
-) -> None:
-    # 35,136 periods in one trade, more rows than one statement can carry
-    # (65,535 parameters, six a row).
+def test_a_year_of_quarter_hours_is_read_whole(ledger: GlasshouseClient, engine: sa.Engine) -> None:
     days = 366
     committed(
         ledger,
@@ -437,16 +430,10 @@ def test_a_year_of_quarter_hours_is_projected_rebuilt_and_verified(
         ),
         "desk",
     )
-    catch_up(ledger, engine)
-    total = sa.select(sa.func.count(), sa.func.sum(position_period.c.net_mw)).where(
-        position_period.c.book == "year"
-    )
-    with engine.connect() as connection:
-        assert tuple(connection.execute(total).one()) == (days * 96, Decimal("-2.5") * days * 96)
-    rebuild(ledger, engine)
-    with engine.connect() as connection:
-        stored = {tuple(row) for row in connection.execute(sa.select(position_period))}
-    assert stored == accumulate(ledger)["position_period"]
+    shown = queries.list_positions(engine, org=ORG, book="year")
+    assert [(p.period_start, p.net_mw) for p in shown] == [
+        (DAY + n * dt.timedelta(minutes=15), Decimal("-2.5")) for n in range(days * 96)
+    ]
     report = verify(ledger, engine, CurveStore(engine))
     assert report.ok, report.render()
 
@@ -479,7 +466,6 @@ def test_the_long_autumn_day_is_right_in_local_time_and_on_a_local_database(
     )
     local = sa.create_engine(engine_url(DB), connect_args={"options": f"-c timezone={zone.key}"})
     try:
-        catch_up(ledger, local)
         outcome = amend_and_remark(
             ledger,
             store,
@@ -493,8 +479,7 @@ def test_the_long_autumn_day_is_right_in_local_time_and_on_a_local_database(
             effective_from=dt.date(2026, 7, 1),
         )
         assert isinstance(outcome, AtomicCommitted), outcome
-        # And once more, so the projector takes away terms the database
-        # gave back in local time.
+        # And once more, so a later version replaces terms read in local time.
         shorter = models.AmendTradeRequest(
             org=ORG,
             trade="AU-1",
@@ -506,7 +491,6 @@ def test_the_long_autumn_day_is_right_in_local_time_and_on_a_local_database(
             effective_from=dt.date(2026, 7, 2),
         )
         committed(ledger, shorter, "desk")
-        catch_up(ledger, local)
         shown = queries.list_positions(local, org=ORG, book="autumn")
     finally:
         local.dispose()

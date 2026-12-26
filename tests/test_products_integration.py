@@ -29,7 +29,7 @@ from typer.testing import CliRunner
 
 from glasshouse import cli
 from glasshouse.acts import UnreadableError, submission
-from glasshouse.api import delivered, fills
+from glasshouse.api import delivered, fills, queries
 from glasshouse.api.instructions import list_instructions
 from glasshouse.commit import (
     MODEL_FILE,
@@ -48,7 +48,6 @@ from glasshouse.compute.marking import register_curve_version, value_trade
 from glasshouse.compute.store import CurveStore
 from glasshouse.compute.terms import terms_version_id
 from glasshouse.packs.power_fixed_price.products import work_out
-from glasshouse.projections import position_period, rebuild
 from glasshouse.verify import verify
 from tests.support import (
     BINARY,
@@ -341,7 +340,6 @@ def shaped(
             value_trade(ledger, store, actor="desk", org=ORG, book="shapes", trade=trade),
             Committed,
         )
-    rebuild(ledger, engine)
     return booked
 
 
@@ -364,13 +362,8 @@ def test_positions_are_the_sum_of_every_window(
     for market, direction, mw, _, at in shaped.values():
         for p in at:
             expected[market, p] += Decimal(mw) * (1 if direction == "buy" else -1)
-    with engine.connect() as connection:
-        rows = connection.execute(
-            sa.select(position_period).where(
-                position_period.c.org == ORG, position_period.c.book == "shapes"
-            )
-        ).all()
-    found = {(r.market, r.period_start.astimezone(UTC)): r.net_mw for r in rows if r.net_mw != 0}
+    rows = queries.list_positions(engine, org=ORG, book="shapes")
+    found = {(r.market, r.period_start): r.net_mw for r in rows if r.net_mw != 0}
     assert found == {k: v for k, v in expected.items() if v != 0}
 
 

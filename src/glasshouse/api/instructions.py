@@ -8,7 +8,7 @@ its lapse being recorded once `valid_until` has passed. This module is the read 
 was instructed, what each instruction still holds, and how each ended.
 
 Instructions are read from governed state through the ledger's own view,
-like the limits they hold room under. They are not a projection.
+like the limits they hold room under.
 
 A book can require approval. An instruction there is approved by a
 second person, who must hold the right and must not be whoever placed

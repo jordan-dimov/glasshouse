@@ -1,9 +1,7 @@
 # Render Blueprint: the DEMO profile (DESIGN.md section 13).
-# Deliberately minimal: one web service with the background-thread
-# projector (started by the lifespan in the demo environment), one
-# managed Postgres, one nightly reset job. The separate worker (outbox +
-# projector) is the production-like profile and joins a deployment only
-# when external effects or projection lag force it.
+# Deliberately minimal: one web service, one managed
+# Postgres, one nightly reset job. A worker for the outbox joins a
+# deployment only when there is something to deliver.
 #
 # First boot: the web service's preDeployCommand provisions everything
 # non-destructively (app schema to head, governed schema init, sealed
@@ -13,16 +11,7 @@
 # (sync: false) and never enters this repository; the demo login is
 # HTTP Basic, username "demo".
 #
-# Database: Render managed Postgres 18. TimescaleDB is supported on
-# Render managed Postgres (PG13+, for databases created after 12/01/2023),
-# but only its Apache-2 subset - "Community features are not available"
-# (https://render.com/docs/postgresql-extensions). That is enough here:
-# the app uses core hypertables (chunk exclusion) only; continuous
-# aggregates and compression (TSL) are not used, which also keeps the
-# stack Apache-2. The Alembic migration runs CREATE EXTENSION timescaledb
-# (inside the preDeployCommand's provision step), so the extension is
-# provisioned at deploy. Worth one live confirmation that
-# create_hypertable succeeds on the plan before the demo leans on it.
+# Database: Render managed Postgres 18, with no extension.
 
 services:
   - type: web

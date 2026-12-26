@@ -40,8 +40,7 @@ def test_org_is_required(endpoint: str) -> None:
 
 @pytest.mark.parametrize("endpoint", [*ENDPOINTS, "/orgs"])
 def test_a_dead_database_is_503_not_500(endpoint: str) -> None:
-    # The projection tables are a cache of the ledger; their
-    # unavailability is a readiness verdict, never an internal error.
+    # Unavailability is a readiness verdict, never an internal error.
     with TestClient(create_app()) as client:
         response = client.get(endpoint, params={"org": "acme-energy"})
     assert response.status_code == 503

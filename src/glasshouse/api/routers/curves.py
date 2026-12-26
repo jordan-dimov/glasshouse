@@ -1,7 +1,7 @@
 """The curve read endpoints: versions, markets, and the two-version
 diff - the JSON twins of the Curves screen (UI law 4). Backed by the
-pinned typed ledger surface via `glasshouse.api.curves`, never a
-projection table (none exists for curves) and never raw JSONB.
+pinned typed ledger surface via `glasshouse.api.curves`, never raw
+JSONB.
 """
 
 from __future__ import annotations

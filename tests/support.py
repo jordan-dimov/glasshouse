@@ -50,9 +50,7 @@ from glasshouse.commit.morpholog_client import MODEL_HASH, MORPHOLOG_VERSION, PR
 from glasshouse.commit.morpholog_client.adapter import Request
 from glasshouse.compute.store import CurveStore, engine_url
 from glasshouse.compute.store import metadata as payload_metadata
-from glasshouse.projections.tables import RETIRED
-from glasshouse.projections.tables import metadata as projection_metadata
-from glasshouse.seed import seed_demo
+from glasshouse.seed import RETIRED_TABLES, seed_demo
 
 ROOT = Path(__file__).resolve().parents[1]
 REPO = Path(os.environ.get("GLASSHOUSE_MORPHOLOG_REPO", "~/dev/morpholog")).expanduser()
@@ -102,8 +100,7 @@ def provision(database_url: str = DB) -> sa.Engine:
         # never leaks between integration modules.
         connection.execute(sa.text("DROP SCHEMA IF EXISTS morpholog_views CASCADE"))
         payload_metadata.drop_all(connection)
-        projection_metadata.drop_all(connection)
-        for table in RETIRED:
+        for table in RETIRED_TABLES:
             connection.execute(sa.text(f"DROP TABLE IF EXISTS {table}"))
         connection.execute(sa.text("DROP TABLE IF EXISTS alembic_version"))
     config = Config(str(ROOT / "alembic.ini"))
@@ -113,10 +110,10 @@ def provision(database_url: str = DB) -> sa.Engine:
 
 
 def seeded_ledger(database_url: str = DB) -> tuple[GlasshouseClient, sa.Engine]:
-    """A clean slate with the demo book on it: provisioned, seeded and
-    projected. What every module that tests against the seeded book
-    starts from, said once. Returns the client that wrote it and the
-    engine; the caller disposes the engine when it has done with it."""
+    """A clean slate with the demo book on it, provisioned and seeded: what
+    every module that tests against the seeded book starts from, said once.
+    Returns the client that wrote it and the engine, which the caller
+    disposes."""
     engine = provision(database_url)
     client = GlasshouseClient(str(MODEL_FILE), database_url, binary=str(BINARY))
     seed_demo(client, CurveStore(engine), engine)

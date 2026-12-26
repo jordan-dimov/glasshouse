@@ -33,7 +33,7 @@ import sqlalchemy as sa
 from glasshouse.commit.client import NamedClaimModel
 from glasshouse.commit.morpholog_client import MODEL_HASH
 from glasshouse.commit.morpholog_client.adapter import MorphologError
-from glasshouse.commit.views import VIEWS_SCHEMA, catalogue
+from glasshouse.commit.views import VIEWS_SCHEMA, CatalogueEntry, catalogue
 
 #: How long one statement may take, the wait for the moment included.
 TIMEOUT_SECONDS = 10
@@ -50,6 +50,19 @@ def _plain(value: Any) -> Any:
     # A driver gives an instant in the session's time zone; the generated
     # models carry UTC.
     return value.astimezone(dt.UTC) if isinstance(value, dt.datetime) else value
+
+
+def views_of_this_release(connection: sa.Connection) -> list[CatalogueEntry]:
+    """The ledger's views, or a refusal when another release's rules made
+    them: they would be read by names whose meaning may have moved."""
+    entries = catalogue(connection)
+    generated_from = {entry.model_hash for entry in entries}
+    if generated_from != {MODEL_HASH}:
+        raise LedgerUnreadableError(
+            f"the ledger's views were generated from {', '.join(sorted(generated_from))}, "
+            f"and this release's rules are {MODEL_HASH}: run `glasshouse provision`"
+        )
+    return entries
 
 
 class Moment:
@@ -108,13 +121,7 @@ def one_moment(engine: sa.Engine) -> Iterator[Moment]:
             connection.begin(),
         ):
             connection.execute(sa.text(f"SET LOCAL statement_timeout = '{TIMEOUT_SECONDS}s'"))
-            entries = catalogue(connection)
-            generated_from = {entry.model_hash for entry in entries}
-            if generated_from != {MODEL_HASH}:
-                raise LedgerUnreadableError(
-                    f"the ledger's views were generated from {', '.join(sorted(generated_from))}, "
-                    f"and this release's rules are {MODEL_HASH}: run `glasshouse provision`"
-                )
+            entries = views_of_this_release(connection)
             yield Moment(connection, {e.predicate: (e.view, e.kind == "derived") for e in entries})
     except sa.exc.SQLAlchemyError as failure:
         raise LedgerUnreadableError("the ledger's views could not be read") from failure

@@ -36,6 +36,4 @@ ENV GLASSHOUSE_MORPHOLOG_BIN=/usr/local/bin/morpholog
 # loudly instead of being silently rebuilt over the network.
 ENV UV_NO_SYNC=1
 EXPOSE 8000
-# Demo profile: web with background-thread projector. The worker command
-# (outbox + projector) is the production-like profile.
 CMD ["uv", "run", "uvicorn", "glasshouse.api.app:app", "--host", "0.0.0.0", "--port", "8000"]

@@ -1,6 +1,6 @@
 """The Audit/Evidence screen against the real stack: the ledger-wide
 log newest-first with attestation beside every actor, the on-demand
-six-leg verify panel, and the full offline evidence loop - a downloaded
+five-leg verify panel, and the full offline evidence loop - a downloaded
 pack plus a downloaded anchor verifying with no database access.
 Self-provisioned module slate.
 """
@@ -67,7 +67,7 @@ def test_the_ledger_scope_shows_every_tenant_and_labels_itself(ui: TestClient) -
     assert ">Only " in page.text
 
 
-def test_the_verify_panel_renders_six_green_legs(ui: TestClient) -> None:
+def test_the_verify_panel_renders_five_green_legs(ui: TestClient) -> None:
     with ui as client:
         full_page = client.post("/ui/audit/verify", data={"org": ORG})
         fragment = client.post(
@@ -77,7 +77,7 @@ def test_the_verify_panel_renders_six_green_legs(ui: TestClient) -> None:
         )
     assert full_page.status_code == 200
     assert "Check result: everything agrees" in full_page.text
-    for leg in ("model", "ledger", "tree", "projections", "payloads", "views"):
+    for leg in ("model", "ledger", "tree", "payloads", "views"):
         assert leg in full_page.text
     assert "FAIL" not in full_page.text
     assert "Refused lately" in full_page.text  # the same page, not a shorter one

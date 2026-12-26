@@ -7,7 +7,6 @@ immutability stops re-registration before the ledger is asked).
 Same gates and provisioning contract as the other integration legs."""
 
 import datetime as dt
-import re
 from decimal import Decimal
 from pathlib import Path
 
@@ -90,9 +89,7 @@ def test_trades_import_partial_admission(
 ) -> None:
     csv_file = tmp_path / "trades.csv"
     csv_file.write_text(TRADES)
-    out = _run(
-        ["import-trades", str(csv_file), "--org", ORG, "--actor", "alice", "--project"], capsys
-    )
+    out = _run(["import-trades", str(csv_file), "--org", ORG, "--actor", "alice"], capsys)
 
     # 2 committed, and two lawful rejections with the ledger's why
     # attached - exit code 0 throughout. The bad direction is the
@@ -105,11 +102,6 @@ def test_trades_import_partial_admission(
     # The duplicate trips a negative gate (nothing is "missing");
     # the why leads with the gate's name.
     assert "trade_is_new: not TradeCaptured" in out
-    # The inline projector mode rode the same invocation. The count is
-    # whatever was unprojected (this module makes no ordering promises),
-    # so the claim is that the catch-up happened, not its size.
-    assert re.search(r"projected: applied \d+ transition\(s\)", out)
-
     client = GlasshouseClient(str(MODEL_FILE), DB)
     captured = {row.trade for row in client.read(models.TradeCapturedClaim)}
     assert captured == {"T-1", "T-2"}
