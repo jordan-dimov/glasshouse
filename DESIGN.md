@@ -143,7 +143,7 @@ Three zones, one law: the unit of governance is the lifecycle event, not the dat
 
 Each time is the whole read, from the call to the finished answer. On the demo book the answers were the projector's own, character for character, at the present and at 20 past moments. A test compares every read with a separate count, period by period, from Morpholog's own as-of answers. The projector took 1.2 s to take in one trade of base for a year.
 
-- **PostgreSQL has to be told not to join by looping.** It keeps no statistics on a view's worked-out columns, guesses that each has one row, and took 15.8 s for the first line of the table. With `enable_nestloop` off for that one transaction it takes 71 ms.
+- **PostgreSQL has to be told not to join by looping.** It keeps no statistics on a view's worked-out columns, guesses that each has one row, and took 15.8 s for the first line of the table. With `enable_nestloop` off for that one transaction the statement itself takes 71 ms.
 - **The cost grows with the record**, where a table's does not. If a real book outgrows it, the answer is a stored copy of the same statement (`CREATE MATERIALIZED VIEW`), refreshed on a schedule and labelled with its age: a cache of one definition, never a second definition.
 
 ### Products: one trade, several delivery intervals
