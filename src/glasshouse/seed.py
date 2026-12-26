@@ -351,7 +351,8 @@ def _migration_bundle(database_url: str) -> Config:
 
 def reset_app_state(engine: sa.Engine, database_url: str) -> None:
     """The integration tests' clean slate, in product form: drop the
-    governed schema, the view surface and every app-schema table, then
+    governed schema, the view surface, the cache an older Morpholog kept
+    and every app-schema table, then
     migrate the app schema to head. Needs `alembic.ini` at the repo (or
     Docker image) root - a wheel-only install cannot reset, and the
     preflight refuses BEFORE the first destructive statement, so an
@@ -360,6 +361,9 @@ def reset_app_state(engine: sa.Engine, database_url: str) -> None:
     with engine.begin() as connection:
         connection.execute(sa.text("DROP SCHEMA IF EXISTS morpholog CASCADE"))
         connection.execute(sa.text("DROP SCHEMA IF EXISTS morpholog_views CASCADE"))
+        # Morpholog before v0.0.25 kept a cache here, and a later release
+        # refuses to set up a ledger beside it.
+        connection.execute(sa.text("DROP SCHEMA IF EXISTS morpholog_read CASCADE"))
         payload_metadata.drop_all(connection)
         projection_metadata.drop_all(connection)
         for table in RETIRED:
