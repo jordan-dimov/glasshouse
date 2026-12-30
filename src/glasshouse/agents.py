@@ -93,14 +93,37 @@ from glasshouse.logging import get_logger
 
 log = get_logger("glasshouse.agents")
 
-# The audit history cannot prove that a change never happened. It holds a
-# change back while an earlier writer is unfinished, and it is read a
-# limited number at a time. So an agent is never told to try again.
-SETTLE_AN_UNKNOWN = (
+# The acts that carry an id of the caller's own, and the rule by which the
+# ledger refuses that id a second time. So the same act sent again is
+# recorded once at most, even while the first is still on its way.
+REFUSES_ITS_ID_TWICE = {
+    "capture_trade": "trade_is_new",
+    "trade_under_mandate": "trade_is_new",
+    "place_instruction": "instruction_is_new",
+    "propose_mandate": "mandate_is_new",
+}
+SEND_THE_SAME_AGAIN = (
+    "Send exactly the same change once more, with the same id and nothing else altered. "
+    "Never use a new id: that could record it twice. If it is accepted, it is on the "
+    "record, once. If it is refused and trade_is_new, instruction_is_new or mandate_is_new "
+    "is among the rules that failed, the id is on the record: read it and compare. If it "
+    "is what you sent, it was accepted. If it is not, or after any other answer, tell a "
+    "person: a later refusal does not show what became of the first."
+)
+# The rest have no such id. The audit history cannot prove that one never
+# happened: it holds a change back while an earlier writer is unfinished,
+# and it is read a limited number at a time.
+LOOK_AND_TELL = (
     "Look for it with audit_history: if it is there, it was accepted. If it is not, that "
     "proves nothing, because a change can appear there late: do not send it again, and "
     "tell a person."
 )
+
+
+def settle_an_unknown(act: str) -> str:
+    """What to do when the ledger's answer to this act was lost."""
+    return SEND_THE_SAME_AGAIN if act in REFUSES_ITS_ID_TWICE else LOOK_AND_TELL
+
 
 INSTRUCTIONS = (
     "Glasshouse is a book of record for power trading. Every change is a proposal that "
@@ -122,7 +145,8 @@ INSTRUCTIONS = (
     "before you try again. It can be empty when more is wrong. "
     "Read `outcome` on every proposal. `accepted` is final: it is on the record, so "
     "never send it again. `unknown` means it may be on the record. "
-    f"{SETTLE_AN_UNKNOWN} "
+    "What to do then depends on the change. A trade, an instruction or a mandate you "
+    f"proposed: {SEND_THE_SAME_AGAIN} Anything else: {LOOK_AND_TELL} "
     "An error from a tool that proposes means nothing was recorded. "
     "Quantities are MW. A price is per MWh in the currency of its market, and "
     "every price and valuation you are given names its currency: read it, never assume "
@@ -185,9 +209,11 @@ class ProposalOutcome(BaseModel):
       the call that the refusing rule reads (absent for an invariant):
       where to look first, not a verdict on which one is wrong.
     - unknown: the ledger's answer was lost, so it may be on the record.
-      Finding it in audit_history settles it: it was accepted. Not
-      finding it settles nothing, because a change can reach the history
-      late. Never send it again on that ground: tell a person.
+      `summary` says how to settle it: a trade, an instruction or a
+      mandate by sending exactly the same once more, with the same id,
+      which the ledger takes only once; anything else by finding it in
+      audit_history. Not finding it there settles nothing, because a
+      change can reach the history late: tell a person.
 
     `accepted` is the same answer as true, false or (unknown) null. An
     accepted proposal is in every read at once, except audit_history,
@@ -304,7 +330,8 @@ def _proposed(at: Desk, act: str, args: dict[str, object]) -> ProposalOutcome:
             accepted=None,
             actor=at.actor,
             summary=(
-                f"the ledger's answer was lost, so this may be on the record. {SETTLE_AN_UNKNOWN}"
+                "the ledger's answer was lost, so this may be on the record. "
+                f"{settle_an_unknown(act)}"
             ),
         )
     if isinstance(outcome, envelopes.Rejected):

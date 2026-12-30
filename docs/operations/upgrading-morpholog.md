@@ -101,9 +101,11 @@ rows() {  # rows <database url> <directory>
     psql "$1" -v ON_ERROR_STOP=1 -qc "COPY (SELECT * FROM $t t ORDER BY t::text COLLATE \"C\") TO STDOUT" > "$2/$t" || return 1
   done
 }
-pg_dump -Fc --exclude-table-data=morpholog.audit_order_txn "$DATABASE_URL" > demo.dump
+pg_dump -Fc --exclude-extension=timescaledb --exclude-table-data=morpholog.audit_order_txn "$DATABASE_URL" > demo.dump
 rows "$DATABASE_URL" live
 ```
+
+The demo's database still has the TimescaleDB extension, which nothing uses. A dump that carries it cannot be restored where the extension has another version (`column "schema_name" of relation "chunk" does not exist`, 30/12/2026), so the dump leaves it out. `pg_dump` has had that option since PostgreSQL 17.
 
 **2. Restore into a new, empty database.** Work in a checkout of the release that is **live now**, not the one about to be deployed, with `GLASSHOUSE_MORPHOLOG_BIN` naming that release's binary and `GLASSHOUSE_DATABASE_URL` naming the new database:
 

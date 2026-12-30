@@ -6,6 +6,7 @@ import datetime as dt
 import json
 from collections.abc import Mapping
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -80,6 +81,7 @@ def test_preview_dry_runs_every_surviving_row(
     # The preview asks the shared submission, as every door's dry run
     # does, so it is the submission's answer that is played here.
     monkeypatch.setattr(submission, "explain", explain)
+    monkeypatch.setattr(GlasshouseClient, "read", lambda *_, **__: [])
     binary = fake_binary(tmp_path, json.dumps(REFUSAL))
     client = GlasshouseClient("model.morph", "postgres:///x", binary=str(binary))
     report = preview_trades(client, MIXED, org="acme-energy", actor="mallory")
@@ -95,6 +97,29 @@ def test_preview_dry_runs_every_surviving_row(
         ("capture_trade", "mallory", "T-1"),
         ("capture_trade", "mallory", "T-5"),
     ]
+
+
+def test_a_row_already_booked_is_answered_from_the_record(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The ledger would refuse it for good. Asking for each would work out
+    # the limit, the dearest check there is, for nothing.
+    asked: list[object] = []
+
+    def explain(
+        client: GlasshouseClient, act: str, actor: str, args: Mapping[str, object]
+    ) -> envelopes.Explanation:
+        asked.append(args["trade"])
+        return envelopes.Explanation.from_json(ADMISSIBLE)
+
+    monkeypatch.setattr(submission, "explain", explain)
+    booked = [SimpleNamespace(trade="T-1")]
+    monkeypatch.setattr(GlasshouseClient, "read", lambda *_, **__: booked)
+    client = GlasshouseClient("model.morph", "postgres:///x", binary="unused")
+    report = preview_trades(client, MIXED, org="acme-energy", actor="alice")
+    assert asked == ["T-5"]
+    (refused,) = (o for o in report.outcomes if o.status == "refused")
+    assert refused.detail == "trade_is_new: T-1 is already on the record"
 
 
 def test_an_all_quarantined_preview_never_reaches_the_binary(tmp_path: Path) -> None:

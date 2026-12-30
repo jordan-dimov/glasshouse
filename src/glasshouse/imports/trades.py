@@ -223,6 +223,12 @@ def _receipt_outcome(ref: str, outcome: object) -> RowOutcome:
             raise TypeError(f"not a batch outcome: {outcome!r}")
 
 
+def _booked(client: GlasshouseClient, org: str) -> set[str]:
+    """The trades of an organisation on the record. None is ever removed,
+    so a row naming one is refused for good."""
+    return {t.trade for t in client.read(models.TradeCapturedClaim, where={"org": org})}
+
+
 class _StoppedError(Exception):
     """A batch that ended early, with what became of each of its rows."""
 
@@ -350,11 +356,7 @@ def import_trades(
     # of its own that asks for no explanation, because working one out goes
     # on to the limit, the dearest check there is, and would judge the trade
     # as a second one.
-    booked = (
-        {t.trade for t in client.read(models.TradeCapturedClaim, where={"org": org})}
-        if explain and accepted
-        else set()
-    )
+    booked = _booked(client, org) if explain and accepted else set()
     repeated = [row for row in accepted if row[1][1]["trade"] in booked]
     fresh = [row for row in accepted if row[1][1]["trade"] not in booked]
     batches = [(repeated, False), (fresh, explain)]
@@ -400,10 +402,16 @@ def preview_trades(client: GlasshouseClient, text: str, *, org: str, actor: str)
     import would, then dry-run every surviving row as the import would
     put it, its delivery's declaration included -
     the ledger's own admissibility verdict, against current state, with
-    nothing committed."""
+    nothing committed. A row whose trade is on the record already is
+    answered from the record: asking would work out the limit for each."""
     accepted, quarantined = parse_trades(text, org=org)
     outcomes = list(quarantined)
+    booked = _booked(client, org) if accepted else set()
     for line, req in accepted:
+        if req.trade in booked:
+            detail = f"trade_is_new: {req.trade} is already on the record"
+            outcomes.append((line, RowOutcome(f"line {line}", REFUSED, detail)))
+            continue
         try:
             explanation = submission.explain(client, req.TRANSFORMATION, actor, req.to_args_named())
         except UnreadableError as unreadable:

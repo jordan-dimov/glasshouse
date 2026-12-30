@@ -39,7 +39,7 @@ Every tool that proposes a change answers with an `outcome`:
 |---|---|---|
 | `accepted` | It is on the record for good. `transition_id` is its place in the audit history. | Never send it again. |
 | `refused` | A rule refused it and nothing was recorded. `refusal` names the rule and the figures, and `also_refused` in it every other rule of the act that fails too. | Change it, all of it at once, or drop it. |
-| `unknown` | The ledger's answer was lost, so it may be on the record. | Look for it with `audit_history`. If it is there, it was accepted. If it is not, do not send it again: tell a person. |
+| `unknown` | The ledger's answer was lost, so it may be on the record. | A trade, an instruction or a mandate: send exactly the same once more, with the same id. Anything else: look for it with `audit_history`. See below. |
 
 An error from one of these tools, in place of an answer, means nothing was recorded.
 
@@ -47,7 +47,15 @@ An accepted change is in every read at once, with one exception: `audit_history`
 
 ### When the outcome is unknown
 
-Settle what happened before anything is sent again. If the connection to the server drops before any answer arrives, that is an unknown outcome too.
+If the connection to the server drops before any answer arrives, that is an unknown outcome too.
+
+**A trade, an instruction or a proposed mandate** has an id you chose, and the ledger takes an id once. So send exactly the same change once more, with the same id and nothing else altered. Never use a new id: that could record it twice.
+
+- **Accepted:** it is on the record, once. If the first attempt was still on its way, it is refused when it arrives.
+- **Refused, and `trade_is_new`, `instruction_is_new` or `mandate_is_new` is among the rules that failed:** the id is on the record. Read it (`list_trades`, `list_instructions`, `list_mandates`) and compare. If it is what you sent, it was accepted. If it is not, tell a person.
+- **Anything else:** tell a person. A later refusal, or a second lost answer, does not show what became of the first.
+
+**Any other change** (an approval, a cancellation, the record of a model) has no such id, so do not send it again:
 
 - **Finding the change in `audit_history` settles it.** It was accepted.
 - **Not finding it settles nothing.** The history holds a change back while an earlier writer is unfinished, so one that was accepted can be missing for a while. The tool also gives only the newest changes: 20 unless asked, 500 at most.
