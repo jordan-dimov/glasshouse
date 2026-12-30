@@ -46,6 +46,7 @@ from glasshouse.imports.report import (
     UNKNOWN,
     ImportReport,
     RowOutcome,
+    also,
     why,
 )
 from glasshouse.imports.trades import ImportFormatError
@@ -209,5 +210,5 @@ def preview_curves(client: GlasshouseClient, text: str, *, org: str, actor: str)
         if explanation.admissible:
             outcomes.append(RowOutcome(ref, ADMISSIBLE, "would register"))
         else:
-            outcomes.append(RowOutcome(ref, REFUSED, why(explanation)))
+            outcomes.append(RowOutcome(ref, REFUSED, why(explanation), also(explanation)))
     return ImportReport(tuple(outcomes))

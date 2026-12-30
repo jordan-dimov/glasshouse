@@ -85,6 +85,26 @@ def test_the_workbench_previews_commits_and_survives_a_resubmit(ui: TestClient) 
         assert again.status_code == 200
         assert "0 recorded" in again.text
         assert "1 refused by the rules" in again.text
+        assert "A trade with this id is already in the book." in again.text
+
+
+def test_one_look_names_everything_wrong_with_a_row(ui: TestClient) -> None:
+    # A name with no right in the book, and a quantity past its cap: both
+    # at once, not one after the other. (On a delivery already declared: a
+    # new one's declaration is refused first, and the trade is not judged.)
+    row = (
+        "spec-de,T-101,2026-06-30,stadtwerk-x,de-power,buy,500,86.25,"
+        "2026-07-01T08:00:00Z,2026-07-01T12:00:00Z"
+    )
+    csv = "\n".join([TRADES_CSV.splitlines()[0], row])
+    with ui as client:
+        preview = _post(client, "/ui/imports/preview", csv, actor="mallory").text
+        booked = _post(client, "/ui/imports/preview", csv.replace("T-101", "T-001")).text
+    assert "This name is not allowed to enter trades in that book." in preview
+    assert "position_within_limit:" in preview
+    # A trade already booked is not told it breaks the limit as well.
+    assert "A trade with this id is already in the book." in booked
+    assert "position_within_limit:" not in booked
 
 
 def test_the_sample_shows_an_acceptance_a_refusal_and_a_mistake(ui: TestClient) -> None:

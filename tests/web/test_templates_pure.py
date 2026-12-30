@@ -539,7 +539,12 @@ def test_a_refusal_is_glossed_in_plain_words_and_keeps_the_rules_own_line() -> N
         '{% from "_macros.html" import outcome_table %}{{ outcome_table(rows, "x") }}'
     ).render(
         rows=[
-            SimpleNamespace(ref="line 2", status="refused", detail=refusal),
+            SimpleNamespace(
+                ref="line 2",
+                status="refused",
+                detail=refusal,
+                also=("market_is_declared: missing Market(..)", "another_new_rule: y"),
+            ),
             SimpleNamespace(ref="line 3", status="admissible", detail="would commit"),
             SimpleNamespace(ref="line 4", status="refused", detail="some_new_rule: x"),
         ]
@@ -550,6 +555,10 @@ def test_a_refusal_is_glossed_in_plain_words_and_keeps_the_rules_own_line() -> N
     assert "would commit" not in html
     # A rule with no gloss shows its own line, and nothing is made up.
     assert "some_new_rule: x" in html
+    # So does every other rule the row breaks.
+    assert RULES_IN_PLAIN_WORDS["market_is_declared"] in html
+    assert "market_is_declared: missing Market(..)" in html
+    assert "another_new_rule: y" in html
     assert set(RULES_IN_PLAIN_WORDS) <= _rule_names()
 
 

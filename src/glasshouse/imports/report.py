@@ -121,6 +121,53 @@ def witnessed(rule_text: str, witness: list[envelopes.WitnessBinding]) -> str:
     return " (" + ", ".join(f"{b.var} = {wire_text(b.value)}" for b in shown) + ")"
 
 
+# The gates that say the act's own identity is on the record already.
+ALREADY_ON_RECORD = frozenset({"trade_is_new", "instruction_is_new"})
+
+
+def also_failing(gate: envelopes.GateRejection) -> list[envelopes.FailedGate]:
+    """The act's other gates that fail too (v0.0.26 `also_refused`), so a
+    person can mend them all at once, in the order the act meets them.
+
+    The list ends at a gate that says the trade or instruction is on the
+    record already. The gates after it judge the act as something added
+    to a book that holds it, so its quantity counts twice: a file
+    imported again would read as breaking a limit it keeps."""
+    if gate.rule in ALREADY_ON_RECORD:
+        return []
+    others: list[envelopes.FailedGate] = []
+    for other in gate.also_refused:
+        others.append(other)
+        if other.rule in ALREADY_ON_RECORD:
+            break
+    return others
+
+
+def _gate_line(failed: envelopes.FailedGate) -> str:
+    parts = [
+        f"missing {claim.rendered}"
+        + (
+            f" (supplied by {', '.join(claim.candidate_supplier_transformations)})"
+            if claim.candidate_supplier_transformations
+            else ""
+        )
+        for claim in failed.directly_missing_claims
+    ]
+    if (shown := figures(failed.compared, failed.compared_branches)) is not None:
+        parts.append(shown + witnessed(failed.gate, failed.witness))
+    detail = "; ".join(parts) or f"{failed.gate} refused"
+    return f"{failed.rule}: {detail}" if failed.rule else detail
+
+
+def also(explanation: envelopes.Explanation | None) -> tuple[str, ...]:
+    """One line for each other gate that fails (`also_failing`), written
+    as `why` writes the first. Mending them all may not be enough: a rule
+    on the record is checked only once every gate holds."""
+    if explanation is None or not isinstance(explanation.rejection, envelopes.GateRejection):
+        return ()
+    return tuple(_gate_line(other) for other in also_failing(explanation.rejection))
+
+
 def why(explanation: envelopes.Explanation | None) -> str:
     """One line of business-terms why, from the same-snapshot
     explanation, led by the named rule that refused: what is missing and
@@ -131,27 +178,8 @@ def why(explanation: envelopes.Explanation | None) -> str:
     match explanation.rejection:
         case None:
             return "admissible"
-        case envelopes.GateRejection(
-            directly_missing_claims=missing,
-            gate=gate,
-            rule=rule,
-            compared=compared,
-            compared_branches=branches,
-            witness=witness,
-        ):
-            parts = [
-                f"missing {claim.rendered}"
-                + (
-                    f" (supplied by {', '.join(claim.candidate_supplier_transformations)})"
-                    if claim.candidate_supplier_transformations
-                    else ""
-                )
-                for claim in missing
-            ]
-            if (shown := figures(compared, branches)) is not None:
-                parts.append(shown + witnessed(gate, witness))
-            detail = "; ".join(parts) or f"{gate} refused"
-            return f"{rule}: {detail}" if rule else detail
+        case envelopes.GateRejection() as gate:
+            return _gate_line(gate)
         case envelopes.InvariantRejection(
             name=name, rule=rule, compared=compared, compared_branches=branches, witness=witness
         ):
@@ -179,11 +207,13 @@ def refused_why(refused: envelopes.Rejected) -> str:
 class RowOutcome:
     """One input's fate. `ref` names the input ("line 7" for a CSV row,
     "market/as-of/version" for a curve); `detail` is the transition id,
-    rejection reason, error text or quarantine reason."""
+    rejection reason, error text or quarantine reason. `also` has a line
+    for each other rule that refuses the same input."""
 
     ref: str
     status: str
     detail: str
+    also: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -223,7 +253,7 @@ class ImportReport:
         present = [status for status in _STATUSES if self.count(status)]
         counts = ", ".join(f"{self.count(status)} {status}" for status in present) or "nothing"
         lines = [f"{len(self.outcomes)} processed: {counts}"]
-        lines += [
-            f"  {outcome.status:<13} {outcome.ref}: {outcome.detail}" for outcome in self.outcomes
-        ]
+        for outcome in self.outcomes:
+            lines.append(f"  {outcome.status:<13} {outcome.ref}: {outcome.detail}")
+            lines += [f"  {'':<13} also {line}" for line in outcome.also]
         return "\n".join(lines)

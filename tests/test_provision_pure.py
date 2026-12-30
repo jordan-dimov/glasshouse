@@ -38,7 +38,7 @@ def _entry(
     # v0.0.22: an index names every position of its key (one index over
     # a multi-field `unique by`, morpholog#937); statistics keep one.
     if statistics:
-        entry["position"] = 0
+        entry["positions"] = [0]
     else:
         entry["positions"] = [0]
         entry["predicate"] = "TradeTerms"

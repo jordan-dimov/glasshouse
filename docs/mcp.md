@@ -38,7 +38,7 @@ Every tool that proposes a change answers with an `outcome`:
 | `outcome` | What happened | What to do |
 |---|---|---|
 | `accepted` | It is on the record for good. `transition_id` is its place in the audit history. | Never send it again. |
-| `refused` | A rule refused it and nothing was recorded. `refusal` names the rule and the figures. | Change it or drop it. |
+| `refused` | A rule refused it and nothing was recorded. `refusal` names the rule and the figures, and `also_refused` in it every other rule of the act that fails too. | Change it, all of it at once, or drop it. |
 | `unknown` | The ledger's answer was lost, so it may be on the record. | Look for it with `audit_history`. If it is there, it was accepted. If it is not, do not send it again: tell a person. |
 
 An error from one of these tools, in place of an answer, means nothing was recorded.

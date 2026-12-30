@@ -5,9 +5,9 @@ actor (the `X-Actor` header, the same L0 identity the write path will
 use; identity only, never authorisation, which stays governed by
 capability claims in the ledger). It reads the same pre-state the gates
 would evaluate and reports whether the transformation would be
-admissible, and if not, the one rejection that front-ran the rest -
-missing capability claims with their candidate suppliers, a tripped
-invariant, or a codec error. Nothing is committed and no payload is
+admissible, and if not, the rejection that decided it - missing
+capability claims with their candidate suppliers, a tripped invariant,
+or a codec error - with every other gate that fails too. Nothing is committed and no payload is
 stored; this is a question, not an action, so even a rejection is a 200.
 Only an operational failure of the binary itself is an error (502: the
 commit subprocess is an upstream dependency); its message is logged
@@ -28,6 +28,7 @@ from glasshouse.api.schemas import (
     ErrorRejection,
     ExplainRequest,
     ExplainResponse,
+    FailedGate,
     GateRejection,
     InvariantRejection,
     MissingClaim,
@@ -37,7 +38,7 @@ from glasshouse.api.schemas import (
 )
 from glasshouse.commit import MorphologError
 from glasshouse.commit.morpholog_client import envelopes
-from glasshouse.imports.report import wire_text
+from glasshouse.imports.report import also_failing, wire_text
 from glasshouse.logging import get_logger
 
 router = APIRouter(tags=["explain"])
@@ -59,6 +60,26 @@ def wire_branches(branches: list[envelopes.Compared]) -> list[Compared]:
     return [Compared(op=b.op, left=wire_text(b.left), right=wire_text(b.right)) for b in branches]
 
 
+def _failed(gate: envelopes.FailedGate) -> FailedGate:
+    return FailedGate(
+        gate=gate.gate,
+        rule=gate.rule,
+        statement_kind=gate.statement_kind,
+        directly_missing_claims=[
+            MissingClaim(
+                predicate=claim.predicate,
+                rendered=claim.rendered,
+                candidate_supplier_transformations=list(claim.candidate_supplier_transformations),
+            )
+            for claim in gate.directly_missing_claims
+        ],
+        compared=wire_compared(gate.compared),
+        compared_branches=wire_branches(gate.compared_branches),
+        witness=wire_witness(gate.witness),
+        related_parameters=gate.related_parameters,
+    )
+
+
 def flatten_rejection(rejection: object) -> Rejection | None:
     """The generated envelope's frozen dataclasses into the wire models."""
     match rejection:
@@ -66,23 +87,9 @@ def flatten_rejection(rejection: object) -> Rejection | None:
             return None
         case envelopes.GateRejection():
             return GateRejection(
-                gate=rejection.gate,
-                rule=rejection.rule,
-                statement_kind=rejection.statement_kind,
-                directly_missing_claims=[
-                    MissingClaim(
-                        predicate=claim.predicate,
-                        rendered=claim.rendered,
-                        candidate_supplier_transformations=list(
-                            claim.candidate_supplier_transformations
-                        ),
-                    )
-                    for claim in rejection.directly_missing_claims
-                ],
-                compared=wire_compared(rejection.compared),
-                compared_branches=wire_branches(rejection.compared_branches),
-                witness=wire_witness(rejection.witness),
-                related_parameters=rejection.related_parameters,
+                **_failed(rejection).model_dump(),
+                also_refused=[_failed(other) for other in also_failing(rejection)],
+                also_refused_cut=rejection.also_refused_cut,
             )
         case envelopes.InvariantRejection():
             return InvariantRejection(

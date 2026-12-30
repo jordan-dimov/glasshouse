@@ -24,7 +24,7 @@ Every week the substrate canary runs the live suite against Morpholog's main bra
 |---|---|
 | `submit`, `submit_all` | One act, or several as one decision. A curve correction and its new marks commit together or not at all; so do an amendment and its new mark. |
 | `propose_batch` | Trade imports. Each row is its own decision, so part of a file can be accepted. |
-| `explain`, `explain_acts` | Import previews, `/explain` and the agents' dry runs. Nothing is recorded. `explain_acts` asks about a trade and the declaration of its new delivery as one decision, the way `transact` would take them. |
+| `explain`, `explain_acts` | Import previews, `/explain` and the agents' dry runs. Nothing is recorded. An explanation names every gate that fails, and every door shows them all. `explain_acts` asks about a trade and the declaration of its new delivery as one decision, the way `transact` would take them. |
 | `digest`, `digest_set`, in the rules and in the client | A delivery's id is the digest of its windows. The ledger refuses any other. |
 | The generated views, with `morpholog.audit` for who and when (`api/queries.py`) | Trades, their terms, positions and marks, now and at a past moment. |
 | The generated views, read at one moment (`one_moment`) | What the screens, the API and the agents' tools show from the ledger as it stands now: limits, market currencies, mandates, and the facts the ledger works out (`InstructionStanding`, `UnansweredBreach`, `ValuationOnBusinessDate`, `ValuationGap`, `BusinessDayTotal`). |
@@ -103,6 +103,11 @@ If `MODEL_HASH` did not move, the deploy is the ordinary one. If it did, follow 
 - **The book is read from append-only facts, so the past needs no replay.** A fact names the change that recorded it (`_morpholog_asserted_in`), and the audit row of that change gives its place in time: `coalesce(ordered_at, committed_at)`, the instant Morpholog's own as-of reads go by. A test holds every fact these reads use to `append only` in the rules, and another compares the answers with `claims_named(as_of=)`.
 - **Reads that join the views turn `enable_nestloop` off, for their own transaction.** PostgreSQL has no statistics on a view's worked-out columns and expects one row from each: 15.8 s against 0.07 s at 3,516 trades.
 - **A view says when a stored fact is not of the declared shape** (`_morpholog_shape_matches`). A read that meets one is refused, because a sum would leave it out unseen.
+- **An explanation goes on past the gate that refused** (`also_refused`, since v0.0.26), so everything wrong with a row shows at once. Four things to know:
+  - The list ends where the trade or instruction is already on the record (`imports/report.also_failing`). The gates after that judge it as a second one, so a file imported again would seem to break a limit it keeps.
+  - Going on reaches the limit, our dearest check. An import therefore sends the rows already booked in a batch that asks for no explanation. The ledger still decides each. Explained, importing 40 such rows again took 3.9 s in place of 2.0 s (30/12/2026).
+  - Only an explanation has the list, and `transact` gives none. So a trade refused together with the declaration of its new delivery names one rule when it is proposed, and all of them when it is asked about first.
+  - It shows what later gates compared even to an actor that an earlier gate refused. Agents can already read every limit, position and mandate of their organisation, so today it tells them nothing new. Think again before narrowing what an agent may read.
 - **An as-of read refuses a moment that is not final.** The refusal has no code, so `api/asof.py` recognises the words `is not settled`. If the wording changes, the reader gets an error, never a wrong answer, and a live test fails.
 - **`let` in a definition is substituted as text.** It names a figure without storing it. Since v0.0.21 one evaluation computes each repeated sum once.
 - **A worked-out fact's view is computed from the claims on every read.** Since v0.0.25 there is no other kind. (Before v0.0.23 ours read a cache that nothing refreshed, so those five views were always empty, whatever the ledger held.)

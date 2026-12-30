@@ -11,7 +11,7 @@ import pytest
 
 from glasshouse.acts import submission
 from glasshouse.commit import GlasshouseClient, envelopes
-from glasshouse.imports import preview_trades, why
+from glasshouse.imports import also, preview_trades, why
 from glasshouse.imports.report import wire_text, witnessed
 from tests.imports.test_trades import HEADER, MIXED
 from tests.support import fake_binary
@@ -280,3 +280,51 @@ def test_a_figure_no_decimal_holds_reads_as_its_exact_ratio() -> None:
     )
     assert wire_text(compared.left) == "1/3 MW"
     assert wire_text(compared.right) == "-2/7"
+
+
+def _failing(rule: str, **more: object) -> dict[str, object]:
+    return {
+        "gate": f"{rule}(...)",
+        "rule": rule,
+        "statement_kind": "require",
+        "directly_missing_claims": [],
+        **more,
+    }
+
+
+def _refused_with(first: str, *others: dict[str, object]) -> envelopes.Explanation:
+    rejected = _failing(first) | {"kind": "gate"}
+    if others:
+        rejected["also_refused"] = list(others)
+    return envelopes.Explanation.from_json(
+        {"transition": REFUSAL["transition"], "verdict": {"rejected": rejected}}
+    )
+
+
+OVER = _failing(
+    "position_within_limit",
+    compared={
+        "op": "<=",
+        "left": {"type": "quantity", "value": {"amount": "30", "unit": "MW"}},
+        "right": {"type": "quantity", "value": {"amount": "25", "unit": "MW"}},
+    },
+)
+
+
+def test_every_failing_rule_is_named_and_the_first_still_leads() -> None:
+    # v0.0.26: an explanation goes on past the gate that refused.
+    refused = _refused_with("may_capture_trade", _failing("market_is_declared"), OVER)
+    assert why(refused) == "may_capture_trade: may_capture_trade(...) refused"
+    assert also(refused) == (
+        "market_is_declared: market_is_declared(...) refused",
+        "position_within_limit: 30 MW <= 25 MW does not hold",
+    )
+    assert also(envelopes.Explanation.from_json(ADMISSIBLE)) == also(None) == ()
+
+
+@pytest.mark.parametrize("on_record", ["trade_is_new", "instruction_is_new"])
+def test_what_fails_because_it_is_on_the_record_already_is_left_out(on_record: str) -> None:
+    # The limit counts a trade sent twice twice. It is not over the limit.
+    assert also(_refused_with(on_record, OVER)) == ()
+    later = _refused_with("may_capture_trade", _failing(on_record), OVER)
+    assert also(later) == (f"{on_record}: {on_record}(...) refused",)
