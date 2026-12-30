@@ -96,7 +96,7 @@ Interactive documentation is served at `/docs` on a running server. Every read t
 | `GET /deliveries/{id}` | Every window of a delivery a trade or an order names, within the organisation. |
 | `GET /audit` | Every accepted change, newest first. |
 | `GET /refusals` | Recent refused proposals. Not complete; see below. |
-| `POST /explain` | Whether a change would be accepted, and why not. Records nothing. |
+| `POST /explain` | Whether a change would be accepted, and if not, every rule of the act that refuses it. Records nothing. |
 | `/mcp` | The same book for AI agents, when a token is configured. See [mcp.md](mcp.md). |
 
 `/trades`, `/positions` and `/valuations` also take `as_of`. There is no JSON address that records a trade yet: trades arrive by import, by the command line or through an agent.
@@ -204,6 +204,8 @@ An instruction is an intention to buy or sell that has not happened yet, such as
 - A book over its cap may not get further over on either side, and need not come back: a trade or instruction that leaves a side where it stands, or brings it back, is admitted as long as the other side does not go past the cap or further past it. Requiring a book to come back would be a separate control.
 
 ## Refusals
+
+A refusal names the rule that decided it. With it come the act's other rules that fail too, each with its figures, so everything can be put right at once: in an import's preview and report, at the command line, and for agents and `/explain` under `also_refused`. Putting them all right may still not be enough, because the rules on the record itself are checked only once every rule of the act holds. The list can be shorter than what is wrong: a trade proposed on a delivery nobody has declared names only the first (ask with `/explain` or a preview for them all), and nothing is listed after "already on the record".
 
 `/refusals?org=...` returns the most recent proposals the rules refused for an organisation, with the rule and the figures. The Audit screen shows the same list. It is not the audit history and it is not complete: the engine writes a refusal at most once, after the proposal is rolled back, so one can be missing. Each answer says so and says how many it reaches back (`limit`, 20 unless asked, 200 at most).
 

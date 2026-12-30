@@ -278,8 +278,9 @@ class WitnessBinding(BaseModel):
     value: str
 
 
-class GateRejection(BaseModel):
-    kind: Literal["gate"] = "gate"
+class FailedGate(BaseModel):
+    """One gate of an act that does not hold."""
+
     gate: str
     # The gate's stable name (every Glasshouse gate has one); `gate` is the
     # rendered expression, which any rewording changes.
@@ -294,6 +295,20 @@ class GateRejection(BaseModel):
     # The act's arguments the refusing gate reads: where to look first,
     # not a verdict on which one is wrong. None for an unnamed gate.
     related_parameters: list[str] | None = None
+
+
+class GateRejection(FailedGate):
+    """The gate that refused the act, and the act's other gates that fail
+    too, in the order the act meets them. Two may have one cause, and
+    mending them all may not be enough: a rule on the record is checked
+    only once every gate holds."""
+
+    kind: Literal["gate"] = "gate"
+    # Empty when the refusal came with no explanation, and for an act that
+    # is on the record already: what fails after that counts it twice.
+    also_refused: list[FailedGate] = []
+    # Part of the act was not looked at, so there may be more.
+    also_refused_cut: bool = False
 
 
 class InvariantRejection(BaseModel):
@@ -318,8 +333,8 @@ Rejection = Annotated[
 
 
 class ExplainResponse(BaseModel):
-    """The flattened verdict: admissible, or the one rejection that
-    front-ran the rest. `None` rejection iff admissible."""
+    """The flattened verdict: admissible, or the rejection that decided
+    it. `None` rejection iff admissible."""
 
     admissible: bool
     rejection: Rejection | None = None

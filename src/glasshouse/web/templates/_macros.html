@@ -53,7 +53,8 @@
       <tr>
         <td class="mono">{{ outcome.ref }}</td>
         <td>{{ badge(outcome.status, outcome_words.get(outcome.status, outcome.status)) }}</td>
-        <td>{% if outcome.detail | plain_rule %}{{ outcome.detail | plain_rule }}<br><span class="rule-line">{{ outcome.detail }}</span>{% elif outcome.detail != "would commit" %}{{ outcome.detail }}{% endif %}</td>
+        <td>{% if outcome.detail | plain_rule %}{{ outcome.detail | plain_rule }}<br><span class="rule-line">{{ outcome.detail }}</span>{% elif outcome.detail != "would commit" %}{{ outcome.detail }}{% endif %}
+          {%- for line in outcome.also %}<br>{% if loop.first %}Also: {% endif %}{% if line | plain_rule %}{{ line | plain_rule }}<br>{% endif %}<span class="rule-line">{{ line }}</span>{% endfor %}</td>
       </tr>
       {% endfor %}
     </tbody>

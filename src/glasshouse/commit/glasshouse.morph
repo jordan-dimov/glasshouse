@@ -699,7 +699,7 @@ derived BusinessDayTotal(org, business_date, currency):
     and Market(org: org, currency: currency, ..)
     and (exists t: marked_on_business_date(org, t, business_date, currency, _))
     value total = sum(m | marked_on_business_date(org, t, business_date, currency, m))
-    value valued = sum(1 | marked_on_business_date(org, t, business_date, currency, m))
+    value valued = count(marked_on_business_date(org, t, business_date, currency, m))
 
 -- Each trade that cannot be valued for the business date, and why: no
 -- official curve for that day in its market (`#missing_curve`), or no

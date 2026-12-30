@@ -159,5 +159,10 @@ def test_both_doors_get_the_same_decision(ledger: GlasshouseClient, capsys: Any)
         tool = by_tool(ledger, act, actor, asked)
         code, said = by_command(capsys, act, actor, asked)
         assert (tool["accepted"], code) == (False, 1), act
-        assert said.splitlines()[0] == f"refused: {tool['summary']}"
+        # Every failing rule: a line each at the command line, one for all
+        # of them in the tool's summary.
+        first, *more = [line for line in said.splitlines() if not line.startswith("  reads: ")]
+        assert "; ".join([first, *(line.strip() for line in more)]) == (
+            f"refused: {tool['summary']}"
+        )
         assert tool["refusal"]["rule"] in tool["summary"]

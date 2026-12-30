@@ -88,7 +88,7 @@ from glasshouse.commit import (
     one_moment,
 )
 from glasshouse.commit.morpholog_client import envelopes
-from glasshouse.imports.report import refused_why, why
+from glasshouse.imports.report import also, refused_why, why
 from glasshouse.logging import get_logger
 
 log = get_logger("glasshouse.agents")
@@ -118,7 +118,9 @@ INSTRUCTIONS = (
     "how much is used). You cannot give, widen, renew or approve a mandate, or approve the "
     "record of the model you run on; you can suspend your own mandate. "
     "A refusal is a normal answer, not an error: it names the rule and the figures that "
-    "broke it. Read `outcome` on every proposal. `accepted` is final: it is on the record, so "
+    "broke it. `also_refused` lists the act's other rules that fail too: mend them all "
+    "before you try again. It can be empty when more is wrong. "
+    "Read `outcome` on every proposal. `accepted` is final: it is on the record, so "
     "never send it again. `unknown` means it may be on the record. "
     f"{SETTLE_AN_UNKNOWN} "
     "An error from a tool that proposes means nothing was recorded. "
@@ -178,7 +180,8 @@ class ProposalOutcome(BaseModel):
       this answer.
     - refused: nothing was recorded. `summary` says why in one line and
       `refusal` carries the rule, the comparison that failed and the
-      values it was reading. `related_parameters` names the arguments of
+      values it was reading, and under `also_refused` the same for each
+      other rule of the act that fails too. `related_parameters` names the arguments of
       the call that the refusing rule reads (absent for an invariant):
       where to look first, not a verdict on which one is wrong.
     - unknown: the ledger's answer was lost, so it may be on the record.
@@ -309,7 +312,7 @@ def _proposed(at: Desk, act: str, args: dict[str, object]) -> ProposalOutcome:
             outcome="refused",
             accepted=False,
             actor=at.actor,
-            summary=refused_why(outcome),
+            summary=_in_full(refused_why(outcome), outcome.explanation),
             refusal=refusal_of(outcome),
             related_parameters=outcome.related_parameters,
         )
@@ -319,6 +322,11 @@ def _proposed(at: Desk, act: str, args: dict[str, object]) -> ProposalOutcome:
         actor=at.actor,
         transition_id=outcome.transition_id,
     )
+
+
+def _in_full(first: str, explanation: envelopes.Explanation | None) -> str:
+    """The rule that refused, then every other that would, in one line."""
+    return "; also ".join((first, *also(explanation)))
 
 
 def _failure(failed: MorphologError) -> str:
@@ -365,7 +373,7 @@ def _tools(desk: Callable[[], Desk], offer: Offer) -> Iterator[Tool]:
         return WouldBe(
             admissible=result.admissible,
             actor=at.actor,
-            summary=None if result.admissible else why(result),
+            summary=None if result.admissible else _in_full(why(result), result),
             refusal=flatten_rejection(result.rejection),
         )
 

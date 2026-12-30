@@ -189,6 +189,11 @@ def test_asking_first_records_nothing(desk: Desk) -> None:
     would = call(desk, "explain_trade_under_mandate", trade("ASK-1", quantity="500"))
     assert would["admissible"] is False
     assert would["refusal"]["rule"] == "order_within_mandate"
+    # Everything else wrong with it comes in the same answer, so the agent
+    # need not mend one bound to learn of the next.
+    others = [gate["rule"] for gate in would["refusal"]["also_refused"]]
+    assert "position_within_limit" in others
+    assert all(f"also {rule}: " in would["summary"] for rule in others)
     fine = call(
         desk, "explain_trade_under_mandate", trade("ASK-2", quantity="0.1", direction="sell")
     )

@@ -57,6 +57,7 @@ from glasshouse.config import Settings, get_settings
 from glasshouse.imports import (
     ImportFormatError,
     ImportIncompleteError,
+    also,
     import_curves,
     import_trades,
     preview_curves,
@@ -127,6 +128,8 @@ def _committed_or_exit(
         raise typer.Exit(code=2) from malformed
     if isinstance(outcome, Rejected):
         print(f"refused: {refused_why(outcome)}", file=sys.stderr)
+        for line in also(outcome.explanation):
+            print(f"  also {line}", file=sys.stderr)
         if outcome.related_parameters:
             print(f"  reads: {', '.join(outcome.related_parameters)}", file=sys.stderr)
         raise typer.Exit(code=1)

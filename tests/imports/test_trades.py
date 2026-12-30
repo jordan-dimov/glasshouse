@@ -414,3 +414,65 @@ def test_an_unparseable_instant_quarantines_with_the_format_named() -> None:
     ((_, outcome),) = quarantined
     assert "RFC 3339" in outcome.detail
     assert "'yesterday'" in outcome.detail
+
+
+def _rejected(row: int, rule: str) -> str:
+    return json.dumps({"status": "rejected", "reason": "no", "rule": rule, "row": row}) + "\n"
+
+
+def _on_record(monkeypatch: pytest.MonkeyPatch, *trades: str) -> None:
+    new_deliveries(monkeypatch)
+    nothing = GlasshouseClient.read
+
+    def read(self: GlasshouseClient, predicate: Any, **asked: Any) -> list[Any]:
+        if predicate is models.TradeCapturedClaim:
+            return [SimpleNamespace(trade=trade) for trade in trades]
+        return nothing(self, predicate, **asked)
+
+    monkeypatch.setattr(GlasshouseClient, "read", read)
+
+
+def test_a_trade_already_booked_is_still_decided_but_not_explained(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Explaining one works out the limit as if it were a second trade:
+    # slow, and wrong. The ledger still refuses it, in a batch of its own.
+    _on_record(monkeypatch, "T-2")
+    sent: list[tuple[list[Any], bool]] = []
+
+    def propose_batch(
+        self: GlasshouseClient, rows: list[Any], *, timeout: float | None, explain_on_reject: bool
+    ) -> list[envelopes.BatchReceipt]:
+        sent.append(([row["args_named"]["trade"] for row in rows], explain_on_reject))
+        return [
+            envelopes.BatchReceipt.from_json(json.loads(_rejected(n, "trade_is_new")))
+            for n, _ in enumerate(rows, start=1)
+        ]
+
+    monkeypatch.setattr(GlasshouseClient, "propose_batch", propose_batch)
+    text = "\n".join([HEADER, *(GOOD.format(n=n) for n in (1, 2, 3))])
+    client = GlasshouseClient("model.morph", "postgres:///x", binary="unused")
+    report = import_trades(client, text, org="acme-energy", actor="alice")
+    assert sent == [(["T-2"], False), (["T-1", "T-3"], True)]
+    assert [(o.ref, o.status) for o in report.outcomes] == [
+        ("line 2", "rejected"),
+        ("line 3", "rejected"),
+        ("line 4", "rejected"),
+    ]
+    assert report.outcomes[1].detail == "trade_is_new: no"
+
+
+def test_a_stop_among_the_booked_rows_accounts_for_the_new_ones(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _on_record(monkeypatch, "T-2", "T-3")
+    binary = fake_binary(tmp_path, _rejected(1, "trade_is_new"), stderr="killed", exit_code=137)
+    client = GlasshouseClient("model.morph", "postgres:///x", binary=str(binary))
+    text = "\n".join([HEADER, *(GOOD.format(n=n) for n in (1, 2, 3))])
+    with pytest.raises(ImportIncompleteError) as stopped:
+        import_trades(client, text, org="acme-energy", actor="alice")
+    assert [(o.ref, o.status) for o in stopped.value.report.outcomes] == [
+        ("line 2", "not attempted"),
+        ("line 3", "rejected"),
+        ("line 4", "unknown"),
+    ]

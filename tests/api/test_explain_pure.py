@@ -106,6 +106,34 @@ def test_gate_rejection_is_flattened(tmp_path: Path, monkeypatch: pytest.MonkeyP
     assert missing["candidate_supplier_transformations"] == ["grant_capture_authority"]
 
 
+def test_the_other_failing_gates_travel_with_their_figures(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    verdict = json.loads(GATE_REJECTED)
+    verdict["verdict"]["rejected"] |= {
+        "also_refused": [
+            {
+                "gate": "quantity <= most",
+                "rule": "order_within_mandate",
+                "statement_kind": "require",
+                "directly_missing_claims": [],
+                "compared": {
+                    "op": "<=",
+                    "left": {"type": "quantity", "value": {"amount": "9", "unit": "MW"}},
+                    "right": {"type": "quantity", "value": {"amount": "5", "unit": "MW"}},
+                },
+                "related_parameters": ["quantity"],
+            }
+        ],
+        "also_refused_cut": True,
+    }
+    rejection = _post(tmp_path, monkeypatch, json.dumps(verdict)).json()["rejection"]
+    (other,) = rejection["also_refused"]
+    assert (other["rule"], other["related_parameters"]) == ("order_within_mandate", ["quantity"])
+    assert other["compared"] == {"op": "<=", "left": "9 MW", "right": "5 MW"}
+    assert rejection["also_refused_cut"] is True
+
+
 def test_invariant_rejection_is_flattened(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     response = _post(tmp_path, monkeypatch, INVARIANT_REJECTED)
     assert response.status_code == 200

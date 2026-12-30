@@ -47,6 +47,7 @@ from glasshouse.imports.report import (
     UNKNOWN,
     ImportReport,
     RowOutcome,
+    also,
     refused_why,
     why,
 )
@@ -197,9 +198,8 @@ def _receipt_outcome(ref: str, outcome: object) -> RowOutcome:
     match outcome:
         case envelopes.Committed(transition_id=transition_id):
             return RowOutcome(ref, COMMITTED, transition_id)
-        case envelopes.Rejected(reason=reason, explanation=explanation):
-            detail = f"{reason} - {why(explanation)}" if explanation else reason
-            return RowOutcome(ref, REJECTED, detail)
+        case envelopes.Rejected() as refused:
+            return RowOutcome(ref, REJECTED, refused_why(refused), also(refused.explanation))
         case envelopes.BatchError(code="commit_outcome_unknown", error=error):
             # The one code that is not a non-commit: COMMIT was sent and
             # the reply never came. The generated batch parser files it
@@ -223,6 +223,76 @@ def _receipt_outcome(ref: str, outcome: object) -> RowOutcome:
             raise TypeError(f"not a batch outcome: {outcome!r}")
 
 
+class _StoppedError(Exception):
+    """A batch that ended early, with what became of each of its rows."""
+
+    def __init__(
+        self, outcomes: list[tuple[int, RowOutcome]], cause: MorphologBatchIncomplete
+    ) -> None:
+        super().__init__(str(cause))
+        self.outcomes = outcomes
+        self.cause = cause
+
+
+def _not_attempted(line: int) -> RowOutcome:
+    return RowOutcome(f"line {line}", NOT_ATTEMPTED, "the batch stopped before this row")
+
+
+def _propose_rows(
+    client: GlasshouseClient,
+    accepted: list[tuple[int, submission.Act]],
+    *,
+    actor: str,
+    explain: bool,
+    timeout: float | None,
+) -> list[tuple[int, RowOutcome]]:
+    """Propose rows as one batch, each its own decision, and say what
+    became of each by its line in the file."""
+    if not accepted:
+        return []
+    # Annotated, not inferred: the batch row is a heterogeneous envelope
+    # (two strings and an argument object), and inference narrows it to
+    # the join of those value types, which no longer matches the generated
+    # `list[dict[str, object]]` under dict invariance.
+    rows: list[dict[str, object]] = [
+        {"transformation": name, "actor": actor, "args_named": named}
+        for _, (name, named) in accepted
+    ]
+
+    def fate(receipt: envelopes.BatchReceipt) -> tuple[int, RowOutcome]:
+        # receipt.row indexes the batch, which excludes quarantined CSV
+        # rows; map it back to the file's own line number.
+        line, _ = accepted[receipt.row - 1]
+        return line, _receipt_outcome(f"line {line}", receipt.outcome)
+
+    try:
+        receipts = client.propose_batch(rows, timeout=timeout, explain_on_reject=explain)
+    except MorphologBatchIncomplete as stopped:
+        # The batch stopped, and the generated client says which rows
+        # finished, which one was in flight (it may have committed) and
+        # which never ran. Account for all of them, then fail: the report
+        # is what the operator acts on.
+        outcomes = [fate(receipt) for receipt in stopped.receipts]
+        for row in stopped.unknown_rows:
+            line, _ = accepted[row - 1]
+            outcomes.append(
+                (
+                    line,
+                    RowOutcome(
+                        f"line {line}",
+                        UNKNOWN,
+                        "in flight when the batch stopped: it may have committed - "
+                        "read the record before re-submitting",
+                    ),
+                )
+            )
+        for row in stopped.not_attempted:
+            line, _ = accepted[row - 1]
+            outcomes.append((line, _not_attempted(line)))
+        raise _StoppedError(outcomes, stopped) from stopped
+    return [fate(receipt) for receipt in receipts]
+
+
 def import_trades(
     client: GlasshouseClient,
     text: str,
@@ -233,8 +303,9 @@ def import_trades(
     timeout: float | None = None,
 ) -> ImportReport:
     """Import one trades CSV: quarantine locally, declare the new
-    deliveries the rows name in one batch, propose the rows in another,
-    and report every row's fate in file order. With `explain` (the default -
+    deliveries the rows name in one batch, propose the rows in another
+    (those already booked first, in one of their own), and report every
+    row's fate in file order. With `explain` (the default -
     the report is for humans), a rejected row's detail carries the
     same-snapshot why. `timeout` bounds the batch invocation (the batch
     deliberately ignores the client-wide timeout: a book-sized CLI
@@ -274,49 +345,29 @@ def import_trades(
             accepted.append((line, act))
         else:
             outcomes.append((line, _undeclared(f"line {line}", declined_as)))
-    if accepted:
-        # Annotated, not inferred: the batch row is a heterogeneous
-        # envelope (two strings and an argument object), and inference
-        # narrows it to the join of those value types, which no longer
-        # matches the generated `list[dict[str, object]]` under dict
-        # invariance.
-        rows: list[dict[str, object]] = [
-            {"transformation": name, "actor": actor, "args_named": named}
-            for _, (name, named) in accepted
-        ]
+    # A row whose trade is on the record already is refused whatever else is
+    # so: a trade is never removed. The ledger still decides it, in a batch
+    # of its own that asks for no explanation, because working one out goes
+    # on to the limit, the dearest check there is, and would judge the trade
+    # as a second one.
+    booked = (
+        {t.trade for t in client.read(models.TradeCapturedClaim, where={"org": org})}
+        if explain and accepted
+        else set()
+    )
+    repeated = [row for row in accepted if row[1][1]["trade"] in booked]
+    fresh = [row for row in accepted if row[1][1]["trade"] not in booked]
+    batches = [(repeated, False), (fresh, explain)]
+    for sent, (rows, explained) in enumerate(batches, start=1):
         try:
-            receipts = client.propose_batch(rows, timeout=timeout, explain_on_reject=explain)
-        except MorphologBatchIncomplete as stopped:
-            # The batch stopped, and the generated client says which rows
-            # finished, which one was in flight (it may have committed)
-            # and which never ran. Account for all of them in file order,
-            # then fail: the report is what the operator acts on.
-            for receipt in stopped.receipts:
-                line, _ = accepted[receipt.row - 1]
-                outcomes.append((line, _receipt_outcome(f"line {line}", receipt.outcome)))
-            for row in stopped.unknown_rows:
-                line, _ = accepted[row - 1]
-                outcomes.append(
-                    (
-                        line,
-                        RowOutcome(
-                            f"line {line}",
-                            UNKNOWN,
-                            "in flight when the batch stopped: it may have committed - "
-                            "read the record before re-submitting",
-                        ),
-                    )
-                )
-            for row in stopped.not_attempted:
-                line, _ = accepted[row - 1]
-                outcomes.append(
-                    (
-                        line,
-                        RowOutcome(
-                            f"line {line}", NOT_ATTEMPTED, "the batch stopped before this row"
-                        ),
-                    )
-                )
+            outcomes.extend(
+                _propose_rows(client, rows, actor=actor, explain=explained, timeout=timeout)
+            )
+        except _StoppedError as stopped:
+            outcomes.extend(stopped.outcomes)
+            outcomes.extend(
+                (line, _not_attempted(line)) for later, _ in batches[sent:] for line, _ in later
+            )
             report = _in_file_order(outcomes)
             log.warning(
                 "imports.trades_incomplete",
@@ -326,12 +377,7 @@ def import_trades(
                 unknown=report.unknown,
                 not_attempted=report.not_attempted,
             )
-            raise ImportIncompleteError(report, stopped) from stopped
-        for receipt in receipts:
-            # receipt.row indexes the batch, which excludes quarantined
-            # CSV rows; map it back to the file's own line number.
-            line, _ = accepted[receipt.row - 1]
-            outcomes.append((line, _receipt_outcome(f"line {line}", receipt.outcome)))
+            raise ImportIncompleteError(report, stopped.cause) from stopped.cause
     report = _in_file_order(outcomes)
     log.info(
         "imports.trades_imported",
@@ -366,5 +412,10 @@ def preview_trades(client: GlasshouseClient, text: str, *, org: str, actor: str)
         if explanation.admissible:
             outcomes.append((line, RowOutcome(f"line {line}", ADMISSIBLE, "would commit")))
         else:
-            outcomes.append((line, RowOutcome(f"line {line}", REFUSED, why(explanation))))
+            outcomes.append(
+                (
+                    line,
+                    RowOutcome(f"line {line}", REFUSED, why(explanation), also(explanation)),
+                )
+            )
     return _in_file_order(outcomes)
