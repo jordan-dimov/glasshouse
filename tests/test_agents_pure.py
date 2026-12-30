@@ -23,9 +23,16 @@ from mcp.types import CallToolResult, TextContent
 from pydantic import ValidationError
 
 from glasshouse import agents
-from glasshouse.agents import REFUSALS_CAVEAT, Desk, build_server
+from glasshouse.acts import OFFERS
+from glasshouse.agents import (
+    REFUSALS_CAVEAT,
+    REFUSES_ITS_ID_TWICE,
+    Desk,
+    build_server,
+    settle_an_unknown,
+)
 from glasshouse.api.app import create_app
-from glasshouse.commit import GlasshouseClient, models
+from glasshouse.commit import MODEL_FILE, GlasshouseClient, models
 from glasshouse.config import Settings
 from tests.support import fake_binary
 
@@ -374,3 +381,23 @@ def test_tokens_alone_open_the_door_without_the_single_token(
     with _app(monkeypatch, token=None, password=None) as client:
         assert _knock(client, bearer="the-second-token").status_code == 200
         assert _knock(client, bearer=TOKEN).status_code == 401
+
+
+def test_only_an_act_the_ledger_refuses_twice_is_said_to_be_safe_to_send_again() -> None:
+    # Held to the rule file: the gate named here stands in the act itself,
+    # and refuses on the id the caller chose.
+    acts = MODEL_FILE.read_text().split("\ntransformation ")[1:]
+    rules = {act.partition("(")[0]: act for act in acts}
+    ids = {
+        "trade_is_new": "trade",
+        "instruction_is_new": "instruction",
+        "mandate_is_new": "mandate",
+    }
+    for act, gate in REFUSES_ITS_ID_TWICE.items():
+        (line,) = (text for text in rules[act].splitlines() if f"require {gate}:" in text)
+        assert f"{ids[gate]}: {ids[gate]}, .." in line
+        assert gate in settle_an_unknown(act)
+    offered = {offer.act for offer in OFFERS["agents"]}
+    assert set(REFUSES_ITS_ID_TWICE) <= offered
+    for act in offered - set(REFUSES_ITS_ID_TWICE):
+        assert "do not send it again" in settle_an_unknown(act)

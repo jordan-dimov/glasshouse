@@ -18,7 +18,13 @@ from mcp import Client
 from mcp.types import CallToolResult, TextContent
 
 from glasshouse import cli
-from glasshouse.agents import INSTRUCTIONS, SETTLE_AN_UNKNOWN, Desk, build_server
+from glasshouse.agents import (
+    INSTRUCTIONS,
+    LOOK_AND_TELL,
+    SEND_THE_SAME_AGAIN,
+    Desk,
+    build_server,
+)
 from glasshouse.api import queries
 from glasshouse.api.app import create_app
 from glasshouse.commit import GlasshouseClient, MorphologOutcomeUnknown, models
@@ -149,12 +155,49 @@ def test_a_lost_answer_is_unknown_and_the_agent_can_find_out(
     told = said(answer(deaf, engine, "propose_trade", **trade(name)))
     assert (told["outcome"], told["accepted"]) == ("unknown", None)
     assert told["transition_id"] is None
-    assert SETTLE_AN_UNKNOWN in told["summary"]
+    assert SEND_THE_SAME_AGAIN in told["summary"]
     assert "args-named" not in told["summary"]
-    # The place it is sent to look does have it, from the ledger itself.
+    # Doing as it is told settles it, and records nothing twice.
     (transition,) = recorded(ledger, name)
-    history = said(answer(ledger, engine, "audit_history"))["result"]
-    assert transition in {entry["transition_id"] for entry in history}
+    again = said(answer(ledger, engine, "propose_trade", **trade(name)))
+    assert (again["outcome"], again["refusal"]["rule"]) == ("refused", "trade_is_new")
+    assert recorded(ledger, name) == [transition]
+    # What it is told to compare is there to read.
+    shown = said(answer(ledger, engine, "list_trades"))["result"]
+    (mine,) = (row for row in shown if row["trade"] == name)
+    assert (mine["quantity"], mine["price"]) == ("0.1", "80")
+
+
+def test_a_trade_that_never_arrived_is_recorded_when_sent_again(
+    ledger: GlasshouseClient, engine: sa.Engine
+) -> None:
+    # The other half: the answer was lost because nothing got there. The
+    # caller hears the same "unknown", does the same, and it is booked once.
+    class NeverArrives(GlasshouseClient):
+        @override
+        def propose(self, *args: Any, **kwargs: Any) -> Any:
+            raise LosesTheAnswer.lost
+
+        transact = propose
+
+    lost = NeverArrives(ledger.file, DB, binary=str(BINARY))
+    told = said(answer(lost, engine, "propose_trade", **trade("AC-NEVER")))
+    assert told["outcome"] == "unknown"
+    assert recorded(ledger, "AC-NEVER") == []
+    again = said(answer(ledger, engine, "propose_trade", **trade("AC-NEVER")))
+    assert again["outcome"] == "accepted"
+    assert recorded(ledger, "AC-NEVER") == [again["transition_id"]]
+
+
+def test_a_change_with_no_id_of_its_own_is_never_sent_again(
+    ledger: GlasshouseClient, engine: sa.Engine
+) -> None:
+    deaf = LosesTheAnswer(ledger.file, DB, binary=str(BINARY))
+    told = said(answer(deaf, engine, "record_agent_model", agent="agent", model="some-model-1"))
+    assert told["outcome"] == "unknown"
+    assert LOOK_AND_TELL in told["summary"]
+    assert "do not send it again" in LOOK_AND_TELL
+    assert SEND_THE_SAME_AGAIN not in told["summary"]
 
 
 def test_a_lost_answer_missing_from_the_history_is_not_taken_for_a_refusal(
@@ -180,9 +223,10 @@ def test_a_lost_answer_missing_from_the_history_is_not_taken_for_a_refusal(
         writer.rollback()
     assert (told["outcome"], told["accepted"]) == ("unknown", None)
     # So the advice may not rest on its absence, wherever it is given.
-    assert "do not send it again" in SETTLE_AN_UNKNOWN
-    assert SETTLE_AN_UNKNOWN in told["summary"]
-    assert SETTLE_AN_UNKNOWN in INSTRUCTIONS
+    assert "audit_history" not in SEND_THE_SAME_AGAIN
+    assert SEND_THE_SAME_AGAIN in told["summary"]
+    assert SEND_THE_SAME_AGAIN in INSTRUCTIONS
+    assert LOOK_AND_TELL in INSTRUCTIONS
     # Once the other writer is done the history has it, exactly once.
     assert in_the_history() == 1
     assert len(recorded(ledger, "AC-LOST")) == 1
