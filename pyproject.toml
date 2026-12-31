@@ -31,8 +31,8 @@ dev = [
     "pytest>=9.2.0",
     "pytest-cov>=7.0",
     "pytest-randomly>=5.1.0",
-    "hypothesis>=6.177.1",
-    "httpx2>=2.18.1",
+    "hypothesis>=6.179.0",
+    "httpx2>=2.18.2",
     "ruff>=0.17.8",
     "mypy>=2.5.0",
 ]
