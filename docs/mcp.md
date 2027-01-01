@@ -99,19 +99,19 @@ No tool takes an actor or an organisation. Both are fixed when the server starts
 Follow [Run it locally](../README.md#run-it-locally) first, so there is a seeded book. Then the server is one command. It talks over standard input and output, which is how MCP clients start a local server:
 
 ```bash
-uv run python -m glasshouse.cli mcp --actor agent
+uv run glasshouse mcp --actor agent
 ```
 
 For the trading agent, name it and the model it runs on:
 
 ```bash
-uv run python -m glasshouse.cli mcp --actor algo --model example-strategy-1
+uv run glasshouse mcp --actor algo --model example-strategy-1
 ```
 
 You rarely run that by hand. You give the command to your MCP client and it starts the server itself. For Claude Code:
 
 ```bash
-claude mcp add glasshouse -- uv run --directory /path/to/glasshouse python -m glasshouse.cli mcp --actor agent
+claude mcp add glasshouse -- uv run --directory /path/to/glasshouse glasshouse mcp --actor agent
 ```
 
 Other clients take the same command and arguments in their own settings file.

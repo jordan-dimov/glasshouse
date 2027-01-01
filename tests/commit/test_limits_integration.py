@@ -18,13 +18,13 @@ import pytest
 
 from glasshouse import cli
 from glasshouse.api import fills
-from glasshouse.commit import MODEL_FILE, Committed, GlasshouseClient, Rejected, models, values
+from glasshouse.commit import Committed, GlasshouseClient, Rejected, models, values
 from glasshouse.compute.terms import terms_version_id
 from glasshouse.imports.report import figures, why, witnessed
 from tests.support import (
-    BINARY,
     DB,
     committed,
+    live_client,
     login_role,
     needs_live_stack,
     refused,
@@ -70,7 +70,7 @@ def _capture(
 @pytest.fixture(scope="module")
 def ledger() -> GlasshouseClient:
     subprocess.run(["psql", DB, "-qc", "DROP SCHEMA IF EXISTS morpholog CASCADE"], check=True)
-    client = GlasshouseClient(str(MODEL_FILE), DB, binary=str(BINARY))
+    client = live_client()
     assert client.init().status == "initialised"
     for grant in (
         models.EstablishLedgerRequest(login_role=login_role()),

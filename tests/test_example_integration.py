@@ -9,17 +9,13 @@ import re
 import subprocess
 import sys
 
-from glasshouse.commit import MODEL_FILE, GlasshouseClient
-from glasshouse.compute.store import CurveStore
-from glasshouse.seed import seed_demo
-from tests.support import BINARY, DB, ROOT, needs_live_stack, provision
+from tests.support import BINARY, DB, ROOT, needs_live_stack, seeded_ledger
 
 pytestmark = needs_live_stack
 
 
 def test_the_example_buys_until_the_limit_refuses_and_prints_the_refusal() -> None:
-    engine = provision()
-    seed_demo(GlasshouseClient(str(MODEL_FILE), DB, binary=str(BINARY)), CurveStore(engine), engine)
+    _, engine = seeded_ledger()
     engine.dispose()
     ran = subprocess.run(
         [sys.executable, str(ROOT / "examples" / "limit_refusal.py")],

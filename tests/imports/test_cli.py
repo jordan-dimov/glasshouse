@@ -2,6 +2,7 @@
 contract (0 = file processed whatever the per-row outcomes; 1 = the file
 itself refused or an operational failure)."""
 
+import re
 from pathlib import Path
 
 import pytest
@@ -107,3 +108,23 @@ def test_a_refused_setting_is_a_clean_exit_not_a_traceback(
     code = cli.main(["verify"])
     assert code == 1
     assert "error:" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("words", "said"),
+    [
+        (["checkpoint", "--wait", "5"], "needs --covering"),
+        (["checkpoint", "--covering", "t-1", "--wait", "-1"], "greater than or equal to 0"),
+        (["prove-totals", "out", "--tree-size", "-1"], "greater than or equal to 0"),
+        (["propose-mandate", "--side", "hold"], "'buy', 'sell', 'both'"),
+    ],
+)
+def test_a_value_no_command_could_use_is_a_usage_error(
+    words: list[str], said: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Refused while reading the command line (exit 2), before the ledger
+    # or a database is asked: `--wait` alone used to end in a traceback.
+    assert cli.main([*words, "--database-url", "postgres:///x"]) == 2
+    # In colour on GitHub, and boxed and wrapped everywhere: read the words.
+    shown = re.sub(r"\x1b\[[\d;]*m", "", capsys.readouterr().err).replace("│", " ")
+    assert said in " ".join(shown.split())

@@ -32,7 +32,6 @@ from glasshouse.acts import UnreadableError, submission
 from glasshouse.api import delivered, fills, queries
 from glasshouse.api.instructions import list_instructions
 from glasshouse.commit import (
-    MODEL_FILE,
     Committed,
     GlasshouseClient,
     MorphologOutcomeUnknown,
@@ -50,9 +49,9 @@ from glasshouse.compute.terms import terms_version_id
 from glasshouse.packs.power_fixed_price.products import work_out
 from glasshouse.verify import verify
 from tests.support import (
-    BINARY,
     DB,
     committed,
+    live_client,
     needs_live_stack,
     now,
     open_business_day,
@@ -176,7 +175,7 @@ def store(engine: sa.Engine) -> CurveStore:
 
 @pytest.fixture(scope="module")
 def ledger(engine: sa.Engine) -> GlasshouseClient:
-    client = GlasshouseClient(str(MODEL_FILE), DB, binary=str(BINARY))
+    client = live_client()
     client.init()
     apply_views(engine)
     committed(client, models.EstablishLedgerRequest(login_role=login()), "bootstrap")

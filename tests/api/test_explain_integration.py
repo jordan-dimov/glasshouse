@@ -13,12 +13,13 @@ import pytest
 from fastapi.testclient import TestClient
 
 from glasshouse.api.app import create_app
-from glasshouse.commit import MODEL_FILE, Committed, GlasshouseClient, models
+from glasshouse.commit import Committed, models
 from glasshouse.compute.terms import terms_version_id
 from tests.support import (
     BINARY,
     DB,
     committed,
+    live_client,
     login_role,
     needs_live_stack,
     provision,
@@ -59,7 +60,7 @@ def granted() -> None:
     """Alice may capture; bob may not - the difference the gate tests."""
     engine = provision()
     engine.dispose()
-    client = GlasshouseClient(str(MODEL_FILE), DB, binary=str(BINARY))
+    client = live_client()
     assert client.init().status == "initialised"
     for request in (
         models.EstablishLedgerRequest(login_role=login_role()),
@@ -112,7 +113,7 @@ def test_a_trade_on_a_new_delivery_can_be_asked_about_and_declares_nothing(
     # Whether a trade on a delivery nobody has declared would be accepted
     # is a question about two acts, the declaration and the trade, asked
     # as one. Asking leaves no declaration behind.
-    client = GlasshouseClient(str(MODEL_FILE), DB, binary=str(BINARY))
+    client = live_client()
     before = client.read(models.DeliveryClaim, where={"org": ORG})
     with api as web:
         response = web.post(

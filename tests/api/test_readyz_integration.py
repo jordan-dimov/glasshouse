@@ -6,8 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from glasshouse.api.app import create_app
-from glasshouse.commit import MODEL_FILE, GlasshouseClient
-from tests.support import BINARY, DB, needs_live_stack, provision
+from tests.support import BINARY, DB, live_client, needs_live_stack, provision
 
 pytestmark = needs_live_stack
 
@@ -18,7 +17,7 @@ def test_readyz_is_200_when_everything_agrees(monkeypatch: pytest.MonkeyPatch) -
     # the probe will read, the HTTP one asks the probe. They shared a
     # name until starlette 1.6 typed TestClient properly and mypy could
     # finally see the rebind.
-    morpholog = GlasshouseClient(str(MODEL_FILE), DB, binary=str(BINARY))
+    morpholog = live_client()
     assert morpholog.init().status == "initialised"
 
     monkeypatch.setenv("GLASSHOUSE_DATABASE_URL", DB)

@@ -10,10 +10,9 @@ from decimal import Decimal
 
 import pytest
 
-from glasshouse.commit import MODEL_FILE, Committed, GlasshouseClient, models
+from glasshouse.commit import Committed, GlasshouseClient, models
 from tests.support import (
-    BINARY,
-    DB,
+    live_client,
     login_role,
     needs_live_stack,
     open_business_day,
@@ -62,7 +61,7 @@ def ledger() -> GlasshouseClient:
     """One organisation with a euro market and a pound market declared,
     a book in each, a trade and an official curve in each."""
     provision().dispose()
-    client = GlasshouseClient(str(MODEL_FILE), DB, binary=str(BINARY))
+    client = live_client()
     client.init()
     for request, actor in (
         (models.EstablishLedgerRequest(login_role=login_role()), "bootstrap"),

@@ -42,6 +42,7 @@ from tests.support import (
     BINARY,
     DB,
     committed,
+    live_client,
     login_role,
     needs_live_stack,
     now,
@@ -75,7 +76,7 @@ BOOKS = (
 @pytest.fixture(scope="module")
 def ledger() -> GlasshouseClient:
     engine = provision()
-    client = GlasshouseClient(str(MODEL_FILE), DB, binary=str(BINARY))
+    client = live_client()
     assert client.init().status == "initialised"
     apply_views(engine)
     engine.dispose()

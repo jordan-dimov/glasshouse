@@ -4,12 +4,15 @@ a deliberately dead database, so the verdicts hold whatever is running
 locally.
 """
 
+import asyncio
 import base64
 import datetime as dt
 import hashlib
 import re
-import tempfile
+from collections.abc import MutableMapping
+from contextlib import nullcontext
 from pathlib import Path
+from typing import Any
 
 import httpx2 as httpx
 import pytest
@@ -17,8 +20,8 @@ from fastapi.testclient import TestClient
 
 from glasshouse.api.app import create_app
 from glasshouse.api.asof import parse_instant
+from glasshouse.commit import GlasshouseClient, MorphologError
 from glasshouse.web import STATIC_DIR
-from glasshouse.web.routes import DOWNLOAD_PIECE, _stream_then_discard
 from tests.imports.test_trades import new_deliveries
 from tests.support import fake_binary
 
@@ -366,24 +369,71 @@ def test_datetime_local_values_are_defined_as_utc() -> None:
         parse_instant("yesterday-ish")
 
 
-def test_a_download_is_sent_in_pieces_and_its_scratch_removed() -> None:
-    # The evidence export grows with the whole history: it is streamed
-    # from the file the binary wrote, never read whole into memory, and
-    # the scratch directory goes when the last piece has, or when the
-    # client stops reading early.
-    def scratch_with(size: int) -> tuple[tempfile.TemporaryDirectory[str], Path]:
-        scratch = tempfile.TemporaryDirectory()
-        path = Path(scratch.name) / "pack.ndjson"
-        path.write_bytes(b"x" * size)
-        return scratch, path
+@pytest.mark.parametrize("leaves_early", [False, True])
+def test_a_download_is_sent_in_pieces_and_its_scratch_removed(
+    monkeypatch: pytest.MonkeyPatch, leaves_early: bool
+) -> None:
+    # The evidence export grows with the whole history: it is sent from
+    # the file the binary wrote, never read whole into memory, and its
+    # directory goes once the last piece has, or when the client stops
+    # reading early. Driven as a server drives the app, to see each piece
+    # as it is sent and to go away in the middle.
+    content = b"x" * 200_000
+    written: list[Path] = []
 
-    scratch, path = scratch_with(DOWNLOAD_PIECE * 2 + 5)
-    pieces = list(_stream_then_discard(scratch, path))
-    assert [len(piece) for piece in pieces] == [DOWNLOAD_PIECE, DOWNLOAD_PIECE, 5]
-    assert not Path(scratch.name).exists()
+    def export(_self: GlasshouseClient, out: str, **_: object) -> None:
+        written.append(Path(out))
+        written[0].write_bytes(content)
 
-    scratch, path = scratch_with(DOWNLOAD_PIECE * 3)
-    stream = _stream_then_discard(scratch, path)
-    next(stream)
-    stream.close()  # the client went away after the first piece
-    assert not Path(scratch.name).exists()
+    monkeypatch.setattr(GlasshouseClient, "audit_export", export)
+    pieces: list[bytes] = []
+
+    async def receive() -> dict[str, object]:
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    async def send(message: MutableMapping[str, Any]) -> None:
+        if message["type"] == "http.response.body" and message["body"]:
+            assert written[0].exists()
+            pieces.append(message["body"])
+            if leaves_early:
+                raise OSError("the client has gone")
+
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0", "spec_version": "2.4"},
+        "http_version": "1.1",
+        "method": "GET",
+        "scheme": "http",
+        "path": "/ui/audit/evidence-pack",
+        "raw_path": b"/ui/audit/evidence-pack",
+        "root_path": "",
+        "query_string": b"",
+        "headers": [(b"host", b"testserver")],
+    }
+
+    async def download() -> None:
+        app = create_app()
+        async with app.router.lifespan_context(app):
+            await app(scope, receive, send)
+
+    with pytest.raises(OSError, match="has gone") if leaves_early else nullcontext():
+        asyncio.run(download())
+    assert max(len(piece) for piece in pieces) < len(content)
+    assert leaves_early or b"".join(pieces) == content
+    assert not written[0].parent.exists()
+
+
+def test_a_download_that_cannot_be_made_leaves_no_scratch_behind(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    written: list[Path] = []
+
+    def export(_self: GlasshouseClient, out: str, **_: object) -> None:
+        written.append(Path(out))
+        raise MorphologError("the binary could not answer")
+
+    monkeypatch.setattr(GlasshouseClient, "audit_export", export)
+    with TestClient(create_app()) as client:
+        response = client.get("/ui/audit/evidence-pack")
+    assert response.status_code == 503
+    assert not written[0].parent.exists()

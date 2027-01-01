@@ -137,21 +137,29 @@ def _window(start: str, end: str) -> str:
     return f"{start}/{end}"
 
 
+#: What became of one row, by its line in the file (the header is line 1).
+type Fate = tuple[int, RowOutcome]
+
+
+def _fate(line: int, status: str, detail: str, also: tuple[str, ...] = ()) -> Fate:
+    return line, RowOutcome(f"line {line}", status, detail, also)
+
+
 def parse_trades(
     text: str, *, org: str
-) -> tuple[list[tuple[int, models.CaptureTradeRequest]], list[tuple[int, RowOutcome]]]:
+) -> tuple[list[tuple[int, models.CaptureTradeRequest]], list[Fate]]:
     """Split a trades CSV into typed proposals and quarantined rows,
     both keyed by their CSV line number (the header is line 1)."""
     reader = csv.DictReader(io.StringIO(text))
     _check_header(reader.fieldnames)
     accepted: list[tuple[int, models.CaptureTradeRequest]] = []
-    quarantined: list[tuple[int, RowOutcome]] = []
+    quarantined: list[Fate] = []
     for row in reader:
         line = reader.line_num
         try:
             accepted.append((line, capture_request(row, org)))
         except (ValueError, values.CodecError) as reason:
-            quarantined.append((line, RowOutcome(f"line {line}", QUARANTINED, str(reason))))
+            quarantined.append(_fate(line, QUARANTINED, str(reason)))
     return accepted, quarantined
 
 
@@ -168,46 +176,46 @@ class ImportIncompleteError(MorphologError):
         self.report = report
 
 
-def _undeclared(ref: str, declined: envelopes.Rejected | envelopes.BatchError) -> RowOutcome:
+def _undeclared(line: int, declined: envelopes.Rejected | envelopes.BatchError) -> Fate:
     """A row whose delivery was not declared, so the row was never sent:
     said as the declaration's fate, never as a refusal of the trade."""
     match declined:
         case envelopes.Rejected():
-            return RowOutcome(
-                ref,
+            return _fate(
+                line,
                 REJECTED,
                 f"its delivery was refused, so the trade was not sent: {refused_why(declined)}",
             )
         case envelopes.BatchError(code="commit_outcome_unknown", error=error):
-            return RowOutcome(
-                ref,
+            return _fate(
+                line,
                 NOT_ATTEMPTED,
                 f"the answer to its delivery's declaration was lost ({error}), so the trade "
                 "was not sent; importing the file again is safe",
             )
         case envelopes.BatchError(code=code, error=error):
-            return RowOutcome(
-                ref,
+            return _fate(
+                line,
                 ERROR,
                 f"its delivery could not be declared ({code}: {error}), so the trade was not "
                 "sent; importing the file again is safe",
             )
 
 
-def _receipt_outcome(ref: str, outcome: object) -> RowOutcome:
+def _receipt_outcome(line: int, outcome: object) -> Fate:
     match outcome:
         case envelopes.Committed(transition_id=transition_id):
-            return RowOutcome(ref, COMMITTED, transition_id)
+            return _fate(line, COMMITTED, transition_id)
         case envelopes.Rejected() as refused:
-            return RowOutcome(ref, REJECTED, refused_why(refused), also(refused.explanation))
+            return _fate(line, REJECTED, refused_why(refused), also(refused.explanation))
         case envelopes.BatchError(code="commit_outcome_unknown", error=error):
             # The one code that is not a non-commit: COMMIT was sent and
             # the reply never came. The generated batch parser files it
             # as a finished receipt (the one-shot and session paths raise
             # `MorphologOutcomeUnknown` instead - recorded upstream), so
             # it is the import's job to say what the row's state is.
-            return RowOutcome(
-                ref,
+            return _fate(
+                line,
                 UNKNOWN,
                 f"commit_outcome_unknown: {error} - it may have committed; read the record "
                 "before re-submitting",
@@ -218,7 +226,7 @@ def _receipt_outcome(ref: str, outcome: object) -> RowOutcome:
             # re-import of the file is safe whichever it is - a row that
             # did commit comes back a lawful duplicate rejection - so the
             # code informs, it never gates.
-            return RowOutcome(ref, ERROR, f"{code}: {error}")
+            return _fate(line, ERROR, f"{code}: {error}")
         case _:
             raise TypeError(f"not a batch outcome: {outcome!r}")
 
@@ -232,16 +240,14 @@ def _booked(client: GlasshouseClient, org: str) -> set[str]:
 class _StoppedError(Exception):
     """A batch that ended early, with what became of each of its rows."""
 
-    def __init__(
-        self, outcomes: list[tuple[int, RowOutcome]], cause: MorphologBatchIncomplete
-    ) -> None:
+    def __init__(self, outcomes: list[Fate], cause: MorphologBatchIncomplete) -> None:
         super().__init__(str(cause))
         self.outcomes = outcomes
         self.cause = cause
 
 
-def _not_attempted(line: int) -> RowOutcome:
-    return RowOutcome(f"line {line}", NOT_ATTEMPTED, "the batch stopped before this row")
+def _not_attempted(line: int) -> Fate:
+    return _fate(line, NOT_ATTEMPTED, "the batch stopped before this row")
 
 
 def _propose_rows(
@@ -251,25 +257,18 @@ def _propose_rows(
     actor: str,
     explain: bool,
     timeout: float | None,
-) -> list[tuple[int, RowOutcome]]:
+) -> list[Fate]:
     """Propose rows as one batch, each its own decision, and say what
     became of each by its line in the file."""
     if not accepted:
         return []
-    # Annotated, not inferred: the batch row is a heterogeneous envelope
-    # (two strings and an argument object), and inference narrows it to
-    # the join of those value types, which no longer matches the generated
-    # `list[dict[str, object]]` under dict invariance.
-    rows: list[dict[str, object]] = [
-        {"transformation": name, "actor": actor, "args_named": named}
-        for _, (name, named) in accepted
-    ]
+    rows = [submission.envelope(act, actor) for _, act in accepted]
 
-    def fate(receipt: envelopes.BatchReceipt) -> tuple[int, RowOutcome]:
+    def fate(receipt: envelopes.BatchReceipt) -> Fate:
         # receipt.row indexes the batch, which excludes quarantined CSV
         # rows; map it back to the file's own line number.
         line, _ = accepted[receipt.row - 1]
-        return line, _receipt_outcome(f"line {line}", receipt.outcome)
+        return _receipt_outcome(line, receipt.outcome)
 
     try:
         receipts = client.propose_batch(rows, timeout=timeout, explain_on_reject=explain)
@@ -282,19 +281,16 @@ def _propose_rows(
         for row in stopped.unknown_rows:
             line, _ = accepted[row - 1]
             outcomes.append(
-                (
+                _fate(
                     line,
-                    RowOutcome(
-                        f"line {line}",
-                        UNKNOWN,
-                        "in flight when the batch stopped: it may have committed - "
-                        "read the record before re-submitting",
-                    ),
+                    UNKNOWN,
+                    "in flight when the batch stopped: it may have committed - "
+                    "read the record before re-submitting",
                 )
             )
         for row in stopped.not_attempted:
             line, _ = accepted[row - 1]
-            outcomes.append((line, _not_attempted(line)))
+            outcomes.append(_not_attempted(line))
         raise _StoppedError(outcomes, stopped) from stopped
     return [fate(receipt) for receipt in receipts]
 
@@ -324,7 +320,7 @@ def import_trades(
     ready: list[tuple[int, submission.Act]] = []
     for (line, _), planned in zip(parsed, prepared.plans, strict=True):
         if isinstance(planned, UnreadableError):
-            outcomes.append((line, RowOutcome(f"line {line}", QUARANTINED, str(planned))))
+            outcomes.append(_fate(line, QUARANTINED, str(planned)))
         else:
             ready.append((line, planned.acts[-1]))
     try:
@@ -333,13 +329,10 @@ def import_trades(
         # No trade was proposed. A declaration in flight may have been
         # recorded, which changes nothing until a trade names it.
         outcomes.extend(
-            (
+            _fate(
                 line,
-                RowOutcome(
-                    f"line {line}",
-                    NOT_ATTEMPTED,
-                    "the import stopped while declaring its deliveries, before any trade",
-                ),
+                NOT_ATTEMPTED,
+                "the import stopped while declaring its deliveries, before any trade",
             )
             for line, _ in ready
         )
@@ -350,7 +343,7 @@ def import_trades(
         if declined_as is None:
             accepted.append((line, act))
         else:
-            outcomes.append((line, _undeclared(f"line {line}", declined_as)))
+            outcomes.append(_undeclared(line, declined_as))
     # A row whose trade is on the record already is refused whatever else is
     # so: a trade is never removed. The ledger still decides it, in a batch
     # of its own that asks for no explanation, because working one out goes
@@ -368,7 +361,7 @@ def import_trades(
         except _StoppedError as stopped:
             outcomes.extend(stopped.outcomes)
             outcomes.extend(
-                (line, _not_attempted(line)) for later, _ in batches[sent:] for line, _ in later
+                _not_attempted(line) for later, _ in batches[sent:] for line, _ in later
             )
             report = _in_file_order(outcomes)
             log.warning(
@@ -393,7 +386,7 @@ def import_trades(
     return report
 
 
-def _in_file_order(outcomes: list[tuple[int, RowOutcome]]) -> ImportReport:
+def _in_file_order(outcomes: list[Fate]) -> ImportReport:
     return ImportReport(tuple(outcome for _, outcome in sorted(outcomes, key=lambda o: o[0])))
 
 
@@ -410,20 +403,15 @@ def preview_trades(client: GlasshouseClient, text: str, *, org: str, actor: str)
     for line, req in accepted:
         if req.trade in booked:
             detail = f"trade_is_new: {req.trade} is already on the record"
-            outcomes.append((line, RowOutcome(f"line {line}", REFUSED, detail)))
+            outcomes.append(_fate(line, REFUSED, detail))
             continue
         try:
             explanation = submission.explain(client, req.TRANSFORMATION, actor, req.to_args_named())
         except UnreadableError as unreadable:
-            outcomes.append((line, RowOutcome(f"line {line}", QUARANTINED, str(unreadable))))
+            outcomes.append(_fate(line, QUARANTINED, str(unreadable)))
             continue
         if explanation.admissible:
-            outcomes.append((line, RowOutcome(f"line {line}", ADMISSIBLE, "would commit")))
+            outcomes.append(_fate(line, ADMISSIBLE, "would commit"))
         else:
-            outcomes.append(
-                (
-                    line,
-                    RowOutcome(f"line {line}", REFUSED, why(explanation), also(explanation)),
-                )
-            )
+            outcomes.append(_fate(line, REFUSED, why(explanation), also(explanation)))
     return _in_file_order(outcomes)

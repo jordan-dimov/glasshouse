@@ -11,28 +11,31 @@ requires-python = ">=3.13"
 # (structlog 26, mypy 2, pytest 9), and a lowest-resolution install must
 # not silently pull a pre-major release the config no longer fits.
 dependencies = [
-    "fastapi>=0.168.3",
+    "fastapi>=0.170.9",
     "uvicorn[standard]>=0.58.0",
     "pydantic>=2.14.4",
-    "pydantic-settings>=2.16.4",
+    "pydantic-settings>=2.17.0",
     "sqlalchemy>=2.1.10",
-    "psycopg[binary,pool]>=3.3.10",
+    "psycopg[binary,pool]>=3.3.11",
     "alembic>=1.20.1",
     "structlog>=26.1",
     "jinja2>=3.1",
     "python-multipart>=0.0.37",
-    "typer>=0.29.5",
-    "mcp>=2.4.0",
-    "commodities>=0.9.0",
+    "typer>=0.35.0",
+    "mcp>=2.4.1",
+    "commodities>=0.10.0",
 ]
+
+[project.scripts]
+glasshouse = "glasshouse.cli:main"
 
 [dependency-groups]
 dev = [
     "pytest>=9.2.0",
     "pytest-cov>=7.0",
     "pytest-randomly>=5.1.0",
-    "hypothesis>=6.177.1",
-    "httpx2>=2.18.1",
+    "hypothesis>=6.179.0",
+    "httpx2>=2.18.4",
     "ruff>=0.17.8",
     "mypy>=2.5.0",
 ]
@@ -171,9 +174,6 @@ ignore_errors = true
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"
-# One warning that is not ours to fix: the anyio pytest plugin (it comes
-# with the MCP SDK) imports a name the newer pytest has renamed.
-filterwarnings = ["ignore:_pytest.python.CallSpec2 has been renamed:pytest.PytestRemovedIn10Warning"]
 
 # Coverage is opt-in locally (`uv run pytest --cov`) and enforced in
 # CI's integration job, where the full suite runs. The generated client

@@ -15,13 +15,13 @@ import sqlalchemy as sa
 from fastapi.testclient import TestClient
 
 from glasshouse.api.app import create_app
-from glasshouse.commit import MODEL_FILE, Committed, GlasshouseClient
+from glasshouse.commit import Committed
 from glasshouse.compute.curves import PriceCurve
 from glasshouse.compute.marking import correct_curve_version
 from glasshouse.compute.store import CurveStore
 from glasshouse.seed import CURVE_V1, CURVE_V2, ORG
 from glasshouse.web.routes import SAMPLE_TRADES
-from tests.support import BINARY, DB, needs_live_stack, seeded_ledger
+from tests.support import BINARY, DB, live_client, needs_live_stack, seeded_ledger
 
 pytestmark = needs_live_stack
 
@@ -197,7 +197,7 @@ def test_a_refused_curve_commit_does_not_consume_the_version_id(
     corrected = PriceCurve(
         tuple((day + dt.timedelta(hours=h), Decimal(str(90 + h))) for h in range(24)), minutes=60
     )
-    client_direct = GlasshouseClient(str(MODEL_FILE), DB, binary=str(BINARY))
+    client_direct = live_client()
     outcome = correct_curve_version(
         client_direct,
         CurveStore(seeded),

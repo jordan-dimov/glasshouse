@@ -1,7 +1,7 @@
 """`glasshouse seed`: the Monday-morning demo dataset, deterministically.
 
-One organisation (acme-energy), two books, six trades across two
-counterparties with buys and sells, a base, a peak and an off-peak
+One organisation (acme-energy), a few books and trades in two markets,
+with buys and sells, a base, a peak and an off-peak
 product for the delivery day, one official curve for the day, one
 admitted mark per trade, a curve correction with its re-marks, one
 amendment with its re-mark - enough for

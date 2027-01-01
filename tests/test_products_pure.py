@@ -341,6 +341,6 @@ def test_a_row_whose_delivery_was_not_declared_says_so(
     declined: envelopes.Rejected | envelopes.BatchError, status: str, said: str
 ) -> None:
     # A declaration's fate is never dressed as a refusal of the trade.
-    outcome = trades._undeclared("line 2", declined)  # noqa: SLF001 - the import's one wording
-    assert outcome.status == status
+    line, outcome = trades._undeclared(2, declined)  # noqa: SLF001 - the import's one wording
+    assert (line, outcome.ref, outcome.status) == (2, "line 2", status)
     assert outcome.detail.startswith(said), outcome.detail

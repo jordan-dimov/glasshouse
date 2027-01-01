@@ -15,14 +15,14 @@ from pathlib import Path
 import pytest
 
 from glasshouse import cli
-from glasshouse.commit import MODEL_FILE, Committed, GlasshouseClient, MorphologError, models
+from glasshouse.commit import Committed, GlasshouseClient, MorphologError, models
 from glasshouse.commit.morpholog_client.adapter import MorphologNotCovered
 from glasshouse.commit.morpholog_client.envelopes import (
     CheckpointCreated,
     RoleRebindingsEvaluated,
     TreeIntact,
 )
-from tests.support import BINARY, DB, login_role, needs_live_stack, provision
+from tests.support import DB, live_client, login_role, needs_live_stack, provision
 
 # usefixtures("cli_binary") pins GLASSHOUSE_MORPHOLOG_BIN for the legs
 # that drive cli.main (the CLI builds its own client and CI has no
@@ -37,7 +37,7 @@ def anchored() -> GlasshouseClient:
     """A provisioned ledger with a governed write and a checkpoint, so
     the history tree has real rows to prove."""
     provision()
-    client = GlasshouseClient(str(MODEL_FILE), DB, binary=str(BINARY))
+    client = live_client()
     assert client.init().status == "initialised"
     for request in (
         models.EstablishLedgerRequest(login_role=login_role()),

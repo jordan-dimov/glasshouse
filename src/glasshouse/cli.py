@@ -13,10 +13,12 @@ logs go to stderr.
 from __future__ import annotations
 
 import sys
+from collections.abc import Iterator
+from contextlib import contextmanager
 from inspect import Parameter as SignatureParameter
 from inspect import Signature
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 import sqlalchemy as sa
 import typer
@@ -93,26 +95,13 @@ def _client(db: str) -> GlasshouseClient:
     return GlasshouseClient(str(MODEL_FILE), db)
 
 
-def _run_import(*, curves: bool, file: Path, org: str, actor: str, preview: bool, db: str) -> None:
-    text = file.read_text(encoding="utf-8")
-    client = _client(db)
-    if not curves:
-        try:
-            report = (preview_trades if preview else import_trades)(
-                client, text, org=org, actor=actor
-            )
-        except ImportIncompleteError as stopped:
-            # The batch stopped: every row is still accounted for, so the
-            # report is printed before the failure exits 1 - the rows that
-            # may have committed are named in it, and only there.
-            print(stopped.report.render())
-            raise
-    elif preview:
-        report = preview_curves(client, text, org=org, actor=actor)
-    else:
-        store = CurveStore(sa.create_engine(engine_url(db)))
-        report = import_curves(client, store, text, org=org, actor=actor)
-    print(report.render())
+@contextmanager
+def _engine(database_url: str) -> Iterator[sa.Engine]:
+    engine = sa.create_engine(engine_url(_db(database_url)))
+    try:
+        yield engine
+    finally:
+        engine.dispose()
 
 
 def _committed_or_exit(
@@ -187,7 +176,8 @@ def _offer_act(offer: Offer) -> None:
         print(f"{said}; transition {done.transition_id}")
 
     options: dict[str, Any] = {
-        p.name: Annotated[str, typer.Option(help=p.help)] for p in offer.given
+        p.name: Annotated[Literal[p.choices] if p.choices else str, typer.Option(help=p.help)]
+        for p in offer.given
     } | {"actor": Annotated[str, typer.Option(help="who does it")], "database_url": DatabaseUrl}
     command.__annotations__ = options
     command.__signature__ = Signature(  # type: ignore[attr-defined]
@@ -208,6 +198,15 @@ for _offer in OFFERS["command"]:
     _offer_act(_offer)
 
 
+ImportFile = Annotated[Path, typer.Argument(help="the CSV file")]
+ImportOrg = Annotated[str, typer.Option(help="the organisation imported into")]
+ImportActor = Annotated[str, typer.Option(help="the operator running the import")]
+Preview = Annotated[
+    bool,
+    typer.Option(help="dry-run: the ledger's admissibility verdict per row, nothing committed"),
+]
+
+
 @app.command(
     "import-trades",
     help="Import a trades CSV (book,trade,trade_date,counterparty,market,direction,quantity,"
@@ -215,44 +214,41 @@ for _offer in OFFERS["command"]:
     "product such as 'peak 2027-03').",
 )
 def import_trades_command(
-    file: Annotated[Path, typer.Argument(help="the CSV file")],
-    org: Annotated[str, typer.Option(help="the organisation imported into")],
-    actor: Annotated[str, typer.Option(help="the operator running the import")],
-    preview: Annotated[
-        bool,
-        typer.Option(help="dry-run: the ledger's admissibility verdict per row, nothing committed"),
-    ] = False,
+    file: ImportFile,
+    org: ImportOrg,
+    actor: ImportActor,
+    preview: Preview = False,
     database_url: DatabaseUrl = "",
 ) -> None:
-    _run_import(
-        curves=False,
-        file=file,
-        org=org,
-        actor=actor,
-        preview=preview,
-        db=_db(database_url),
-    )
+    text = file.read_text(encoding="utf-8")
+    run = preview_trades if preview else import_trades
+    try:
+        report = run(_client(_db(database_url)), text, org=org, actor=actor)
+    except ImportIncompleteError as stopped:
+        # The batch stopped: every row is still accounted for, so the
+        # report is printed before the failure exits 1 - the rows that
+        # may have committed are named in it, and only there.
+        print(stopped.report.render())
+        raise
+    print(report.render())
 
 
 @app.command("import-curves", help="Import a curves CSV (market,as_of,version,period_start,price).")
 def import_curves_command(
-    file: Annotated[Path, typer.Argument(help="the CSV file")],
-    org: Annotated[str, typer.Option(help="the organisation imported into")],
-    actor: Annotated[str, typer.Option(help="the operator running the import")],
-    preview: Annotated[
-        bool,
-        typer.Option(help="dry-run: the ledger's admissibility verdict per row, nothing committed"),
-    ] = False,
+    file: ImportFile,
+    org: ImportOrg,
+    actor: ImportActor,
+    preview: Preview = False,
     database_url: DatabaseUrl = "",
 ) -> None:
-    _run_import(
-        curves=True,
-        file=file,
-        org=org,
-        actor=actor,
-        preview=preview,
-        db=_db(database_url),
-    )
+    text = file.read_text(encoding="utf-8")
+    client = _client(_db(database_url))
+    if preview:
+        report = preview_curves(client, text, org=org, actor=actor)
+    else:
+        with _engine(database_url) as engine:
+            report = import_curves(client, CurveStore(engine), text, org=org, actor=actor)
+    print(report.render())
 
 
 @app.command(
@@ -278,8 +274,8 @@ def provision_command(
 
 @app.command(
     "seed",
-    help="Seed the Monday-morning demo dataset (org acme-energy): grants, six trades, an "
-    "official curve, valuations - then verify all five legs before reporting.",
+    help="Seed the Monday-morning demo dataset (org acme-energy), then check the database "
+    "against the ledger before reporting.",
 )
 def seed_command(
     reset: Annotated[
@@ -334,12 +330,8 @@ def delivery_command(
     org: Annotated[str, typer.Option(help="the organisation")],
     database_url: DatabaseUrl = "",
 ) -> None:
-    engine = sa.create_engine(engine_url(_db(database_url)))
-    try:
-        with one_moment(engine) as ledger:
-            found = delivered.delivery(ledger, org=org, delivery=delivery)
-    finally:
-        engine.dispose()
+    with _engine(database_url) as engine, one_moment(engine) as ledger:
+        found = delivered.delivery(ledger, org=org, delivery=delivery)
     if found is None:
         print(f"error: no delivery {delivery} in {org}", file=sys.stderr)
         raise typer.Exit(code=1)
@@ -354,12 +346,8 @@ def mandates_command(
     org: Annotated[str, typer.Option(help="the organisation")],
     database_url: DatabaseUrl = "",
 ) -> None:
-    engine = sa.create_engine(engine_url(_db(database_url)))
-    try:
-        with one_moment(engine) as ledger:
-            rows = mandates.list_mandates(ledger, org=org)
-    finally:
-        engine.dispose()
+    with _engine(database_url) as engine, one_moment(engine) as ledger:
+        rows = mandates.list_mandates(ledger, org=org)
     for row in rows:
         model = f"{row.model} ({'approved' if row.model_approved else 'not approved'})"
         print(
@@ -432,10 +420,8 @@ def mcp_command(
 
 @app.command("verify", help="Prove the operational database still agrees with the governed ledger.")
 def verify_command(database_url: DatabaseUrl = "") -> None:
-    db = _db(database_url)
-    client = _client(db)
-    engine = sa.create_engine(engine_url(db))
-    report = verify(client, engine, CurveStore(engine))
+    with _engine(database_url) as engine:
+        report = verify(_client(_db(database_url)), engine, CurveStore(engine))
     print(report.render())
     if not report.ok:
         raise typer.Exit(code=1)
@@ -447,7 +433,8 @@ def verify_command(database_url: DatabaseUrl = "") -> None:
     "governed state (run after `morpholog init`).",
 )
 def apply_views_command(database_url: DatabaseUrl = "") -> None:
-    apply_views(sa.create_engine(engine_url(_db(database_url))))
+    with _engine(database_url) as engine:
+        apply_views(engine)
     print(f"applied the {VIEWS_SCHEMA} inspection model")
 
 
@@ -474,12 +461,17 @@ def checkpoint_command(
     wait: Annotated[
         float | None,
         typer.Option(
+            ge=0,
             help="with --covering: seconds to keep asking while the transition is still "
-            "outside the stable prefix, before refusing"
+            "outside the stable prefix, before refusing",
         ),
     ] = None,
     database_url: DatabaseUrl = "",
 ) -> None:
+    if wait is not None and covering is None:
+        raise typer.BadParameter(
+            "needs --covering: there is nothing else to wait for", param_hint="--wait"
+        )
     client = _client(_db(database_url))
     outcome = (
         client.write_checkpoint(out, covering=covering, wait=wait)
@@ -525,7 +517,7 @@ def prove_totals_command(
     out: Annotated[Path, typer.Argument(help="the directory to write the proof into")],
     tree_size: Annotated[
         int | None,
-        typer.Option(help="prove at the existing checkpoint of this size instead of now"),
+        typer.Option(ge=0, help="prove at the existing checkpoint of this size instead of now"),
     ] = None,
     database_url: DatabaseUrl = "",
 ) -> None:

@@ -12,9 +12,8 @@ import sqlalchemy as sa
 from fastapi.testclient import TestClient
 
 from glasshouse.api.app import create_app
-from glasshouse.commit import MODEL_FILE, GlasshouseClient
 from glasshouse.seed import ORG
-from tests.support import BINARY, DB, needs_live_stack, seeded_ledger
+from tests.support import BINARY, DB, live_client, needs_live_stack, seeded_ledger
 
 pytestmark = needs_live_stack
 
@@ -41,7 +40,7 @@ def ui(seeded: sa.Engine, monkeypatch: pytest.MonkeyPatch) -> TestClient:
 
 
 def test_the_seed_grants_the_demo_actor_every_capability(seeded: sa.Engine) -> None:
-    client = GlasshouseClient(str(MODEL_FILE), DB, binary=str(BINARY))
+    client = live_client()
     for predicate in ("MayCaptureTrade", "MayRegisterCurve", "MayValueTrade"):
         principals = {claim.args["actor"] for claim in client.claims_named(predicate)}
         assert "demo" in principals, predicate

@@ -14,7 +14,7 @@ from decimal import Decimal
 import pytest
 import sqlalchemy as sa
 
-from glasshouse.commit import MODEL_FILE, Committed, GlasshouseClient, Rejected, models
+from glasshouse.commit import Committed, GlasshouseClient, Rejected, models
 from glasshouse.commit.morpholog_client.envelopes import (
     AtomicCommitted,
     AtomicRejected,
@@ -32,9 +32,8 @@ from glasshouse.compute.marking import (
 from glasshouse.compute.store import CurveStore
 from glasshouse.compute.terms import terms_version_id
 from tests.support import (
-    BINARY,
-    DB,
     ensure_ledger_root,
+    live_client,
     needs_live_stack,
     open_business_day,
     provision,
@@ -60,7 +59,7 @@ def _curve(*prices: str) -> PriceCurve:
 @pytest.fixture(scope="module")
 def stack() -> tuple[GlasshouseClient, CurveStore]:
     engine: sa.Engine = provision()
-    client = GlasshouseClient(str(MODEL_FILE), DB, binary=str(BINARY))
+    client = live_client()
     client.init()
     return client, CurveStore(engine)
 
