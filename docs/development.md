@@ -25,7 +25,7 @@ The [morpholog](https://github.com/jordan-dimov/morpholog) binary is a checksumm
 export GLASSHOUSE_MORPHOLOG_BIN=~/.local/bin/morpholog
 docker compose up -d                          # PostgreSQL 18 on localhost:5432
 uv sync --dev
-uv run python -m glasshouse.cli seed --reset  # the demo book (destructive; local databases only in dev)
+uv run glasshouse seed --reset  # the demo book (destructive; local databases only in dev)
 uv run uvicorn glasshouse.api.app:app --reload
 ```
 
@@ -44,7 +44,7 @@ uv run pytest
 
 ## The command line
 
-Run as `uv run python -m glasshouse.cli <command>`; every command has `--help`.
+Run as `uv run glasshouse <command>`; every command has `--help`.
 
 | Command | What it does |
 |---|---|
@@ -127,7 +127,7 @@ Pull, then run `glasshouse provision`. It applies any schema change and is safe 
 
 A change to the rule file is different. If it changes the shape of a fact the ledger already holds, an existing ledger no longer fits the rules and `provision` refuses it by name. A change that needs a new fact beside an old one is not caught: the old ledger still fits, and the missing fact shows only later. Add a field to the old fact instead, so that the check sees it. Two such changes have been made so far, as clean breaks, because no ledger was being kept anywhere: the only one was the demo's, which is re-seeded every night.
 
-- **Currencies (November 2026).** A valuation gained a `currency` field and every market must now be declared with its currency. A database from before this has no upgrade path. Re-seed it: `uv run python -m glasshouse.cli seed --reset`.
+- **Currencies (November 2026).** A valuation gained a `currency` field and every market must now be declared with its currency. A database from before this has no upgrade path. Re-seed it: `uv run glasshouse seed --reset`.
 
 - **Delivery periods (December 2026).** Every market must now be declared with the length of its delivery periods: one fact, `Market`, in place of `MarketCurrency`. A database from before this has no upgrade path: `provision` refuses it and names the old fact. Re-seed it the same way.
 

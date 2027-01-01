@@ -26,6 +26,9 @@ dependencies = [
     "commodities>=0.10.0",
 ]
 
+[project.scripts]
+glasshouse = "glasshouse.cli:main"
+
 [dependency-groups]
 dev = [
     "pytest>=9.2.0",

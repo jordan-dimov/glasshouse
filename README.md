@@ -56,7 +56,7 @@ You need Python 3.13 or later, [uv](https://docs.astral.sh/uv/) and Docker.
 export GLASSHOUSE_MORPHOLOG_BIN=~/.local/bin/morpholog
 docker compose up -d
 uv sync
-uv run python -m glasshouse.cli seed --reset
+uv run glasshouse seed --reset
 uv run uvicorn glasshouse.api.app:app
 ```
 
