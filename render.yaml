@@ -11,7 +11,12 @@
 # (sync: false) and never enters this repository; the demo login is
 # HTTP Basic, username "demo".
 #
-# Database: Render managed Postgres 18, with no extension.
+# Database: Render managed Postgres 19, with no extension. Render does not
+# upgrade a database to 19 in place, and a blueprint cannot change the version
+# of one that exists: a new version is a new database under a new name. The
+# services move to it when this file is synced, and the old database stays,
+# still paid for, until someone deletes it
+# (docs/operations/upgrading-morpholog.md, "A new PostgreSQL version").
 
 services:
   - type: web
@@ -34,7 +39,7 @@ services:
       # the path does not exist.
       - key: GLASSHOUSE_DATABASE_URL
         fromDatabase:
-          name: glasshouse-db
+          name: glasshouse-db-19
           property: connectionString
 
   - type: cron
@@ -51,11 +56,16 @@ services:
         value: demo
       - key: GLASSHOUSE_DATABASE_URL
         fromDatabase:
-          name: glasshouse-db
+          name: glasshouse-db-19
           property: connectionString
 
 databases:
-  - name: glasshouse-db
+  - name: glasshouse-db-19
     plan: basic-256mb
     region: frankfurt
-    postgresMajorVersion: "18"
+    postgresMajorVersion: "19"
+    # The book takes 0.2 GB. Left out, this is 15 GB, and Render can enlarge a
+    # disk but never shrink one. It grows by itself if it nears full, because a
+    # full database is suspended.
+    diskSizeGB: 1
+    storageAutoscalingEnabled: true
