@@ -14,9 +14,9 @@ trade = "your identifier for the trade, unique in the organisation"
 counterparty = "who the trade is with"
 price = "per MWh, in the currency of the market"
 delivery = """when it delivers: start/end, two instants with their offsets, each where a \
-delivery period of the market starts (the end not included); or a product, base, peak or \
-offpeak, then a year, quarter, month or day, such as peak 2027-03, in a market that follows \
-an exchange's hours (see list_markets); or the id of a delivery already on the record"""
+delivery period of the market starts (the end not included); or a product, in a market \
+that follows an exchange's hours (see list_markets), such as peak 2027-03; or the id of a \
+delivery already on the record"""
 
 [shared.choices]
 direction = ["buy", "sell"]

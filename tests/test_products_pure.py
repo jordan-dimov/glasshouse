@@ -139,7 +139,10 @@ def _hours_of(windows: tuple[Window, ...]) -> list[dt.datetime]:
     return hours
 
 
-@pytest.mark.parametrize("period", ["2027-03", "2027-10", "2027-07", "2027-Q1"])
+@pytest.mark.parametrize(
+    "period",
+    ["2027-03", "2027-10", "2027-07", "2027-Q1", "2027-W12", "2027-summer", "2027-winter"],
+)
 def test_eex_products_deliver_the_hours_counted_independently(period: str) -> None:
     days = days_of(period)
     weekdays = [d for d in days if d.weekday() < 5]
@@ -166,6 +169,58 @@ def test_peak_has_one_window_a_working_day_and_offpeak_fills_the_rest() -> None:
     assert not set(_hours_of(peak)) & set(_hours_of(offpeak))
 
 
+@pytest.mark.parametrize(
+    ("period", "first", "last"),
+    [
+        ("2027", dt.date(2027, 1, 1), dt.date(2027, 12, 31)),
+        ("2027-summer", dt.date(2027, 4, 1), dt.date(2027, 9, 30)),
+        ("2027-winter", dt.date(2027, 10, 1), dt.date(2028, 3, 31)),
+        ("2027-W10", dt.date(2027, 3, 8), dt.date(2027, 3, 14)),
+        ("2027-W10-weekend", dt.date(2027, 3, 13), dt.date(2027, 3, 14)),
+        # An ISO week belongs to the year its Thursday is in.
+        ("2026-W53", dt.date(2026, 12, 28), dt.date(2027, 1, 3)),
+        ("2027-03-01", dt.date(2027, 3, 1), dt.date(2027, 3, 1)),
+    ],
+)
+def test_a_period_is_every_day_from_its_first_to_its_last(
+    period: str, first: dt.date, last: dt.date
+) -> None:
+    count = (last - first).days + 1
+    assert days_of(period) == tuple(first + dt.timedelta(days=n) for n in range(count))
+
+
+@pytest.mark.parametrize(
+    ("convention", "zone", "first", "last"),
+    [("eex_germany", BERLIN, 8, 20), ("ice_britain", LONDON, 7, 19)],
+)
+@pytest.mark.parametrize("period", ["2027-W10-weekend", "2027-03"])
+def test_mon_sun_peak_has_the_peak_hours_of_every_day(
+    convention: str, zone: ZoneInfo, first: int, last: int, period: str
+) -> None:
+    peak = [h for d in days_of(period) for h in _local_hours(d, zone, first, last)]
+    assert _hours_of(work_out(convention, "peak-mon-sun", period).windows) == peak
+
+
+@pytest.mark.parametrize("period", ["2027-03-28", "2027-10-31", "2027-W10", "2027-winter"])
+def test_the_six_british_blocks_are_the_british_day_cut_in_six(period: str) -> None:
+    # Block 1 starts at 23:00 the evening before; the clocks change in it.
+    blocks = {n: _hours_of(work_out("ice_britain", f"efa{n}", period).windows) for n in range(1, 7)}
+    evenings = [d - dt.timedelta(days=1) for d in days_of(period)]
+    first = [
+        h
+        for before, day in zip(evenings, days_of(period), strict=True)
+        for h in (*_local_hours(before, LONDON, 23, 24), *_local_hours(day, LONDON, 0, 3))
+    ]
+    assert blocks[1] == first
+    for n in range(2, 7):
+        opens = 4 * n - 5
+        assert blocks[n] == [
+            h for d in days_of(period) for h in _local_hours(d, LONDON, opens, opens + 4)
+        ]
+    together = sorted(h for block in blocks.values() for h in block)
+    assert together == _hours_of(work_out("ice_britain", "base", period).windows)
+
+
 def test_british_base_follows_the_london_day() -> None:
     (window,) = work_out("ice_britain", "base", "2027-07-01").windows
     assert window.starts == dt.datetime.combine(
@@ -180,6 +235,13 @@ def test_british_base_follows_the_london_day() -> None:
         ("eex_germany", "evening", "2027", "one of"),
         ("eex_germany", "base", "March 2027", "period"),
         ("eex_germany", "peak", "2027-03-06", "no delivery hours"),  # a Saturday
+        ("eex_germany", "peak", "2027-W10-weekend", "no delivery hours"),
+        ("eex_germany", "base", "2027-W53", "[Ww]eek"),  # 2027 has 52
+        ("eex_germany", "base", "2027-W1", "period"),
+        ("eex_germany", "base", "2027-spring", "period"),
+        ("eex_germany", "base", "2027-summer-weekend", "period"),
+        ("eex_germany", "efa1", "2027-03", "one of base, peak, offpeak, peak-mon-sun, got"),
+        ("ice_britain", "efa7", "2027-03", "one of .*efa6, got"),
     ],
 )
 def test_a_product_that_cannot_be_worked_out_is_refused_by_name(
