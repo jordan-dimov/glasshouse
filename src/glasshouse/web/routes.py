@@ -16,18 +16,27 @@ to ordinary GET navigation and plain form posts with JavaScript off.
 from __future__ import annotations
 
 import base64
-import binascii
 import datetime as dt
 import tempfile
-from collections.abc import Callable, Generator
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Any
 from urllib.parse import quote
 
 import sqlalchemy as sa
-from fastapi import APIRouter, File, Form, HTTPException, Query, Request, Response, UploadFile
-from fastapi.responses import RedirectResponse, StreamingResponse
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    Form,
+    HTTPException,
+    Query,
+    Request,
+    Response,
+    UploadFile,
+)
+from fastapi.responses import FileResponse, RedirectResponse
 from pydantic import BaseModel
 
 from glasshouse.api import (
@@ -90,7 +99,6 @@ log = get_logger("glasshouse.web")
 router = APIRouter(include_in_schema=False)
 
 PAGE_SIZE = 50
-DOWNLOAD_PIECE = 64 * 1024
 
 
 def wants_fragment(request: Request) -> bool:
@@ -121,36 +129,90 @@ def unavailable_page(request: Request) -> Response:
     )
 
 
-def _past(
-    request: Request, client: GlasshouseClient, org: str, active: str, raw: str | None
-) -> dt.datetime | Response | None:
+class PageRefusedError(Exception):
+    """A request a screen does not answer, and what its page says instead.
+    Raised wherever the reason is found; the app shows it with
+    `refused_page`. `context` is what the page's frame needs: the `org`
+    and the `active` screen, so showing it asks the database nothing."""
+
+    def __init__(
+        self,
+        status_code: int,
+        title: str,
+        message: str,
+        *,
+        headers: Mapping[str, str] | None = None,
+        **context: object,
+    ) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+        self.headers = headers
+        self.context = context | {"title": title, "message": message}
+
+
+def refused_page(request: Request, refused: PageRefusedError) -> Response:
+    return templates.TemplateResponse(
+        request,
+        "error.html",
+        refused.context,
+        status_code=refused.status_code,
+        headers=refused.headers,
+    )
+
+
+def _chosen_organisation(org: str | None = None) -> str:
+    """The organisation a screen is asked for; without one, the picker."""
+    if not org:
+        raise HTTPException(status_code=303, headers={"Location": "/ui"})
+    return org
+
+
+type OrgDep = Annotated[str, Depends(_chosen_organisation)]
+
+
+def _scratch_directory() -> Iterator[Path]:
+    """A directory for a file made to be downloaded. It goes once the
+    response has been sent, or the client has gone away, and not before
+    (`scope="request"`): the file is sent from disk in pieces, because a
+    pack grows with the whole history and must not be read into memory."""
+    with tempfile.TemporaryDirectory() as scratch:
+        yield Path(scratch)
+
+
+type ScratchDep = Annotated[Path, Depends(_scratch_directory, scope="request")]
+
+
+def _past(client: GlasshouseClient, org: str, active: str, raw: str | None) -> dt.datetime | None:
     """The screen's as-of mode from its `as_of` query value: None for the
-    present, the settled moment for a past instant, the 422 page for a value
-    that is not an instant or not yet history, or the 409 page for an
-    instant whose history can still change. Database-free on the 422
-    path, like the filter check on the positions screen."""
-    # `as_of_refused`: the page this renders is not showing the past, so
-    # the top bar must not announce that it is.
-    context: dict[str, Any] = {"org": org, "active": active, "as_of_refused": True}
+    present, the settled moment for a past instant. Refuses a value that is
+    not an instant or not yet history (422, asking no database, like the
+    filter check on the positions screen) and an instant whose history can
+    still change (409)."""
     try:
         at = asof.parse_instant(raw)
         return None if at is None else asof.settled(client, at)
     except ValueError as refused:
-        context |= {
-            "title": "Check the as-of time",
-            "message": f"As-of viewing shows the book at a past moment: {refused}. "
+        # `as_of_refused`: this page is not showing the past, so the top
+        # bar must not announce that it is.
+        raise PageRefusedError(
+            422,
+            "Check the as-of time",
+            f"As-of viewing shows the book at a past moment: {refused}. "
             "The time must look like 2026-07-01T10:00 and is read as a UTC instant.",
-        }
-        return templates.TemplateResponse(request, "error.html", context, status_code=422)
+            org=org,
+            active=active,
+            as_of_refused=True,
+        ) from refused
     except asof.NotSettledError as unsettled:
-        context |= {
-            "title": "That moment is not final yet",
-            "message": f"{str(unsettled).capitalize()}. Reload in a moment, or pick "
-            "an earlier time.",
-        }
-        return templates.TemplateResponse(
-            request, "error.html", context, status_code=409, headers={"Retry-After": "1"}
-        )
+        raise PageRefusedError(
+            409,
+            "That moment is not final yet",
+            f"{str(unsettled).capitalize()}. Reload in a moment, or pick an earlier time.",
+            headers={"Retry-After": "1"},
+            org=org,
+            active=active,
+            as_of_refused=True,
+        ) from unsettled
 
 
 def _chrome(engine: sa.Engine, org: str, active: str) -> dict[str, Any]:
@@ -197,17 +259,13 @@ def blotter(
     request: Request,
     engine: EngineDep,
     client: ClientDep,
-    org: str | None = None,
+    org: OrgDep,
     book: str | None = None,
     market: str | None = None,
     offset: Annotated[int, Query(ge=0)] = 0,
     as_of: str | None = None,
 ) -> Response:
-    if not org:
-        return RedirectResponse("/ui", status_code=303)
-    past = _past(request, client, org, "blotter", as_of)
-    if isinstance(past, Response):
-        return past
+    past = _past(client, org, "blotter", as_of)
     book, market = book or None, market or None
     # Ask for one row beyond the page to learn whether a next page
     # exists; the 51st row is never rendered.
@@ -336,13 +394,11 @@ def curves(
     engine: EngineDep,
     client: ClientDep,
     store: StoreDep,
-    org: str | None = None,
+    org: OrgDep,
     market: str | None = None,
     base: str | None = None,
     compare: str | None = None,
 ) -> Response:
-    if not org:
-        return RedirectResponse("/ui", status_code=303)
     # Chrome first: a dead database is one verdict (the read 503)
     # before any binary work.
     context = _chrome(engine, org, "curves")
@@ -359,14 +415,15 @@ def curves(
                 client, store, org=org, market=market, base=base, compare=compare
             )
         except UnknownCurveVersionError as unknown:
-            context |= {"title": "Unknown curve version", "message": str(unknown)}
-            return templates.TemplateResponse(request, "error.html", context, status_code=404)
+            raise PageRefusedError(
+                404, "Unknown curve version", str(unknown), **context
+            ) from unknown
         except IncomparableCurvesError as incomparable:
-            context |= {"title": "Not comparable", "message": str(incomparable)}
-            return templates.TemplateResponse(request, "error.html", context, status_code=422)
+            raise PageRefusedError(
+                422, "Not comparable", str(incomparable), **context
+            ) from incomparable
         except CurveIntegrityError as broken:
-            context |= {"title": "Integrity break", "message": str(broken)}
-            return templates.TemplateResponse(request, "error.html", context, status_code=409)
+            raise PageRefusedError(409, "Integrity break", str(broken), **context) from broken
     # With nothing being compared, show the prices themselves: the
     # official version's, period by period.
     shown = next((v for v in versions if v.status == "official"), None)
@@ -404,14 +461,17 @@ BATCH_TIMEOUT_SECONDS = 120.0
 IMPORT_KINDS = ("trades", "curves")
 
 
-def _import_failed(request: Request, org: str, kind: str, failure: MorphologError) -> Response:
+def _import_refused(org: str, status_code: int, title: str, message: str) -> PageRefusedError:
+    return PageRefusedError(status_code, title, message, org=org, active="imports")
+
+
+def _import_failed(org: str, kind: str, failure: MorphologError) -> PageRefusedError:
     # A WRITE failed operationally - never claim the ledger is
     # unaffected: a curve import proposes one claim at a time, so part
     # of the file may already be committed. Honest instructions, not
     # reassurance.
     log.warning("web.import_failed", org=org, kind=kind, error=str(failure))
-    return _import_refusal(
-        request,
+    return _import_refused(
         org,
         500,
         "The import failed part-way",
@@ -422,46 +482,25 @@ def _import_failed(request: Request, org: str, kind: str, failure: MorphologErro
     )
 
 
-def _import_refusal(
-    request: Request, org: str, status_code: int, title: str, message: str
-) -> Response:
-    # Database-free by construction: a malformed upload is refused on
-    # its own evidence, whatever state the read model is in.
-    context: dict[str, Any] = {
-        "org": org,
-        "active": "imports",
-        "title": title,
-        "message": message,
-    }
-    return templates.TemplateResponse(request, "error.html", context, status_code=status_code)
+def _too_large(org: str) -> PageRefusedError:
+    return _import_refused(
+        org,
+        413,
+        "File too large",
+        "The upload cap is 512 KiB; import larger files with the CLI.",
+    )
 
 
-def _read_upload(file: UploadFile) -> str:
+def _read_upload(org: str, file: UploadFile) -> str:
     raw = file.file.read(SIZE_CAP + 1)
     if len(raw) > SIZE_CAP:
-        raise _UploadRefusedError(
-            413, "File too large", "The upload cap is 512 KiB; import larger files with the CLI."
-        )
+        raise _too_large(org)
     try:
         return raw.decode("utf-8")
     except UnicodeDecodeError as undecodable:
-        raise _UploadRefusedError(
-            422, "Not a text file", "The file is not UTF-8 encoded CSV."
+        raise _import_refused(
+            org, 422, "Not a text file", "The file is not UTF-8 encoded CSV."
         ) from undecodable
-
-
-class _UploadRefusedError(Exception):
-    def __init__(self, status_code: int, title: str, message: str) -> None:
-        super().__init__(message)
-        self.status_code, self.title, self.message = status_code, title, message
-
-
-def _checked_import_form(kind: str, actor: str) -> str | None:
-    if kind not in IMPORT_KINDS:
-        return "The kind must be trades or curves."
-    if not actor.strip():
-        return "An actor is required: the ledger records who asserted every import."
-    return None
 
 
 class ImportIdentity(BaseModel):
@@ -476,10 +515,8 @@ class ImportIdentity(BaseModel):
 type IdentityForm = Annotated[ImportIdentity, Form()]
 
 
-def _import_identity(
-    request: Request, who: ImportIdentity, kind: str
-) -> tuple[str, str] | Response:
-    """Who is importing into which organisation, or the page that says
+def _import_identity(request: Request, who: ImportIdentity, kind: str) -> tuple[str, str]:
+    """Who is importing into which organisation, or a refusal that says
     why not. The three import steps (preview, the sample, commit) all
     decide this the same way, here:
 
@@ -493,19 +530,22 @@ def _import_identity(
        parameter;
     3. the form itself: a known kind and a named actor."""
     org, actor = who.org, who.actor
-    fence = _write_fence(request, org)
-    if fence:
-        return fence
-    if authenticated_actor(request):
-        actor = authenticated_actor(request) or actor
-        org = get_settings().demo_org
-    problem = _checked_import_form(kind, actor)
-    if problem:
-        return _import_refusal(request, org, 422, "Check the form", problem)
+    _write_fence(org)
+    if signed_in := authenticated_actor(request):
+        actor, org = signed_in, get_settings().demo_org
+    if kind not in IMPORT_KINDS:
+        raise _import_refused(org, 422, "Check the form", "The kind must be trades or curves.")
+    if not actor.strip():
+        raise _import_refused(
+            org,
+            422,
+            "Check the form",
+            "An actor is required: the ledger records who asserted every import.",
+        )
     return org, actor
 
 
-def _write_fence(request: Request, org: str) -> Response | None:
+def _write_fence(org: str) -> None:
     # The write-path fence matrix: production never accepts browser
     # writes (a demo login is not production identity); a HOSTED demo
     # with no login configured refuses too - a missing env var must not
@@ -513,8 +553,7 @@ def _write_fence(request: Request, org: str) -> Response | None:
     # with the login configured is guarded by the gate itself.
     settings = get_settings()
     if settings.environment == "production":
-        return _import_refusal(
-            request,
+        raise _import_refused(
             org,
             403,
             "Browser imports are fenced off in production",
@@ -522,38 +561,32 @@ def _write_fence(request: Request, org: str) -> Response | None:
             "import through the CLI until authenticated identity lands.",
         )
     if settings.environment == "demo" and settings.demo_password is None:
-        return _import_refusal(
-            request,
+        raise _import_refused(
             org,
             403,
             "Browser imports need the demo login",
             "This hosted demo refuses browser writes while GLASSHOUSE_DEMO_PASSWORD "
             "is unset; configure the demo login, or import through the CLI.",
         )
-    return None
 
 
-def _row_count_refusal(request: Request, org: str, text: str) -> Response | None:
+def _check_row_count(org: str, text: str) -> None:
     if text.count("\n") > MAX_IMPORT_ROWS:
-        return _import_refusal(
-            request,
+        raise _import_refused(
             org,
             413,
             "Too many rows for a browser import",
             f"The browser path is capped at {MAX_IMPORT_ROWS} rows; "
             "import larger files with the CLI.",
         )
-    return None
 
 
 @router.get("/ui/imports")
 def imports_home(
     request: Request,
     engine: EngineDep,
-    org: str | None = None,
+    org: OrgDep,
 ) -> Response:
-    if not org:
-        return RedirectResponse("/ui", status_code=303)
     context = _chrome(engine, org, "imports") | {
         "authenticated_actor": authenticated_actor(request)
     }
@@ -569,14 +602,8 @@ def imports_preview(
     engine: EngineDep,
     client: ClientDep,
 ) -> Response:
-    identity = _import_identity(request, who, kind)
-    if isinstance(identity, Response):
-        return identity
-    org, actor = identity
-    try:
-        text = _read_upload(file)
-    except _UploadRefusedError as refused:
-        return _import_refusal(request, org, refused.status_code, refused.title, refused.message)
+    org, actor = _import_identity(request, who, kind)
+    text = _read_upload(org, file)
     return _preview_page(request, engine, client, org, kind, actor, text, file.filename or "")
 
 
@@ -618,10 +645,7 @@ def imports_sample_preview(
 ) -> Response:
     """Preview the built-in sample exactly as an uploaded file would be:
     the same fence, the same identity rule, the same preview."""
-    identity = _import_identity(request, who, "trades")
-    if isinstance(identity, Response):
-        return identity
-    org, actor = identity
+    org, actor = _import_identity(request, who, "trades")
     return _preview_page(
         request, engine, client, org, "trades", actor, SAMPLE_TRADES, SAMPLE_FILENAME
     )
@@ -637,14 +661,12 @@ def _preview_page(
     text: str,
     filename: str,
 ) -> Response:
-    oversized = _row_count_refusal(request, org, text)
-    if oversized:
-        return oversized
+    _check_row_count(org, text)
     try:
         preview = preview_trades if kind == "trades" else preview_curves
         report = preview(client, text, org=org, actor=actor)
     except ImportFormatError as refusal:
-        return _import_refusal(request, org, 422, "The file was refused whole", str(refusal))
+        raise _import_refused(org, 422, "The file was refused whole", str(refusal)) from refusal
     context = _chrome(engine, org, "imports") | {
         "kind": kind,
         "actor": actor,
@@ -668,42 +690,21 @@ def imports_commit(
     client: ClientDep,
     store: StoreDep,
 ) -> Response:
-    identity = _import_identity(request, who, kind)
-    if isinstance(identity, Response):
-        return identity
-    org, actor = identity
+    org, actor = _import_identity(request, who, kind)
     # The commit endpoint is directly reachable, so it enforces the same
     # cap as the upload - on the encoded length, before any decoding
     # (base64 inflates by 4/3, so this bound is exact for capped text).
     if len(text_b64) > ((SIZE_CAP + 2) // 3) * 4:
-        return _import_refusal(
-            request,
-            org,
-            413,
-            "File too large",
-            "The upload cap is 512 KiB; import larger files with the CLI.",
-        )
+        raise _too_large(org)
     try:
         text = base64.b64decode(text_b64.encode("ascii"), validate=True).decode("utf-8")
-    except (binascii.Error, ValueError, UnicodeDecodeError):
-        return _import_refusal(
-            request,
-            org,
-            422,
-            "The preview payload is damaged",
-            "Upload and preview the file again.",
-        )
+    except ValueError as damaged:  # bad base64, or bytes that are not UTF-8
+        raise _import_refused(
+            org, 422, "The preview payload is damaged", "Upload and preview the file again."
+        ) from damaged
     if len(text.encode("utf-8")) > SIZE_CAP:
-        return _import_refusal(
-            request,
-            org,
-            413,
-            "File too large",
-            "The upload cap is 512 KiB; import larger files with the CLI.",
-        )
-    oversized = _row_count_refusal(request, org, text)
-    if oversized:
-        return oversized
+        raise _too_large(org)
+    _check_row_count(org, text)
     try:
         if kind == "trades":
             report = import_trades(
@@ -712,15 +713,14 @@ def imports_commit(
         else:
             report = import_curves(client, store, text, org=org, actor=actor)
     except ImportFormatError as refusal:
-        return _import_refusal(request, org, 422, "The file was refused whole", str(refusal))
+        raise _import_refused(org, 422, "The file was refused whole", str(refusal)) from refusal
     except ImportIncompleteError as stopped:
         # A batch that stopped, with every row accounted for: the rows
         # that finished, the one that may have committed, the ones that
         # never ran. Said in those terms, never as "nothing happened".
         log.warning("web.import_incomplete", org=org, kind=kind, error=str(stopped))
         report = stopped.report
-        return _import_refusal(
-            request,
+        raise _import_refused(
             org,
             500,
             "The import stopped part-way",
@@ -729,7 +729,7 @@ def imports_commit(
             f"stopped (it may have committed), {report.not_attempted} never attempted. "
             "Check the Audit screen for what landed, then re-run the same file - rows "
             "already committed come back as lawful rejections, never duplicates.",
-        )
+        ) from stopped
     except MorphologRequestError as refused:
         # The binary's own statement that the batch of trades was refused
         # before its first row, by published code: no trade ran. A
@@ -740,18 +740,17 @@ def imports_commit(
         # cannot reach here from it - and if a future kind did, "nothing
         # was committed" must not be said of a per-row flow.
         if kind != "trades":
-            return _import_failed(request, org, kind, refused)
+            raise _import_failed(org, kind, refused) from refused
         log.warning("web.import_refused", org=org, kind=kind, code=refused.code)
-        return _import_refusal(
-            request,
+        raise _import_refused(
             org,
             502,
             "The import was refused whole",
             f"The commit layer refused the batch before its first row ({refused.code}); "
             "no trade was recorded. Re-run the same file once the cause is fixed.",
-        )
+        ) from refused
     except MorphologError as failure:
-        return _import_failed(request, org, kind, failure)
+        raise _import_failed(org, kind, failure) from failure
     # The writes above are committed, so a database that fails now must not
     # cost the operator their receipts: they outrank the org selector.
     try:
@@ -771,12 +770,10 @@ def audit_screen(
     request: Request,
     engine: EngineDep,
     client: ClientDep,
-    org: str | None = None,
+    org: OrgDep,
     scope: str = "org",
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> Response:
-    if not org:
-        return RedirectResponse("/ui", status_code=303)
     return _audit_page(request, engine, client, org, scope=scope, offset=offset)
 
 
@@ -844,94 +841,63 @@ def audit_verify(
     return _audit_page(request, engine, client, org, report=report)
 
 
-def _stream_then_discard(scratch: tempfile.TemporaryDirectory[str], path: Path) -> Generator[bytes]:
-    """A file's bytes in pieces, and its scratch directory removed when
-    the last piece has gone (or the client went away): a download of any
-    size is never held whole in this process's memory."""
-    try:
-        with path.open("rb") as handle:
-            while piece := handle.read(DOWNLOAD_PIECE):
-                yield piece
-    finally:
-        scratch.cleanup()
-
-
 @router.get("/ui/audit/evidence-pack")
-def evidence_pack_download(
-    client: ClientDep,
-) -> Response:
+def evidence_pack_download(client: ClientDep, scratch: ScratchDep) -> Response:
     # The binary's exact pack bytes, straight to the operator's machine:
     # a pack is only evidence if it leaves the database's blast radius.
-    # Streamed from the file the binary wrote: the pack grows with the
-    # whole history, and a long record must not be read into memory.
-    scratch = tempfile.TemporaryDirectory()
-    path = Path(scratch.name) / "pack.ndjson"
-    try:
-        client.audit_export(str(path))
-    except BaseException:
-        scratch.cleanup()
-        raise
-    return StreamingResponse(
-        _stream_then_discard(scratch, path),
-        media_type="application/x-ndjson",
-        headers={"Content-Disposition": 'attachment; filename="glasshouse-evidence-pack.ndjson"'},
+    path = scratch / "pack.ndjson"
+    client.audit_export(str(path))
+    return FileResponse(
+        path, media_type="application/x-ndjson", filename="glasshouse-evidence-pack.ndjson"
     )
 
 
 @router.post("/ui/overview/proof")
-def totals_proof_download(
-    client: ClientDep,
-) -> Response:
+def totals_proof_download(client: ClientDep, scratch: ScratchDep) -> Response:
     # A POST: asking for a proof records a checkpoint (or reuses the
     # unchanged head), which is a write to the audit log's anchors. The
     # proof is verified before it is offered (`prove_totals` raises
     # otherwise), and goes out as one zip: README, receipt, rule file and
-    # the pack, streamed from disk like the evidence pack.
-    scratch = tempfile.TemporaryDirectory()
-    try:
-        proof = prove_totals(client, Path(scratch.name) / "proof")
-        archive = bundle(proof, Path(scratch.name) / "proof.zip")
-    except BaseException:
-        scratch.cleanup()
-        raise
-    name = f"glasshouse-totals-proof-{proof.tree_size}.zip"
-    return StreamingResponse(
-        _stream_then_discard(scratch, archive),
+    # the pack.
+    proof = prove_totals(client, scratch / "proof")
+    return FileResponse(
+        bundle(proof, scratch / "proof.zip"),
         media_type="application/zip",
-        headers={"Content-Disposition": f'attachment; filename="{name}"'},
+        filename=f"glasshouse-totals-proof-{proof.tree_size}.zip",
     )
 
 
 @router.post("/ui/audit/checkpoint")
-def checkpoint_download(
-    client: ClientDep,
-) -> Response:
+def checkpoint_download(client: ClientDep, scratch: ScratchDep) -> Response:
     # A download deliberately, not server-side storage: an anchor only
     # anchors when held outside the database it checks. Re-pressing is
     # lawful (a no-new-rows checkpoint still yields valid anchor JSON).
-    with tempfile.TemporaryDirectory() as scratch:
-        path = Path(scratch) / "anchor.json"
-        client.write_checkpoint(path)
-        payload = path.read_bytes()
-    return Response(
-        content=payload,
-        media_type="application/json",
-        headers={"Content-Disposition": 'attachment; filename="glasshouse-checkpoint-anchor.json"'},
+    path = scratch / "anchor.json"
+    client.write_checkpoint(path)
+    return FileResponse(
+        path, media_type="application/json", filename="glasshouse-checkpoint-anchor.json"
     )
 
 
 @router.get("/ui/deliveries/{delivery}")
 def delivery_screen(
-    request: Request, engine: EngineDep, delivery: str, org: str | None = None
+    request: Request,
+    engine: EngineDep,
+    delivery: str,
+    org: OrgDep,
 ) -> Response:
     """Every window of one delivery of the organisation: what a trade or
     an order that names it delivers."""
-    if not org:
-        return RedirectResponse("/ui", status_code=303)
     with one_moment(engine) as ledger:
         found = delivered.delivery(ledger, org=org, delivery=delivery)
     if found is None:
-        raise HTTPException(status_code=404, detail=f"no delivery {delivery} in {org}")
+        raise PageRefusedError(
+            404,
+            "No such delivery",
+            f"There is no delivery {delivery} in {org}.",
+            org=org,
+            active="blotter",
+        )
     context = _chrome(engine, org, "blotter") | {"found": found}
     return templates.TemplateResponse(request, "delivery.html", context)
 
@@ -941,32 +907,27 @@ def positions(
     request: Request,
     engine: EngineDep,
     client: ClientDep,
-    org: str | None = None,
+    org: OrgDep,
     book: str | None = None,
     market: str | None = None,
     start: str | None = None,
     end: str | None = None,
     as_of: str | None = None,
 ) -> Response:
-    if not org:
-        return RedirectResponse("/ui", status_code=303)
-    past = _past(request, client, org, "positions", as_of)
-    if isinstance(past, Response):
-        return past
+    past = _past(client, org, "positions", as_of)
     book, market = book or None, market or None
     try:
         start_at, end_at = asof.parse_instant(start), asof.parse_instant(end)
-    except ValueError:
-        # Database-free on purpose (no chrome query): a malformed filter
-        # is a 422 whatever state the read model is in.
-        context: dict[str, Any] = {
-            "org": org,
-            "active": "positions",
-            "title": "Check the time window",
-            "message": "The From and To filters must look like 2026-07-01T00:00 "
-            "and are read as UTC instants.",
-        }
-        return templates.TemplateResponse(request, "error.html", context, status_code=422)
+    except ValueError as malformed:
+        # Asks no database on purpose: a malformed filter is a 422
+        # whatever state the read model is in.
+        raise PageRefusedError(
+            422,
+            "Check the time window",
+            "The From and To filters must look like 2026-07-01T00:00 and are read as UTC instants.",
+            org=org,
+            active="positions",
+        ) from malformed
     # Limits, open instructions and breaches are read from the ledger as
     # it stands now; set beside a past moment's positions they would mix
     # then and now on one screen. For a past moment they are left out

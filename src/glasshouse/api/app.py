@@ -47,7 +47,7 @@ from glasshouse.logging import configure_logging, get_logger
 from glasshouse.sweep import RunningSweep, start_sweep_thread
 from glasshouse.web import STATIC_DIR
 from glasshouse.web import routes as web
-from glasshouse.web.routes import unavailable_page
+from glasshouse.web.routes import PageRefusedError, refused_page, unavailable_page
 
 
 def _name_tokens_for_people(client: GlasshouseClient, settings: Settings, actors: set[str]) -> None:
@@ -180,27 +180,30 @@ def create_app() -> FastAPI:
             agent_door=agents is not None,
         )
 
-    @app.exception_handler(ReadUnavailableError)
-    async def read_unavailable(request: Request, _exc: ReadUnavailableError) -> Response:
-        # One verdict for every edge the shared query layer serves: the
-        # Control Room gets the HTML face, everything else the JSON body
-        # the pure tests pin. Do not improve the wording.
+    def unavailable(request: Request, detail: str) -> Response:
+        # One verdict for every edge: the Control Room gets the HTML face,
+        # everything else the JSON body the pure tests pin. Do not improve
+        # the wording.
         path = request.url.path
         if path == "/ui" or path.startswith("/ui/"):
             return unavailable_page(request)
-        return JSONResponse({"detail": "database unavailable"}, status_code=503)
+        return JSONResponse({"detail": detail}, status_code=503)
+
+    @app.exception_handler(ReadUnavailableError)
+    async def read_unavailable(request: Request, _exc: ReadUnavailableError) -> Response:
+        return unavailable(request, "database unavailable")
 
     @app.exception_handler(MorphologError)
     async def commit_layer_unavailable(request: Request, _exc: MorphologError) -> Response:
-        # The ledger query layer's twin of the handler above: a binary
-        # that cannot answer is the same operational verdict as a dead
-        # database, never a 500. Routers that handle MorphologError
+        # A binary that cannot answer is the same operational verdict as a
+        # dead database, never a 500. Routers that handle MorphologError
         # themselves (the explain endpoint's 502) are untouched - this
-        # only catches what nothing else did. Body pinned by pure tests.
-        path = request.url.path
-        if path == "/ui" or path.startswith("/ui/"):
-            return unavailable_page(request)
-        return JSONResponse({"detail": "commit layer unavailable"}, status_code=503)
+        # only catches what nothing else did.
+        return unavailable(request, "commit layer unavailable")
+
+    @app.exception_handler(PageRefusedError)
+    async def page_refused(request: Request, refused: PageRefusedError) -> Response:
+        return refused_page(request, refused)
 
     @app.get("/healthz")
     def healthz() -> dict[str, str]:

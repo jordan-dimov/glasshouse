@@ -323,11 +323,14 @@ def test_every_door_shows_the_windows_of_a_delivery(
         api = client.get(f"/deliveries/{named}", params={"org": ORG})
         elsewhere = client.get(f"/deliveries/{named}", params={"org": "another-org"})
         page = client.get(f"/ui/deliveries/{named}", params={"org": ORG})
+        no_page = client.get(f"/ui/deliveries/{named}", params={"org": "another-org"})
         trades = client.get("/ui/blotter", params={"org": ORG}).text
     assert api.status_code == 200, api.text
     assert api.json()["windows"] == tool["windows"]
     assert elsewhere.status_code == 404
     assert page.status_code == 200
     assert page.text.count("<tr><td>") == 2
+    assert no_page.status_code == 404
+    assert "<h1>No such delivery</h1>" in no_page.text
     assert f"/ui/deliveries/{named.replace(':', '%3A')}" in trades
     assert "(2 windows," in trades
