@@ -154,10 +154,12 @@ Render upgrades a database in place only to the versions it lists, and on 01/01/
 **The demo.** Its book is rebuilt every night, so nothing is carried over. Keep clear of 02:30 UTC.
 
 1. Take a dump and prove it, as in [Restore](#restore).
-2. Merge the change to `render.yaml` that names the new database, and sync the blueprint. Render creates the database, gives both services its address and deploys them. `provision` fills the empty database, and the site has no book until the next step.
-3. Load the book: `render jobs create <cron-id> --start-command "uv run python -m glasshouse.cli seed --reset"`.
-4. Verify as in step 7 of the upgrade, and check with `select version()` that it is the new database that answers.
-5. Delete the old database only after that. Until then, going back is pointing `render.yaml` at it again.
+2. Merge the change to `render.yaml` that names the new database. If Render does not sync the blueprint by itself, create the database in the dashboard or through the API with the same name and settings: the next sync adopts it. `render blueprints validate render.yaml` then plans no new database.
+3. Set `GLASSHOUSE_DATABASE_URL` on the cron service to the new database's internal address, and deploy the cron service.
+4. Load the book: `render jobs create <cron-id> --start-command "uv run python -m glasshouse.cli seed --reset"`. The site still runs on the old database.
+5. Set the same address on the web service and deploy it. In this order the site never shows an empty book.
+6. Verify as in step 7 of the upgrade, and check with `select version()` that it is the new database that answers.
+7. Delete the old database only after that, once `pg_stat_activity` shows the web service has left it (the old instance drains for about two minutes). Until then, going back is setting the old address again.
 
 **A ledger someone keeps.** Stop the writers, then follow [Restore](#restore) into the new database before the services are pointed at it. Use the new version's `pg_restore`: 18's refuses a server of 19 (`aborting because of server version mismatch`).
 
@@ -166,4 +168,4 @@ docker run --rm -i --network host postgres:19.0 \
   pg_restore --no-owner --no-acl --exit-on-error -d "$GLASSHOUSE_DATABASE_URL" < demo.dump
 ```
 
-Rehearsed on 01/01/2027 with a dump of the demo, 18.7 to 19.0: every row was equal, the saved checkpoint verified, and the live release ran on the copy.
+Rehearsed on 01/01/2027 with a dump of the demo, 18.7 to 19.0: every row was equal, the saved checkpoint verified, and the live release ran on the copy. The demo was moved the same evening in the order above, with no failed health check.
