@@ -2,6 +2,7 @@
 contract (0 = file processed whatever the per-row outcomes; 1 = the file
 itself refused or an operational failure)."""
 
+import re
 from pathlib import Path
 
 import pytest
@@ -124,4 +125,6 @@ def test_a_value_no_command_could_use_is_a_usage_error(
     # Refused while reading the command line (exit 2), before the ledger
     # or a database is asked: `--wait` alone used to end in a traceback.
     assert cli.main([*words, "--database-url", "postgres:///x"]) == 2
-    assert said in " ".join(capsys.readouterr().err.replace("│", " ").split())
+    # In colour on GitHub, and boxed and wrapped everywhere: read the words.
+    shown = re.sub(r"\x1b\[[\d;]*m", "", capsys.readouterr().err).replace("│", " ")
+    assert said in " ".join(shown.split())
