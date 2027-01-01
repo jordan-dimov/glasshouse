@@ -43,9 +43,13 @@ jobs:
   # same PR that adopts a new upstream surface, never silently.
   integration:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        postgres: ["18.7", "19.0"] # the floor, and what the demo runs
     services:
       postgres:
-        image: postgres:18.7
+        image: postgres:${{ matrix.postgres }}
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres

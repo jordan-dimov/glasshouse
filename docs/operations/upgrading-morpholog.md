@@ -146,3 +146,24 @@ Only for releases a database may still have to cross. The demo was on v0.0.25 on
 A change to a predicate's shape is not a migration: morpholog has no claim migration, so rows admitted under the old declaration are skew to the new binary (the named decode refuses them, the arity guard counts them). Every Glasshouse database today is fresh-`init` and the demo's nightly reset re-provisions, so a reshape costs nothing yet, but the usual order above is wrong for it: web's pre-deploy `provision` would refuse the old ledger, or leave the running web instance reading rows of the old shape.
 
 **Order for a model change**: [back up and prove the backup](#restore), deploy the cron, run the one-off `seed --reset` (the governed schema is dropped and re-initialised at the new shape, then seeded and verified), then deploy web. Rehearse it on a copy of the live database with the same commands in the same order, the reset first: anything run before it, `provision` included, changes what the reset finds. Declare the window; there is no zero-downtime path across a reshape until upstream has a claim migration story.
+
+## A new PostgreSQL version
+
+Render upgrades a database in place only to the versions it lists, and on 01/01/2027 that did not include 19. Until it does, the move is to a new database.
+
+**The demo.** Its book is rebuilt every night, so nothing is carried over. Keep clear of 02:30 UTC.
+
+1. Take a dump and prove it, as in [Restore](#restore).
+2. Merge the change to `render.yaml` that names the new database, and sync the blueprint. Render creates the database, gives both services its address and deploys them. `provision` fills the empty database, and the site has no book until the next step.
+3. Load the book: `render jobs create <cron-id> --start-command "uv run python -m glasshouse.cli seed --reset"`.
+4. Verify as in step 7 of the upgrade, and check with `select version()` that it is the new database that answers.
+5. Delete the old database only after that. Until then, going back is pointing `render.yaml` at it again.
+
+**A ledger someone keeps.** Stop the writers, then follow [Restore](#restore) into the new database before the services are pointed at it. Use the new version's `pg_restore`: 18's refuses a server of 19 (`aborting because of server version mismatch`).
+
+```sh
+docker run --rm -i --network host postgres:19.0 \
+  pg_restore --no-owner --no-acl --exit-on-error -d "$GLASSHOUSE_DATABASE_URL" < demo.dump
+```
+
+Rehearsed on 01/01/2027 with a dump of the demo, 18.7 to 19.0: every row was equal, the saved checkpoint verified, and the live release ran on the copy.

@@ -16,14 +16,14 @@ This page has two halves. The first is how to run and change Glasshouse: setup, 
 
 ## Setup
 
-Requires Python 3.13+, [uv](https://docs.astral.sh/uv/), and Docker for a PostgreSQL (18 is the floor, with no extension; the compose file, CI and the demo all run it).
+Requires Python 3.13+, [uv](https://docs.astral.sh/uv/), and Docker for a PostgreSQL (18 is the floor, with no extension; the compose file and the demo run 19, and CI runs both).
 
 The [morpholog](https://github.com/jordan-dimov/morpholog) binary is a checksummed download, not a build: no Rust toolchain, and it is the exact release CI and the deployed image use. The install script picks the artefact for your machine and covers linux x86_64, linux arm64 and macOS on Apple Silicon. On an Intel Mac, build morpholog from source (its README) and point `GLASSHOUSE_MORPHOLOG_BIN` at the result; nothing else differs.
 
 ```bash
 ./scripts/install-morpholog.sh ~/.local/bin   # the pinned release
 export GLASSHOUSE_MORPHOLOG_BIN=~/.local/bin/morpholog
-docker compose up -d                          # PostgreSQL 18 on localhost:5432
+docker compose up -d                          # PostgreSQL 19 on localhost:5432
 uv sync --dev
 uv run glasshouse seed --reset  # the demo book (destructive; local databases only in dev)
 uv run uvicorn glasshouse.api.app:app --reload
@@ -132,6 +132,8 @@ A change to the rule file is different. If it changes the shape of a fact the le
 - **Delivery periods (December 2026).** Every market must now be declared with the length of its delivery periods: one fact, `Market`, in place of `MarketCurrency`. A database from before this has no upgrade path: `provision` refuses it and names the old fact. Re-seed it the same way.
 
 - **No read tables (December 2026).** Trades, positions and marks are read from the ledger, so `provision` drops the tables that held copies of them and nothing has to be brought up to date. The rules did not change, so an existing ledger is kept. `glasshouse project` and the `--project` options are gone. TimescaleDB is no longer used; a database that has the extension keeps it until its operator removes it.
+
+- **PostgreSQL 19 (January 2027).** The compose database is now 19 and starts empty on a volume of its own, because 19 does not start on 18's files: seed it again. The old volume stays until you remove it (`docker volume ls`).
 
 - **Instructions (November 2026).** New facts only; nothing existing changed shape, so an older database still fits. But the right to place instructions is granted by the seed, so re-seed to try them.
 

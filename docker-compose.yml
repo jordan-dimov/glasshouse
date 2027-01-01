@@ -3,12 +3,12 @@
 # with GLASSHOUSE_MORPHOLOG_BIN pointing at the pinned morpholog binary
 # (./scripts/install-morpholog.sh installs it; no Rust toolchain needed).
 #
-# PostgreSQL 18 is the floor, with no extension (CI runs this same image).
-# The tag is an exact release. Change it here and in both workflows
-# (ci.yml, substrate-canary.yml) together.
+# PostgreSQL 19, with no extension, as the demo runs; 18 is the floor, and CI
+# runs the live suite on both. The tag is an exact release. Change it here
+# and in both workflows (ci.yml, substrate-canary.yml) together.
 services:
   db:
-    image: postgres:18.7
+    image: postgres:19.0
     environment:
       POSTGRES_USER: glasshouse
       POSTGRES_PASSWORD: glasshouse
@@ -16,7 +16,8 @@ services:
     ports:
       - "5432:5432"
     volumes:
-      - dbdata:/var/lib/postgresql
+      # One volume a major version: 19 does not start on 18's files.
+      - dbdata19:/var/lib/postgresql
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U glasshouse"]
       interval: 5s
@@ -24,4 +25,4 @@ services:
       retries: 10
 
 volumes:
-  dbdata:
+  dbdata19:

@@ -277,7 +277,7 @@ Deployed from a **`render.yaml` Blueprint from day one**, but the demo profile i
 ```
 Demo profile (public demo, and local dev):
   glasshouse-web      Docker web service (FastAPI + UI)
-  glasshouse-db       Render Postgres 18 (managed)
+  glasshouse-db-19    Render Postgres 19 (managed)
   seed-reset          nightly cron job
 
 Production-like profile (documented, exercised in CI, not the demo):
@@ -292,7 +292,7 @@ The worker joins a deployment when external effects force it; the demo has none.
 - `/healthz` (liveness) and `/readyz` (database connectivity + morpholog binary + a commit-layer round-trip). The Overview screen's health tile renders the same call, so the probe and the screen cannot disagree.
 - Seed/reset as a one-off or cron job: the demo resets nightly to a known book.
 - **Demo login** (simple auth): public financial-looking demos attract junk traffic and accidental misuse.
-- Postgres 18 is the floor; the full suite runs green against it, in CI and locally.
+- Postgres 18 is the floor and the demo runs 19; CI runs the full suite against both.
 - The demo is **readiness-ladder L0** and says so in its footer ("Evaluation demo · L0", linking the readiness section of SCOPE.md); no production claims anywhere.
 
 Operational notes, each learned the hard way on the first live deploy:
@@ -316,7 +316,7 @@ Operational notes, each learned the hard way on the first live deploy:
 ## 15. Open items
 
 - ~~Smoke-test Morpholog against PostgreSQL 18~~ -- resolved upstream: PG18 joined Morpholog's CI matrix, and 18 is now the floor there and here.
-- PostgreSQL 19: nothing holds Glasshouse at 18. On 01/01/2027 the full suite passed on 19.0, and on the demo book a dry run (23 ms) and a recorded trade (46 ms) took as long as on 18.7. A larger ledger is not measured there, and PostgreSQL 19.0 plans some of Morpholog's statements more slowly as indexes grow ([morpholog#964](https://github.com/jordan-dimov/morpholog/issues/964), open). The compose file, CI and the demo stay on 18 until the demo's database is moved.
+- ~~PostgreSQL 19~~ -- resolved 01/01/2027: the full suite passes on 19.0, and on the demo book a dry run (23 ms) and a recorded trade (46 ms) take as long as on 18.7. A larger ledger is not measured there: PostgreSQL 19.0 plans some of Morpholog's statements more slowly as indexes grow ([morpholog#964](https://github.com/jordan-dimov/morpholog/issues/964), open).
 - Subject/ID conventions (UUIDv7 minted app-side; symbolic identities for market vocabulary, e.g. `curve:DE_POWER:2026-06-02:v2`) — fixed early; they are the public vocabulary.
 - ~~Organisation-level multi-tenancy~~ -- resolved: the organisation IS the tenancy boundary, structural from day one; single-org deployments are the assumption until pulled.
 - ~~CSS approach~~ -- resolved: custom properties + small hand-written component layer, no Tailwind, no Node.
