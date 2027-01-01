@@ -76,7 +76,7 @@ MARKETS = {
 }
 # One book for each story. "shapes" is the `shaped` fixture's alone: its
 # positions are counted exactly, whatever ran before.
-BOOKS = ("shapes", "pair", "capped", "moved", "filled", "raced", "agent", "lost")
+BOOKS = ("shapes", "pair", "capped", "moved", "filled", "raced", "agent", "lost", "wider")
 CURVE = "crv-2027-03"
 STRIKE = Decimal("60")
 
@@ -379,6 +379,44 @@ def test_the_record_verifies(
 ) -> None:
     report = verify(ledger, engine, store)
     assert report.ok, report.render()
+
+
+# --- weeks, weekends, seasons and the British blocks ------------------------------
+
+
+def test_the_other_products_are_recorded_and_held_as_counted(
+    ledger: GlasshouseClient, engine: sa.Engine
+) -> None:
+    # From one window (a week) to 183 (a winter of days); the winter goes
+    # back an hour on 31/10/2027 and forward on 26/03/2028.
+    berlin, london = ZoneInfo("Europe/Berlin"), ZoneInfo("Europe/London")
+
+    def span(first: str, last: str) -> list[dt.date]:
+        start, end = dt.date.fromisoformat(first), dt.date.fromisoformat(last)
+        return [start + dt.timedelta(days=n) for n in range((end - start).days + 1)]
+
+    week, winter = span("2027-03-22", "2027-03-28"), span("2027-10-01", "2028-03-31")
+    wanted = {
+        ("W-1", "de-power", "base 2027-W12"): [_day_bounds(d, berlin, 0, 24) for d in week],
+        ("W-2", "de-quarters", "peak-mon-sun 2027-W12-weekend"): [
+            _day_bounds(d, berlin, 8, 20) for d in week[5:]
+        ],
+        ("W-3", "gb-power", "efa4 2027-winter"): [_day_bounds(d, london, 11, 15) for d in winter],
+        ("W-4", "gb-power", "peak-mon-sun 2027-winter"): [
+            _day_bounds(d, london, 7, 19) for d in winter
+        ],
+    }
+    expected: defaultdict[tuple[str, dt.datetime], Decimal] = defaultdict(Decimal)
+    for (trade, market, product), windows in wanted.items():
+        outcome = capture(ledger, trade, market, "buy", "2", product, book="wider")
+        assert isinstance(outcome, Committed), outcome
+        minutes, _ = MARKETS[market]
+        at = periods(windows, minutes)
+        assert periods(windows_of(ledger, named_by(ledger, trade)), minutes) == at, product
+        for p in at:
+            expected[market, p] += 2
+    rows = queries.list_positions(engine, org=ORG, book="wider")
+    assert {(r.market, r.period_start): r.net_mw for r in rows} == expected
 
 
 # --- the limit, window by window -------------------------------------------------

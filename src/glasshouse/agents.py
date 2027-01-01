@@ -483,8 +483,13 @@ def build_server(desk: Callable[[], Desk]) -> MCPServer:
         many minutes a delivery period lasts (60, 30 or 15). A trade's
         price is per MWh in its market's currency, and it starts and
         ends where a period does. A market with a convention also takes
-        products as a trade's delivery, such as `peak 2027-03`,
-        `base 2027-Q2` or `offpeak 2027`."""
+        products as a trade's delivery: a shape, then a period.
+        Shapes: `base`, `peak` (Monday to Friday), `offpeak` and
+        `peak-mon-sun`, and in a British market (`ice_britain`) also
+        the four-hour blocks `efa1` to `efa6`. Periods: `2027`,
+        `2027-summer`, `2027-winter` (October to the next March),
+        `2027-Q2`, `2027-03`, `2027-W10` (an ISO week),
+        `2027-W10-weekend` or `2027-03-01`."""
         at = desk()
         with one_moment(at.engine) as ledger:
             declared = ledger.read(models.MarketClaim, org=at.org)
