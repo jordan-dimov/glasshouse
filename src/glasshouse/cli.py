@@ -517,7 +517,7 @@ def prove_totals_command(
     out: Annotated[Path, typer.Argument(help="the directory to write the proof into")],
     tree_size: Annotated[
         int | None,
-        typer.Option(ge=1, help="prove at the existing checkpoint of this size instead of now"),
+        typer.Option(ge=0, help="prove at the existing checkpoint of this size instead of now"),
     ] = None,
     database_url: DatabaseUrl = "",
 ) -> None:
