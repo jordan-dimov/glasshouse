@@ -245,7 +245,8 @@ def test_an_instant_a_writer_may_still_precede_is_refused(
 def test_the_screen_shows_utc_for_a_moment_written_with_an_offset(
     app: TestClient, moments: dict[str, dt.datetime]
 ) -> None:
-    at = moments["before_amendment"].replace(microsecond=0) + dt.timedelta(seconds=1)
+    # A whole second, and one already over: the next one may not have come.
+    at = moments["before_amendment"].replace(microsecond=0)
     plus_two = at.astimezone(dt.timezone(dt.timedelta(hours=2)))
     with app as client:
         page = client.get("/ui/blotter", params={"org": ORG, "as_of": plus_two.isoformat()})

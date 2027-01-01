@@ -18,8 +18,8 @@ RUN apk add --no-cache curl
 COPY scripts/install-morpholog.sh /tmp/install-morpholog.sh
 RUN sh /tmp/install-morpholog.sh /out
 
-FROM python:3.13-slim AS runtime
-COPY --from=ghcr.io/astral-sh/uv:0.13.15 /uv /usr/local/bin/uv
+FROM python:3.15-slim AS runtime
+COPY --from=ghcr.io/astral-sh/uv:0.14.0 /uv /usr/local/bin/uv
 COPY --from=morpholog-fetch /out/morpholog /usr/local/bin/morpholog
 
 WORKDIR /app
