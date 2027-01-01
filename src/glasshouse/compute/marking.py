@@ -44,16 +44,16 @@ untrusted input to be defensively re-checked.
 from __future__ import annotations
 
 import datetime as dt
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from decimal import Decimal
 
 from glasshouse.acts import submission
 from glasshouse.commit import (
-    Committed,
     GlasshouseClient,
     MorphologError,
     MorphologOutcomeUnknown,
     Outcome,
+    Rejected,
 )
 from glasshouse.commit.morpholog_client.envelopes import AtomicCommitted, AtomicRejected
 from glasshouse.commit.morpholog_client.models import (
@@ -95,16 +95,15 @@ def register_curve_version(
     curve: PriceCurve,
 ) -> Outcome:
     _check_period(morpholog, org=org, market=market, curve=curve)
-    store.save(org=org, version=version, curve=curve)
+    request = RegisterCurveRequest(
+        org=org, market=market, as_of=as_of, version=version, payload_hash=curve.payload_hash()
+    )
     return _propose_anchored(
-        morpholog,
         store,
-        RegisterCurveRequest(
-            org=org, market=market, as_of=as_of, version=version, payload_hash=curve.payload_hash()
-        ),
-        actor=actor,
         org=org,
         version=version,
+        curve=curve,
+        propose=lambda: morpholog.submit(request, actor=actor),
     )
 
 
@@ -121,45 +120,39 @@ def correct_curve_version(
     curve: PriceCurve,
 ) -> Outcome:
     _check_period(morpholog, org=org, market=market, curve=curve)
-    store.save(org=org, version=new_version, curve=curve)
+    request = CorrectCurveRequest(
+        org=org,
+        market=market,
+        as_of=as_of,
+        prior_version=prior_version,
+        new_version=new_version,
+        payload_hash=curve.payload_hash(),
+    )
     return _propose_anchored(
-        morpholog,
         store,
-        CorrectCurveRequest(
-            org=org,
-            market=market,
-            as_of=as_of,
-            prior_version=prior_version,
-            new_version=new_version,
-            payload_hash=curve.payload_hash(),
-        ),
-        actor=actor,
         org=org,
         version=new_version,
+        curve=curve,
+        propose=lambda: morpholog.submit(request, actor=actor),
     )
 
 
-def _propose_anchored(
-    morpholog: GlasshouseClient,
-    store: CurveStore,
-    request: RegisterCurveRequest | CorrectCurveRequest,
-    *,
-    actor: str,
-    org: str,
-    version: str,
-) -> Outcome:
-    """Propose the claim anchoring a payload this call just stored, and
-    give the version id back whenever the claim provably did not land
-    (this call stored the payload, so this call may discard it)."""
+def _propose_anchored[T: (Outcome, AtomicCommitted | AtomicRejected)](
+    store: CurveStore, *, org: str, version: str, curve: PriceCurve, propose: Callable[[], T]
+) -> T:
+    """Store a payload, make the proposal that anchors it, and give the
+    version id back whenever the claim provably did not land (this call
+    stored the payload, so this call may discard it)."""
+    store.save(org=org, version=version, curve=curve)
     try:
-        outcome = morpholog.submit(request, actor=actor)
+        outcome = propose()
     except MorphologOutcomeUnknown:
         raise  # it may have committed: the payload stays
     except MorphologError:
         store.discard(org=org, version=version)  # a known non-commit
         raise
-    if not isinstance(outcome, Committed):
-        store.discard(org=org, version=version)  # a decided rejection
+    if isinstance(outcome, Rejected | AtomicRejected):
+        store.discard(org=org, version=version)  # nothing was written
     return outcome
 
 
@@ -289,17 +282,13 @@ def correct_and_remark(
             if remark and c.trade in in_force
         ),
     ]
-    store.save(org=org, version=new_version, curve=curve)
-    try:
-        outcome = morpholog.submit_all(acts)
-    except MorphologOutcomeUnknown:
-        raise  # it may have committed: the payload stays
-    except MorphologError:
-        store.discard(org=org, version=new_version)  # a known non-commit
-        raise
-    if isinstance(outcome, AtomicRejected):
-        store.discard(org=org, version=new_version)  # nothing was written
-    return outcome
+    return _propose_anchored(
+        store,
+        org=org,
+        version=new_version,
+        curve=curve,
+        propose=lambda: morpholog.submit_all(acts),
+    )
 
 
 def amend_and_remark(
@@ -372,17 +361,10 @@ def amend_and_remark(
     )
     # The delivery's declaration, when it is new, the amendment and the
     # new mark: one decision.
-    acts: list[dict[str, object]] = [
-        {"transformation": name, "actor": actor, "args_named": args} for name, args in planned.acts
-    ]
     return morpholog.transact(
         [
-            *acts,
-            {
-                "transformation": mark.TRANSFORMATION,
-                "actor": valuation_actor,
-                "args_named": mark.to_args_named(),
-            },
+            *(submission.envelope(act, actor) for act in planned.acts),
+            submission.envelope((mark.TRANSFORMATION, mark.to_args_named()), valuation_actor),
         ]
     )
 

@@ -50,6 +50,12 @@ DECLARES = frozenset({"declare_window", "declare_window_under_mandate", "declare
 type Act = tuple[str, dict[str, object]]
 
 
+def envelope(act: Act, actor: str) -> dict[str, object]:
+    """An act and who asks for it, as a batch or a transaction takes it."""
+    name, args = act
+    return {"transformation": name, "actor": actor, "args_named": args}
+
+
 @dataclass(frozen=True)
 class Plan:
     """What it takes to do what an act asks: the acts, in order, and the
@@ -120,11 +126,6 @@ def declaration(
     return named, _declaration("declare", {}, org, market, named, windows, description)
 
 
-def acts_for(client: GlasshouseClient, act: str, args: Mapping[str, object]) -> list[Act]:
-    """`plan(...).acts`."""
-    return plan(client, act, args).acts
-
-
 def propose(
     client: GlasshouseClient,
     act: str,
@@ -146,16 +147,11 @@ def propose(
     put on the record is used as it stands. Any other conflict is the
     caller's to send again, as before."""
     for attempt in range(1, DECLARING_ATTEMPTS + 1):
-        acts = acts_for(client, act, args)
+        acts = plan(client, act, args).acts
         if len(acts) == 1:
             return client.propose(act, actor, acts[0][1], explain_on_reject=explain_on_reject)
         try:
-            outcome = client.transact(
-                [
-                    {"transformation": name, "actor": actor, "args_named": named}
-                    for name, named in acts
-                ]
-            )
+            outcome = client.transact([envelope(each, actor) for each in acts])
         except MorphologRequestError as conflict:
             if not conflict.retriable or attempt == DECLARING_ATTEMPTS:
                 raise
@@ -173,13 +169,11 @@ def explain(
     The declaration and the act are asked about as one decision, as they
     would be sent, and the answer is the act's own unless the declaration
     would be refused. Nothing is recorded, a declaration included."""
-    acts = acts_for(client, act, args)
+    acts = plan(client, act, args).acts
     if len(acts) == 1:
         return client.explain(act, actor, acts[0][1])
     # One explanation an act, ending with the first that is refused.
-    return client.explain_acts(
-        [{"transformation": name, "actor": actor, "args_named": named} for name, named in acts]
-    ).acts[-1]
+    return client.explain_acts([envelope(each, actor) for each in acts]).acts[-1]
 
 
 @dataclass(frozen=True)
@@ -233,10 +227,7 @@ def declare_all(
     if not declarations:
         return {}
     receipts = client.propose_batch(
-        [
-            {"transformation": name, "actor": actor, "args_named": named}
-            for name, named in declarations
-        ],
+        [envelope(each, actor) for each in declarations],
         timeout=timeout,
         explain_on_reject=True,
     )

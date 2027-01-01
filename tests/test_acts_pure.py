@@ -170,4 +170,4 @@ def test_a_delivery_that_cannot_be_read_is_refused_before_the_ledger(
     nowhere = GlasshouseClient("model.morph", "postgres:///x", binary="/nonexistent/morpholog")
     placed = arguments(offered("agents", "place_instruction"), INSTRUCTION, org="acme-energy")
     with pytest.raises(UnreadableError, match=says):
-        submission.acts_for(nowhere, "place_instruction", placed | {"delivery": delivery})
+        submission.plan(nowhere, "place_instruction", placed | {"delivery": delivery})
