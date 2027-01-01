@@ -316,7 +316,7 @@ Operational notes, each learned the hard way on the first live deploy:
 ## 15. Open items
 
 - ~~Smoke-test Morpholog against PostgreSQL 18~~ -- resolved upstream: PG18 joined Morpholog's CI matrix, and 18 is now the floor there and here.
-- PostgreSQL 19: Morpholog runs on it, and with TimescaleDB gone nothing else holds Glasshouse at 18. To try: the full suite on 19, and the time of a write, since PostgreSQL 19.0 plans some of Morpholog's statements more slowly ([morpholog#964](https://github.com/jordan-dimov/morpholog/issues/964)).
+- PostgreSQL 19: nothing holds Glasshouse at 18. On 01/01/2027 the full suite passed on 19.0, and on the demo book a dry run (23 ms) and a recorded trade (46 ms) took as long as on 18.7. A larger ledger is not measured there, and PostgreSQL 19.0 plans some of Morpholog's statements more slowly as indexes grow ([morpholog#964](https://github.com/jordan-dimov/morpholog/issues/964), open). The compose file, CI and the demo stay on 18 until the demo's database is moved.
 - Subject/ID conventions (UUIDv7 minted app-side; symbolic identities for market vocabulary, e.g. `curve:DE_POWER:2026-06-02:v2`) — fixed early; they are the public vocabulary.
 - ~~Organisation-level multi-tenancy~~ -- resolved: the organisation IS the tenancy boundary, structural from day one; single-org deployments are the assumption until pulled.
 - ~~CSS approach~~ -- resolved: custom properties + small hand-written component layer, no Tailwind, no Node.
