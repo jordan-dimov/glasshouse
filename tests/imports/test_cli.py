@@ -115,7 +115,7 @@ def test_a_refused_setting_is_a_clean_exit_not_a_traceback(
     [
         (["checkpoint", "--wait", "5"], "needs --covering"),
         (["checkpoint", "--covering", "t-1", "--wait", "-1"], "greater than or equal to 0"),
-        (["prove-totals", "out", "--tree-size", "0"], "greater than or equal to 1"),
+        (["prove-totals", "out", "--tree-size", "-1"], "greater than or equal to 0"),
         (["propose-mandate", "--side", "hold"], "'buy', 'sell', 'both'"),
     ],
 )
