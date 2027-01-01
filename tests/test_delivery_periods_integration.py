@@ -20,7 +20,7 @@ from mcp import Client
 from glasshouse.acts import submission
 from glasshouse.agents import Desk, build_server
 from glasshouse.api import fills, queries
-from glasshouse.commit import MODEL_FILE, GlasshouseClient, models, values
+from glasshouse.commit import GlasshouseClient, models, values
 from glasshouse.commit.morpholog_client.envelopes import AtomicCommitted, GateRejection
 from glasshouse.commit.views import apply_views
 from glasshouse.compute.curves import PriceCurve
@@ -35,9 +35,9 @@ from glasshouse.compute.terms import terms_version_id
 from glasshouse.imports.report import why
 from glasshouse.verify import verify
 from tests.support import (
-    BINARY,
     DB,
     committed,
+    live_client,
     needs_live_stack,
     open_business_day,
     provision,
@@ -93,7 +93,7 @@ def engine() -> Iterator[sa.Engine]:
 
 @pytest.fixture(scope="module")
 def ledger(engine: sa.Engine) -> GlasshouseClient:
-    client = GlasshouseClient(str(MODEL_FILE), DB, binary=str(BINARY))
+    client = live_client()
     client.init()
     apply_views(engine)
     for grant in (

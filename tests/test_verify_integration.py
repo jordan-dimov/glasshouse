@@ -12,7 +12,6 @@ import sqlalchemy as sa
 
 from glasshouse import cli
 from glasshouse.commit import (
-    MODEL_FILE,
     VIEWS_SCHEMA,
     Committed,
     GlasshouseClient,
@@ -27,8 +26,8 @@ from glasshouse.compute.store import CurveStore
 from glasshouse.compute.terms import terms_version_id
 from glasshouse.verify import verify
 from tests.support import (
-    BINARY,
     DB,
+    live_client,
     login_role,
     needs_live_stack,
     open_business_day,
@@ -53,7 +52,7 @@ def engine() -> sa.Engine:
 
 @pytest.fixture(scope="module")
 def morpholog(engine: sa.Engine) -> GlasshouseClient:
-    client = GlasshouseClient(str(MODEL_FILE), DB, binary=str(BINARY))
+    client = live_client()
     assert client.init().status == "initialised"
     return client
 

@@ -10,7 +10,15 @@ from collections.abc import Iterator
 
 import pytest
 
-from tests.support import BINARY
+from tests.support import BINARY, close_live_clients
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _end_live_clients() -> Iterator[None]:
+    """Autouse, so it is set up before a module's own fixtures and torn
+    down after them: no Morpholog process outlives its module."""
+    yield
+    close_live_clients()
 
 
 @pytest.fixture(scope="module")

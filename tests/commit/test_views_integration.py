@@ -22,14 +22,13 @@ from glasshouse.commit import (
     VIEWS_FILE,
     VIEWS_SCHEMA,
     Committed,
-    GlasshouseClient,
     apply_views,
     envelopes,
     models,
     views_model_hash,
 )
 from glasshouse.compute.store import engine_url
-from tests.support import BINARY, DB, login_role, needs_live_stack, provision
+from tests.support import BINARY, DB, live_client, login_role, needs_live_stack, provision
 
 pytestmark = needs_live_stack
 
@@ -41,7 +40,7 @@ def applied() -> sa.Engine:
     """A provisioned ledger with one governed claim and the inspection
     model applied over it."""
     provision()
-    client = GlasshouseClient(str(MODEL_FILE), DB, binary=str(BINARY))
+    client = live_client()
     assert client.init().status == "initialised"
     for request in (
         models.EstablishLedgerRequest(login_role=login_role()),
@@ -104,7 +103,7 @@ def test_the_applied_surface_seals_itself(applied: sa.Engine) -> None:
     # time (upstream #190, our #184); the binary's cross-check of
     # catalogue, seal and live views verifies intact over the whole
     # inventory: 31 base and 5 derived predicate views plus the catalogue.
-    client = GlasshouseClient(str(MODEL_FILE), DB, binary=str(BINARY))
+    client = live_client()
     verdict = client.audit_verify(views_schema=VIEWS_SCHEMA).views
     assert verdict == envelopes.ViewsIntact(views_checked=50)
 

@@ -14,7 +14,7 @@ import sqlalchemy as sa
 from fastapi.testclient import TestClient
 
 from glasshouse.api.app import create_app
-from glasshouse.commit import MODEL_FILE, Committed, GlasshouseClient, apply_views, models
+from glasshouse.commit import Committed, apply_views, models
 from glasshouse.compute.amendment import amend_trade
 from glasshouse.compute.curves import PriceCurve
 from glasshouse.compute.marking import correct_curve_version, register_curve_version, value_trade
@@ -23,6 +23,7 @@ from glasshouse.compute.terms import terms_version_id
 from tests.support import (
     BINARY,
     DB,
+    live_client,
     login_role,
     needs_live_stack,
     open_business_day,
@@ -48,7 +49,7 @@ def seeded() -> sa.Engine:
     serves, including the valuation history a correction leaves behind.
     Module-scoped: the reads are pure, so the slate is shared."""
     engine = provision()
-    client = GlasshouseClient(str(MODEL_FILE), DB, binary=str(BINARY))
+    client = live_client()
     assert client.init().status == "initialised"
     apply_views(engine)
     store = CurveStore(engine)

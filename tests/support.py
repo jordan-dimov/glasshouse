@@ -111,14 +111,33 @@ def provision(database_url: str = DB) -> sa.Engine:
     return engine
 
 
+_opened: list[ResidentClient] = []
+
+
+def live_client(database_url: str = DB) -> GlasshouseClient:
+    """A client of the test ledger that keeps Morpholog running between
+    calls, as the web app's does: a live test makes hundreds, and starting
+    a process for each was most of the suite's time. Its processes end with
+    the module (`close_live_clients`). Tests of the client that starts a
+    process per call, or that need two apart, build their own."""
+    client = ResidentClient(str(MODEL_FILE), database_url, binary=str(BINARY))
+    _opened.append(client)
+    return client
+
+
+def close_live_clients() -> None:
+    while _opened:
+        _opened.pop().close()
+
+
 def seeded_ledger(database_url: str = DB) -> tuple[GlasshouseClient, sa.Engine]:
     """A clean slate with the demo book on it, provisioned and seeded: what
     every module that tests against the seeded book starts from, said once.
     Returns a client for it and the engine, which the caller disposes."""
     engine = provision(database_url)
-    with ResidentClient(str(MODEL_FILE), database_url, binary=str(BINARY)) as seeding:
-        seed_demo(seeding, CurveStore(engine), engine)
-    return GlasshouseClient(str(MODEL_FILE), database_url, binary=str(BINARY)), engine
+    client = live_client(database_url)
+    seed_demo(client, CurveStore(engine), engine)
+    return client, engine
 
 
 def now[**P, T](read: Callable[Concatenate[Moment, P], T], *args: P.args, **kwargs: P.kwargs) -> T:

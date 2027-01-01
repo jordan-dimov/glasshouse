@@ -43,10 +43,18 @@ import pytest
 
 from glasshouse.acts import submission
 from glasshouse.api import fills
-from glasshouse.commit import MODEL_FILE, Committed, GlasshouseClient, models
+from glasshouse.commit import Committed, GlasshouseClient, models
 from glasshouse.commit.morpholog_client.adapter import Request
 from glasshouse.compute.terms import terms_version_id
-from tests.support import BINARY, DB, committed, login_role, needs_live_stack, submit, window
+from tests.support import (
+    DB,
+    committed,
+    live_client,
+    login_role,
+    needs_live_stack,
+    submit,
+    window,
+)
 
 pytestmark = needs_live_stack
 
@@ -145,7 +153,7 @@ def expected(
 @pytest.fixture(scope="module")
 def ledger() -> GlasshouseClient:
     subprocess.run(["psql", DB, "-qc", "DROP SCHEMA IF EXISTS morpholog CASCADE"], check=True)
-    client = GlasshouseClient(str(MODEL_FILE), DB, binary=str(BINARY))
+    client = live_client()
     assert client.init().status == "initialised"
     for grant in (
         models.EstablishLedgerRequest(login_role=login_role()),

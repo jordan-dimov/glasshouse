@@ -48,6 +48,7 @@ from tests.support import (
     BINARY,
     DB,
     committed,
+    live_client,
     login_role,
     needs_live_stack,
     now,
@@ -77,7 +78,7 @@ def _day_curve(day: dt.datetime, base: int = 80) -> PriceCurve:
 @pytest.fixture(scope="module")
 def stack() -> tuple[GlasshouseClient, CurveStore, sa.Engine]:
     engine = provision()
-    client = GlasshouseClient(str(MODEL_FILE), DB, binary=str(BINARY))
+    client = live_client()
     client.init()
     apply_views(engine)
     committed(client, models.EstablishLedgerRequest(login_role=login_role()), "bootstrap")

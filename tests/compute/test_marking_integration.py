@@ -19,7 +19,7 @@ from decimal import Decimal
 import pytest
 import sqlalchemy as sa
 
-from glasshouse.commit import MODEL_FILE, Committed, GlasshouseClient, Rejected
+from glasshouse.commit import Committed, GlasshouseClient, Rejected
 from glasshouse.commit.morpholog_client.models import (
     CaptureTradeRequest,
     DeclareMarketRequest,
@@ -40,8 +40,7 @@ from glasshouse.compute.marking import (
 from glasshouse.compute.store import CurveStore, StoreError
 from glasshouse.compute.terms import terms_version_id
 from tests.support import (
-    BINARY,
-    DB,
+    live_client,
     login_role,
     needs_live_stack,
     open_business_day,
@@ -74,7 +73,7 @@ def engine() -> sa.Engine:
 
 @pytest.fixture(scope="module")
 def morpholog(engine: sa.Engine) -> GlasshouseClient:
-    client = GlasshouseClient(str(MODEL_FILE), DB, binary=str(BINARY))
+    client = live_client()
     assert client.init().status == "initialised"
     return client
 

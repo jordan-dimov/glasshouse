@@ -13,9 +13,9 @@ from pathlib import Path
 import pytest
 
 from glasshouse import cli
-from glasshouse.commit import MODEL_FILE, Committed, GlasshouseClient, models
+from glasshouse.commit import Committed, models
 from glasshouse.compute.deliveries import Window, delivery_id
-from tests.support import DB, login_role, needs_live_stack, provision
+from tests.support import DB, live_client, login_role, needs_live_stack, provision
 
 ORG, BOOK, MARKET = "acme-energy", "spec-de", "de-power"
 JULY_1 = dt.datetime(2026, 7, 1, tzinfo=dt.UTC)
@@ -50,7 +50,7 @@ pytestmark = needs_live_stack
 @pytest.fixture(scope="module", autouse=True)
 def provisioned(cli_binary: None) -> None:
     provision()
-    client = GlasshouseClient(str(MODEL_FILE), DB)
+    client = live_client()
     assert client.init().status == "initialised"
     for grant, actor in (
         (models.EstablishLedgerRequest(login_role=login_role()), "bootstrap"),
@@ -102,7 +102,7 @@ def test_trades_import_partial_admission(
     # The duplicate trips a negative gate (nothing is "missing");
     # the why leads with the gate's name.
     assert "trade_is_new: not TradeCaptured" in out
-    client = GlasshouseClient(str(MODEL_FILE), DB)
+    client = live_client()
     captured = {row.trade for row in client.read(models.TradeCapturedClaim)}
     assert captured == {"T-1", "T-2"}
     # T-2's day was declared with it, in the same decision.
@@ -129,7 +129,7 @@ def test_preview_as_an_ungranted_actor_refuses_everything_and_commits_nothing(
     assert "may_capture_trade: missing MayCaptureTrade(mallory" in out
     assert "supplied by grant_capture_authority" in out
 
-    client = GlasshouseClient(str(MODEL_FILE), DB)
+    client = live_client()
     assert all(row.trade != "T-3" for row in client.read(models.TradeCapturedClaim))
 
 
@@ -152,7 +152,7 @@ def test_a_preview_asks_about_a_row_on_a_new_delivery_and_declares_nothing(
             ]
         )
     )
-    client = GlasshouseClient(str(MODEL_FILE), DB)
+    client = live_client()
     before = client.read(models.DeliveryClaim)
     out = _run(
         ["import-trades", str(csv_file), "--org", ORG, "--actor", "alice", "--preview"], capsys
@@ -184,7 +184,7 @@ def test_curves_preview_dry_runs_registration(
     assert "1 refused" in out
     assert "missing MayRegisterCurve(mallory" in out
 
-    client = GlasshouseClient(str(MODEL_FILE), DB)
+    client = live_client()
     assert all(row.version != "crv-preview" for row in client.read(models.CurveRegisteredClaim))
 
 
@@ -200,7 +200,7 @@ def test_curves_import_and_the_immutable_rerun(
     assert "crv-gap: " in out
     assert "contiguous" in out
 
-    client = GlasshouseClient(str(MODEL_FILE), DB)
+    client = live_client()
     registered = {row.version for row in client.read(models.CurveRegisteredClaim)}
     # Subset, not equality: other tests in this module register their
     # own curves, and order is not promised.

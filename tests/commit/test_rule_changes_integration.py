@@ -24,8 +24,8 @@ the pinned binary (`glasshouse seed --reset`, `checkpoint`,
 
 from pathlib import Path
 
-from glasshouse.commit import MODEL_FILE, MODEL_HASH, GlasshouseClient
-from tests.support import BINARY, DB, needs_live_stack
+from glasshouse.commit import MODEL_HASH
+from tests.support import live_client, needs_live_stack
 
 pytestmark = needs_live_stack
 
@@ -36,7 +36,7 @@ def test_no_invariant_would_refuse_the_history_the_previous_rules_admitted() -> 
     # Through the generated `evaluate(pack=)` (v0.0.16): a typed
     # `ScoreReport`, read offline from the pack; the database URL on the
     # client is never opened in pack mode.
-    client = GlasshouseClient(str(MODEL_FILE), DB, binary=str(BINARY))
+    client = live_client()
     report = client.evaluate(pack=str(HISTORY))
     assert report.program_hash == MODEL_HASH
     assert report.transitions_replayed == 32
@@ -65,7 +65,7 @@ def test_the_gates_refuse_only_what_a_rule_change_meant_to_refuse() -> None:
     # in it ever rolled one. (Markets were changed while no ledger was
     # kept, and have no upgrade path for one.) Anything else here is a gate
     # tightened by accident.
-    client = GlasshouseClient(str(MODEL_FILE), DB, binary=str(BINARY))
+    client = live_client()
     report = client.rehearse(pack=str(HISTORY))
     assert report.program_hash == MODEL_HASH
     assert report.transitions_replayed == 32
