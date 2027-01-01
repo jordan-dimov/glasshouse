@@ -64,3 +64,8 @@ databases:
     plan: basic-256mb
     region: frankfurt
     postgresMajorVersion: "19"
+    # The book takes 0.2 GB. Left out, this is 15 GB, and Render can enlarge a
+    # disk but never shrink one. It grows by itself if it nears full, because a
+    # full database is suspended.
+    diskSizeGB: 1
+    storageAutoscalingEnabled: true
